@@ -13,6 +13,8 @@ import { OrbLayer } from '../src/orb/OrbLayer';
 import { firstScreenDrawn, onFirstScreen } from '../src/logic/app/ready';
 import { restoreTarget, tabOf } from '../src/logic/app/restore';
 import { useTouches } from '../src/touches/useTouches';
+import { launchSteps } from '../src/logic/app/firstRun';
+import { APP_VERSION } from '../src/settings/whatsNew';
 import { useStore } from '../src/data/StoreProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -31,6 +33,18 @@ function Shell() {
     if (!drawn || restored) return;
     setRestored(true);
     const s = store.getState();
+    const steps = launchSteps({
+      onboarded: s.kv['onboarded'] === '1',
+      whatsNewSeen: s.kv['whatsnew.seen'] ?? null,
+      folderCount: Object.keys(s.folders).length,
+      version: APP_VERSION,
+    });
+    if (steps.onboard) return void router.replace('/onboarding');
+    if (steps.markOnboarded) store.setKv('onboarded', '1');
+    if (steps.whatsNew) {
+      store.setKv('whatsnew.seen', APP_VERSION);
+      setTimeout(() => router.push('/whats-new'), 600);
+    }
     const t = restoreTarget(s.kv, (id) => !!s.folders[id]);
     if (t.tab !== '/') router.navigate(t.tab);
     if (t.folder) router.push({ pathname: '/folder/[id]', params: { id: t.folder } });
@@ -68,6 +82,8 @@ function Shell() {
           options={{ presentation: 'formSheet', sheetAllowedDetents: [0.4, 0.8], sheetGrabberVisible: true, sheetCornerRadius: 22 }}
         />
         <Stack.Screen name="folder/[id]" />
+        <Stack.Screen name="onboarding" options={{ presentation: 'fullScreenModal', gestureEnabled: false }} />
+        <Stack.Screen name="whats-new" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 22 }} />
       </Stack>
       <OrbLayer loading={!drawn} />
       <ToastHost />

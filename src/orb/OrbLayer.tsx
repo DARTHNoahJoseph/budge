@@ -62,7 +62,7 @@ export function OrbLayer({ loading }: { loading: boolean }) {
   }, [loading, calm, cover]);
   const coverStyle = useAnimatedStyle(() => ({ opacity: cover.value }));
 
-  const hidden = !loading && (typing || pathname === '/capture');
+  const hidden = !loading && (typing || pathname === '/capture' || pathname === '/onboarding');
 
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
