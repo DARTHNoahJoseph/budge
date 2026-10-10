@@ -33,6 +33,13 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "c016e0e7-adb7-45a9-b2f1-9626412903c1"
+      }
+    },
+    "owner": "darthdaddy"
   }
 }
