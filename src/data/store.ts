@@ -91,6 +91,8 @@ export interface Store {
   undoMark(): number | null;
   /** What Undo would undo right now (for "Undo Marked done?"), or null. */
   undoLabel(): string | null;
+  /** How long ago (ms) the newest undoable action was, or null. */
+  undoAge(): number | null;
   canUndo(): boolean;
   /** Returns null when the write didn't hold. clearDraft clears that draft in the same write. */
   createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
@@ -140,7 +142,7 @@ export const UNDO_LIMIT = 50;
 const S_READ_ONLY = "Budge 2 couldn't update its storage. Your things are safe and readable; changes are paused.";
 /** SQL: kv rows that are NOT this phone's own (those are deleted on import). */
 const localKeep = () =>
-  "not (key = 'touches.asked' or key like 'nav.%' or key = 'folder.open' or key like 'scroll.%' or key like 'calendar.%' or key = 'onboarded' or key = 'whatsnew.seen')";
+  "not (key = 'touches.asked' or key like 'nav.%' or key = 'folder.open' or key like 'scroll.%' or key like 'calendar.%' or key = 'onboarded' or key = 'whatsnew.seen' or key = 'search.recent')";
 export const COALESCE_MS = 2000;
 
 type Entry = { seq: number; label: string; snaps: Snapshot[]; coalesce?: string; at: number };
@@ -448,6 +450,10 @@ export function createStore(
     canUndo: () => undoStack.length > 0,
     undoMark: () => undoStack[undoStack.length - 1]?.seq ?? null,
     undoLabel: () => undoStack[undoStack.length - 1]?.label ?? null,
+    undoAge: () => {
+      const top = undoStack[undoStack.length - 1];
+      return top ? now() - top.at : null;
+    },
 
     createFolder(input = {}) {
       const t = now();

@@ -9,5 +9,5 @@
 | 5 | Swipe a point left | "Not today" — let go past the line → decided, with Undo |
 | 6 | Swipe only a little and let go | It springs back; nothing changes |
 | 7 | Search for something, open a result; pull down to search again | "RECENT" with your search; tap it → it searches again |
-| 8 | Make any change, then shake the phone | "Undo …?" — Undo reverses it; Cancel leaves it. With nothing to undo, shaking does nothing |
+| 8 | First: Expo Go → Settings → turn off "Shake device to show developer menu". Then make any change and shake the phone | "Undo …?" — Undo reverses it; Cancel leaves it. Nothing to undo (or only things older than 5 minutes), or the keyboard is up → shaking does nothing |
 | 9 | Settings → Your data → Export as Markdown | The share sheet with `budge-2-<date>.md`; open it in Notes/Files: your folders as headings, checklists as boxes |

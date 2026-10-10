@@ -9,7 +9,7 @@ import { TABLES } from './rows';
 export const TRANSFER_TABLES: readonly string[] = [...TABLES, 'kv', 'drafts'];
 
 /** Settings that belong to this phone, not to the data: never exported over another phone's. */
-export const LOCAL_KV = /^(touches\.asked|nav\.|folder\.open|scroll\.|calendar\.|onboarded$|whatsnew\.seen$)/;
+export const LOCAL_KV = /^(touches\.asked|nav\.|folder\.open|scroll\.|calendar\.|onboarded$|whatsnew\.seen$|search\.recent$)/;
 
 export function checkImport(file: unknown): string | null {
   const f = file as { app?: unknown; version?: unknown; tables?: Record<string, unknown> } | null;

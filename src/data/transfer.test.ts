@@ -116,3 +116,11 @@ test('delete everything keeps onboarding and what\'s-new seen, nothing else', ()
   s.deleteEverything();
   assert.deepEqual(s.getState().kv, { onboarded: '1', 'whatsnew.seen': '0.4.0' });
 });
+
+test('recent searches stay on this phone (not exported over another)', () => {
+  const a = filled();
+  a.setKv('search.recent', '["taxes"]');
+  const b = createStore(openNodeSql(':memory:'));
+  b.importAll(JSON.parse(JSON.stringify(a.exportAll())));
+  assert.equal(b.getState().kv['search.recent'], undefined);
+});

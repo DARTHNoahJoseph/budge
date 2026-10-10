@@ -97,7 +97,11 @@ export function OrbLayer({ loading }: { loading: boolean }) {
               setFinger({ x, y });
             },
             end: (picked) => {
-              if (picked) setRelease((n) => n + 1);
+              // The finger has lifted: nothing should glow now (the fan reads the last lit page from a ref).
+              if (picked) {
+                setRelease((n) => n + 1);
+                setFinger(null);
+              }
               else {
                 setMenuOpen(false);
                 setFinger(null);

@@ -28,3 +28,12 @@ test('undoLabel names the newest action, or null', () => {
   s.createFolder({ title: 'x' });
   assert.equal(s.undoLabel(), 'Made a folder');
 });
+
+test('undoAge says how long ago the newest action was', () => {
+  let t = 1000;
+  const s = createStore(openNodeSql(':memory:'), { now: () => t });
+  assert.equal(s.undoAge(), null);
+  s.createFolder({ title: 'x' });
+  t = 61_000;
+  assert.equal(s.undoAge(), 60_000);
+});

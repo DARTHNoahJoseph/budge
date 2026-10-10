@@ -65,10 +65,11 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
         if (armed) haptic('select');
       }
     })
-    .onEnd(() => {
+    .onEnd((_e, success) => {
       const armed = armedRef.current;
       armedRef.current = 0;
       dx.value = withSpring(0, { ...SPRINGS.snappy });
+      if (!success) return; // interrupted (a call, Control Center): never act
       if (armed === 1) pick('done');
       else if (armed === -1) pick('missed');
     });
@@ -82,7 +83,7 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
       {canSwipe ? (
         <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: SPACE.l, borderRadius: RADIUS.m }}>
           <Text variant="subhead" color="done">{S.checkedDone}</Text>
-          <Text variant="subhead" color="inkSoft">Not today</Text>
+          <Text variant="subhead" color="inkSoft">{S.notTodayShort}</Text>
         </View>
       ) : null}
       <GestureDetector gesture={options.length ? gesture : Gesture.Tap()}>

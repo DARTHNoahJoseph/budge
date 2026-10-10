@@ -125,6 +125,8 @@ export default function FolderScreen() {
         <Link.AppleZoomTarget>
           <View>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 0 }}>
+              {/* A blank folder goes when it closes, so there's nothing to mark done. */}
+              {isBlankFolder(folder, blocks, !!schedule, mySpaces ?? []) ? <View style={{ marginRight: 'auto' }} /> : (
               <Pressable
                 accessibilityLabel={folder.completedAt === null ? S.markDone : S.notDoneYet}
                 onPress={() => {
@@ -139,6 +141,7 @@ export default function FolderScreen() {
               >
                 <Text variant="headline" color="inkSoft">{folder.completedAt === null ? S.markDone : S.notDoneYet}</Text>
               </Pressable>
+              )}
               <Pressable accessibilityLabel={S.closeFolder} haptic="light" onPress={() => router.back()}>
                 <Text variant="headline" color="accentBright">{S.closeFolder}</Text>
               </Pressable>

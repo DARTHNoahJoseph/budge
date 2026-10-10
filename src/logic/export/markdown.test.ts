@@ -30,7 +30,9 @@ test('folders become readable Markdown: spaces, schedule, lines, checklists, don
       '_Health · Mon & Wed · 7–8am · Mudge · pinned_',
       '',
       '### Plan',
+      '',
       '- [x] shoes',
+      '',
       'legs on tuesday',
       '',
       '## Untitled',
@@ -39,4 +41,22 @@ test('folders become readable Markdown: spaces, schedule, lines, checklists, don
       '',
     ].join('\n'),
   );
+});
+
+test('text that looks like Markdown stays text; each line stays its own', () => {
+  const md = toMarkdown(
+    {
+      folders: { f: { id: 'f', title: '# not a heading', color: null, gravity: null, pinned: false, pinOrder: null, touchedAt: 1, completedAt: null } },
+      blocks: {
+        a: { id: 'a', folderId: 'f', kind: 'text', body: '- not a list', checked: false, position: 1 },
+        b: { id: 'b', folderId: 'f', kind: 'text', body: '1. not numbered', checked: false, position: 2 },
+        c: { id: 'c', folderId: 'f', kind: 'heading', body: 'two\nlines', checked: false, position: 3 },
+      },
+      spaces: { s: { id: 's', name: 'a_b*c' } },
+      folderSpaces: { f: ['s'] },
+      schedules: {},
+    },
+    '2026-10-10',
+  );
+  assert.equal(md, ['# Budge 2', '', '## \\# not a heading', '_a\\_b\\*c_', '', '\\- not a list', '', '1\\. not numbered', '', '### two lines', ''].join('\n'));
 });

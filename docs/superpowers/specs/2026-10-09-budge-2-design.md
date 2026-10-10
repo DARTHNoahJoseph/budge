@@ -98,7 +98,7 @@ Expo SDK 57 · React Native 0.86.3 · React 19.2.3 · TypeScript ~6.0.3 · expo-
 (native stack + native tabs) · react-native-reanimated 4.5.1 + react-native-worklets **0.10.1** ·
 react-native-gesture-handler · react-native-screens ~4.26 · react-native-svg 15.15.4 ·
 expo-sqlite · expo-haptics · expo-symbols · expo-glass-effect · expo-notifications ·
-expo-font + Rubik/Fraunces · expo-file-system/sharing/document-picker (export/import).
+expo-font + Rubik/Fraunces · expo-file-system/sharing/document-picker (export/import) · expo-sensors (shake to undo, Phase 5) · @react-native-community/slider.
 Every native module must be in Expo Go for SDK 57 — no development build until the Apple
 Developer account is approved.
 

@@ -98,6 +98,7 @@ export const S = {
 
   // Phase 5
   markDone: 'Mark done',
+  notTodayShort: 'Not today',
   notDoneYet: 'Not done yet',
   markedDone: 'Marked done',
   broughtBack: 'Back on the board',

@@ -27,3 +27,10 @@ test('after a shake it rests, so one shake asks once', () => {
   d.sample(jolt, 3000);
   assert.equal(d.sample(jolt, 3200), true);
 });
+
+test('one swing sampled twice is not a shake', () => {
+  const d = createShakeDetector();
+  assert.equal(d.sample(jolt, 0), false);
+  assert.equal(d.sample(jolt, 60), false);
+  assert.equal(d.sample(jolt, 300), true);
+});
