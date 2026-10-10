@@ -1,0 +1,19 @@
+{
+  // Test-only build. The app is bundled by Metro and never uses this. It compiles
+  // the pure code (src/logic, src/design tokens, src/data minus the Expo adapter)
+  // so Node's built-in test runner can run it, with node:sqlite as the database.
+  // module/moduleResolution are "node16": the older "node" mode is an error in TS 6.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "esModuleInterop": true,
+    "types": ["node"],
+    "strict": true,
+    "skipLibCheck": true,
+    "outDir": ".test-build",
+    "rootDir": "src"
+  },
+  "include": ["src/logic/**/*.ts", "src/design/**/*.ts", "src/data/**/*.ts"],
+  "exclude": ["src/data/sqlExpo.ts", "src/design/haptics.ts", "src/design/useMotion.ts"]
+}

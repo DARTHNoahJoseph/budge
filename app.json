@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "Budge 2",
+    "slug": "budge-2",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "budge2",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.darthnoahjoseph.budge2",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.darthnoahjoseph.budge2"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-sqlite",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#F2F4EE",
+          "dark": {
+            "backgroundColor": "#0B1A17"
+          }
+        }
+      ],
+      "expo-status-bar"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
