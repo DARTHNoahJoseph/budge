@@ -117,7 +117,7 @@ export default function FolderScreen() {
         </Link.AppleZoomTarget>
 
         <View style={{ marginTop: SPACE.l, gap: 2 }}>
-          {blocks.map((b, i) => {
+          {blocks.map((b) => {
             const q = focusId === b.id ? slashQuery(b.body) : null;
             return (
               <View key={b.id}>
@@ -135,7 +135,11 @@ export default function FolderScreen() {
                   onToggle={() => store.updateBlock(b.id, { checked: !b.checked })}
                   onReturn={() => addAfter(b.id, b.kind === 'check' ? 'check' : 'text')}
                   onBackspaceEmpty={() => {
-                    const prev = blocks[i - 1];
+                    // Looked up now, not when this row last rendered (rows are memoized).
+                    const now = Object.values(store.getState().blocks)
+                      .filter((x) => x.folderId === id)
+                      .sort((x, y) => x.position - y.position);
+                    const prev = now[now.findIndex((x) => x.id === b.id) - 1];
                     store.deleteBlock(b.id);
                     if (prev) pendingFocus.current = prev.id;
                   }}

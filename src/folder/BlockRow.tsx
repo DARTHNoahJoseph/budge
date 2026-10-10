@@ -1,4 +1,4 @@
-import { forwardRef } from 'react';
+import { forwardRef, memo } from 'react';
 import { TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import type { Block } from '../data/store';
@@ -18,7 +18,7 @@ type Props = {
 };
 
 /** One line of a folder: text, a heading, or a checklist item. Return makes the next line. */
-export const BlockRow = forwardRef<TextInput, Props>(function BlockRow({ block, onChange, onToggle, onReturn, onBackspaceEmpty, onFocus }, ref) {
+export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ block, onChange, onToggle, onReturn, onBackspaceEmpty, onFocus }, ref) {
   const { p } = useTheme();
   const t = block.kind === 'heading' ? TYPE.title2 : TYPE.body;
   return (
@@ -59,4 +59,4 @@ export const BlockRow = forwardRef<TextInput, Props>(function BlockRow({ block, 
       />
     </View>
   );
-});
+}), (a, b) => a.block === b.block);

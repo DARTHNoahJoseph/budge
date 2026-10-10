@@ -11,8 +11,9 @@ product and rules as Budge; a separate app. Founder: Noah.
 - **Phase 1 (Foundation)** — built and reviewed on branch `phase-1`; waiting on the founder's phone check
   (`docs/PHONE-CHECK-P1.md`). The dev server serves `phase-1` from `~/Documents/budge-2`.
 - **Phase 2 (Board and folders)** — built on branch `phase-2` in the worktree `~/Documents/budge-2-phase2`
-  (node_modules symlinked from the main checkout), founder said go before the Phase 1 check. Pending: its
-  full independent review (data change) and the phone check (`docs/PHONE-CHECK-P2.md`).
+  (node_modules symlinked from the main checkout), founder said go before the Phase 1 check. Full independent
+  review done (1 critical, 7 important — all fixed test-first; 12 minors listed in the ledger for later).
+  Pending: the phone check (`docs/PHONE-CHECK-P2.md`).
 - Merge order: `phase-1` → `main` after its check; then `phase-2` → `main` after its review and check.
 
 ## Where things are
@@ -67,7 +68,7 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
 - **Folder**: title, lines (text / heading / checklist, `/` menu, `# ` and `[] ` shortcuts, Return / Backspace),
   Spaces, color, gravity (Nudge…Judge, never a score), schedule with Remove.
 - **Spaces sheet**; **reopens where you left off** (tab, open folder, Home scroll).
-- Tests: 226.
+- Tests: 245.
 
 ## Decisions to keep
 

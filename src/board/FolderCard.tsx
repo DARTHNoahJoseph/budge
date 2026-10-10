@@ -3,6 +3,7 @@
  * its Spaces. Tap zooms into it; hold for a live preview and its menu (native).
  * In select mode it's a plain toggle.
  */
+import { memo } from 'react';
 import { View } from 'react-native';
 import { Link } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -55,10 +56,13 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
   );
 }
 
-export function FolderCard(props: {
+type CardProps = {
   folder: Folder; firstLine: string | null; when: string | null; spaces: Space[];
   selectMode: boolean; selected: boolean; onToggle: () => void; actions: CardActions;
-}) {
+};
+
+/** Re-renders only when what it shows changes (handlers close over the same folder). */
+export const FolderCard = memo(function FolderCard(props: CardProps) {
   const { folder, selectMode, onToggle, actions } = props;
   const label = [folder.title || S.untitled, props.when, props.firstLine].filter(Boolean).join(', ');
   if (selectMode) {
@@ -90,4 +94,7 @@ export function FolderCard(props: {
       </Link.Menu>
     </Link>
   );
-}
+}, (a, b) =>
+  a.folder === b.folder && a.firstLine === b.firstLine && a.when === b.when && a.selectMode === b.selectMode &&
+  a.selected === b.selected && a.spaces.length === b.spaces.length && a.spaces.every((s, i) => s === b.spaces[i]) &&
+  !!a.actions.onMove === !!b.actions.onMove);

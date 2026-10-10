@@ -266,3 +266,19 @@ test('actions report whether they happened', () => {
   fail = false;
   assert.equal(s.deleteFolder(f.id), true);
 });
+
+test('a change keeps the identity of everything it did not touch', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const a = s.createFolder({ title: 'a' })!;
+  const b = s.createFolder({ title: 'b' })!;
+  const line = s.addBlock(a.id, 'text')!;
+  s.createSpace('Gym', '#1FA6C9');
+  const before = s.getState();
+  s.updateBlock(line.id, { body: 'hello' });
+  const after = s.getState();
+  assert.equal(after.folders[b.id], before.folders[b.id]);
+  assert.equal(after.spaces, before.spaces);
+  assert.equal(after.schedules, before.schedules);
+  assert.equal(after.folderSpaces, before.folderSpaces);
+  assert.notEqual(after.blocks[line.id], before.blocks[line.id]);
+});

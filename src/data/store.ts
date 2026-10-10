@@ -155,19 +155,57 @@ const scheduleRow = (s: ScheduleRow): Row => ({
   start_minute: s.startMinute, duration_minutes: s.durationMinutes, travel_minutes: null, travel_source: null,
 });
 
-function derive(t: Tables, kv: Record<string, string>, drafts: Record<string, string>): State {
-  const folders: Record<string, Folder> = {};
-  t.folders.forEach((r) => {
-    if (r.deleted_at === null || r.deleted_at === undefined) folders[String(r.id)] = toFolder(r);
-  });
-  const blocks: Record<string, Block> = {};
-  t.blocks.forEach((r) => (blocks[String(r.id)] = toBlock(r)));
-  const spaces: Record<string, Space> = {};
-  t.spaces.forEach((r) => (spaces[String(r.id)] = toSpace(r)));
-  const folderSpaces: Record<string, string[]> = {};
-  t.folder_spaces.forEach((r) => (folderSpaces[String(r.folder_id)] ??= []).push(String(r.space_id)));
-  const schedules: Record<string, ScheduleRow> = {};
-  t.schedules.forEach((r) => (schedules[String(r.id)] = toSchedule(r)));
+/**
+ * Domain state from the row tables. Only touched tables are rebuilt, and a row that didn't change keeps its
+ * domain object (cached per row object), so screens that memoize on identity don't re-render for edits
+ * elsewhere — typing in one folder doesn't redraw every card on Home.
+ */
+const cache = new WeakMap<Row, unknown>();
+function as<T>(r: Row, make: (r: Row) => T): T {
+  let v = cache.get(r) as T | undefined;
+  if (v === undefined) {
+    v = make(r);
+    cache.set(r, v);
+  }
+  return v;
+}
+
+function derive(t: Tables, kv: Record<string, string>, drafts: Record<string, string>, prev?: State, touched?: Set<Table>): State {
+  const fresh = (table: Table) => !prev || !touched || touched.has(table);
+  let folders = prev?.folders as Record<string, Folder>;
+  if (fresh('folders')) {
+    folders = {};
+    t.folders.forEach((r) => {
+      if (r.deleted_at === null || r.deleted_at === undefined) folders[String(r.id)] = as(r, toFolder);
+    });
+  }
+  let blocks = prev?.blocks as Record<string, Block>;
+  if (fresh('blocks')) {
+    blocks = {};
+    t.blocks.forEach((r) => (blocks[String(r.id)] = as(r, toBlock)));
+  }
+  let spaces = prev?.spaces as Record<string, Space>;
+  if (fresh('spaces')) {
+    spaces = {};
+    t.spaces.forEach((r) => (spaces[String(r.id)] = as(r, toSpace)));
+  }
+  let folderSpaces = prev?.folderSpaces as Record<string, string[]>;
+  if (fresh('folder_spaces')) {
+    folderSpaces = {};
+    t.folder_spaces.forEach((r) => (folderSpaces[String(r.folder_id)] ??= []).push(String(r.space_id)));
+    // Keep each folder's list identity when its spaces didn't change.
+    if (prev) {
+      for (const [k, v] of Object.entries(folderSpaces)) {
+        const old = prev.folderSpaces[k];
+        if (old && old.length === v.length && old.every((x, i) => x === v[i])) folderSpaces[k] = old;
+      }
+    }
+  }
+  let schedules = prev?.schedules as Record<string, ScheduleRow>;
+  if (fresh('schedules')) {
+    schedules = {};
+    t.schedules.forEach((r) => (schedules[String(r.id)] = as(r, toSchedule)));
+  }
   return { folders, blocks, spaces, folderSpaces, schedules, kv, drafts };
 }
 
@@ -256,7 +294,7 @@ export function createStore(
       if (c.row) tables[c.table].set(c.key, c.row);
       else tables[c.table].delete(c.key);
     }
-    let shown = derive(tables, state.kv, state.drafts);
+    let shown = derive(tables, state.kv, state.drafts, state, touched);
     if (next) shown = next(shown);
     state = shown;
     notify();
