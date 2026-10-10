@@ -36,6 +36,18 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX schedules_folder ON schedules (folder_id);
   CREATE INDEX checkins_schedule ON checkins (schedule_id, date);
   `,
+  // 2 — Phase 2: pins are ordered; schedules hold minutes like the brief engine; Phase 1's undo
+  // format is retired (so its soft-deleted folders can never come back and are removed).
+  `
+  ALTER TABLE folders ADD COLUMN pin_order REAL;
+  UPDATE folders SET pin_order = touched_at WHERE pinned = 1;
+  DELETE FROM folders WHERE deleted_at IS NOT NULL;
+  DELETE FROM undo;
+  ALTER TABLE schedules DROP COLUMN start;
+  ALTER TABLE schedules DROP COLUMN "end";
+  ALTER TABLE schedules ADD COLUMN start_minute INTEGER;
+  ALTER TABLE schedules ADD COLUMN duration_minutes INTEGER;
+  `,
 ];
 
 export const LATEST = MIGRATIONS.length;

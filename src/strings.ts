@@ -2,6 +2,7 @@
 export const S = {
   appName: 'Budge 2',
   saveFailed: "That didn't save — it's back to how it was.",
+  readOnly: "Budge 2 couldn't update its storage. Your things are safe and readable; changes are paused.",
   homeTitle: 'Home',
   homeEmptyTitle: 'Nothing here yet',
   homeEmptyBody: 'Hold the orb and let go to catch a thought.',

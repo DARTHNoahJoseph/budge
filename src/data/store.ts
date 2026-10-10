@@ -1,13 +1,25 @@
 /**
- * Budge 2 — the store (spec §4.3). The screen never waits: a mutation replaces
- * the in-memory state and notifies subscribers first, then writes SQL in one
- * transaction together with its undo entry. If that write throws, the state goes
- * back to what it was, subscribers hear it, and onError gets the error — no undo
- * entry is left behind. Undo entries live in the database, so undo survives a
- * relaunch. Drafts and settings (kv) save immediately and are not undoable.
+ * Budge 2 — the store (spec §4.3).
+ *
+ * The screen never waits. One user action is one `mutate`: it snapshots every
+ * row it touches, shows the new state at once, then writes SQL in one
+ * transaction together with one undo entry that can put those exact rows back.
+ * If the write throws, the state goes back to what it was and onError hears
+ * it — no undo entry is left behind. Undo entries live in the database (50
+ * deep), so undo survives a relaunch. Typing coalesces: text edits to the same
+ * thing within 2 s join the previous entry.
+ *
+ * Drafts and settings (kv) save immediately and aren't undoable; a draft that
+ * fails to save stays on screen (the user's typing must never vanish).
+ *
+ * If a migration fails, the database stays as it was (each migration is one
+ * transaction) and the store opens read-only: everything readable, every
+ * change refused.
  */
 import { migrate } from './schema';
 import { newId } from './ids';
+import { TABLES, rowKey, type Row, type Snapshot, type Table } from './rows';
+import { between } from '../logic/board/order';
 import type { Sql, SqlValue } from './sql';
 
 export interface Folder {
@@ -17,230 +29,561 @@ export interface Folder {
   symbol: string | null;
   gravity: number | null;
   pinned: boolean;
+  pinOrder: number | null;
   createdAt: number;
   touchedAt: number;
   completedAt: number | null;
 }
 
+export type BlockKind = 'text' | 'heading' | 'check';
+export interface Block { id: string; folderId: string; kind: BlockKind; body: string; checked: boolean; position: number }
+export interface Space { id: string; name: string; color: string; position: number }
+export interface ScheduleRow {
+  id: string;
+  folderId: string;
+  recur: 'once' | 'weekly';
+  days: number[];
+  date: string | null;
+  startMinute: number | null;
+  durationMinutes: number | null;
+}
+export type ScheduleInput = Omit<ScheduleRow, 'id' | 'folderId'>;
+
 export interface State {
   folders: Record<string, Folder>;
+  blocks: Record<string, Block>;
+  spaces: Record<string, Space>;
+  /** folderId → spaceIds */
+  folderSpaces: Record<string, string[]>;
+  schedules: Record<string, ScheduleRow>;
   kv: Record<string, string>;
   drafts: Record<string, string>;
 }
 
 export type FolderPatch = Partial<Pick<Folder, 'title' | 'color' | 'symbol' | 'gravity' | 'pinned' | 'completedAt'>>;
+export type BlockPatch = Partial<Pick<Block, 'body' | 'kind' | 'checked'>>;
+
+export interface Tx {
+  put(table: Table, row: Row): void;
+  remove(table: Table, key: Row): void;
+}
 
 export interface Store {
   getState(): State;
   subscribe(cb: () => void): () => void;
-  /** Returns null when the write didn't hold (the screen is back to before). clearDraft clears that draft in the same write. */
+  isReadOnly(): boolean;
+  mutate(label: string, fn: (tx: Tx, state: State) => void, opts?: { coalesce?: string; also?: () => void; next?: (s: State) => State }): boolean;
+  /** Undoes the newest action; returns its label, or null if there's nothing to undo (or it couldn't be written). */
+  undo(): string | null;
+  canUndo(): boolean;
+  /** Returns null when the write didn't hold. clearDraft clears that draft in the same write. */
   createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
+  captureFolder(input: { title: string; spaceIds: string[]; schedule: ScheduleInput | null; clearDraft?: string }): Folder | null;
   updateFolder(id: string, patch: FolderPatch): void;
   deleteFolder(id: string): void;
-  undo(): boolean;
-  canUndo(): boolean;
+  deleteFolders(ids: string[]): void;
+  setPinned(id: string, pinned: boolean): void;
+  /** Moves a pinned folder before another pinned folder (null = to the end). */
+  movePin(id: string, before: string | null): void;
+  addBlock(folderId: string, kind: BlockKind, after?: string): Block | null;
+  updateBlock(id: string, patch: BlockPatch): void;
+  moveBlock(id: string, before: string | null): void;
+  deleteBlock(id: string): void;
+  createSpace(name: string, color: string): Space | null;
+  updateSpace(id: string, patch: Partial<Pick<Space, 'name' | 'color'>>): void;
+  moveSpace(id: string, before: string | null): void;
+  deleteSpace(id: string): void;
+  setFolderSpaces(folderId: string, spaceIds: string[]): void;
+  addToSpace(folderIds: string[], spaceId: string): void;
+  /** One schedule per folder in Phase 2; null removes it. */
+  setSchedule(folderId: string, s: ScheduleInput | null): void;
   setKv(key: string, value: string): void;
   setDraft(key: string, body: string): void;
   clearDraft(key: string): void;
 }
 
 export const UNDO_LIMIT = 50;
+export const COALESCE_MS = 2000;
 
-/** What undoing a change does. touchedAt rides along so undo restores it too. */
-type UndoOp =
-  | { t: 'delete'; id: string }
-  | { t: 'patch'; id: string; patch: FolderPatch & { touchedAt: number } }
-  | { t: 'restore'; id: string };
+type Entry = { seq: number; label: string; snaps: Snapshot[]; coalesce?: string; at: number };
+type Tables = Record<Table, Map<string, Row>>;
 
-type FolderRow = {
-  id: string; title: string; color: string | null; symbol: string | null; gravity: number | null;
-  pinned: number; created_at: number; touched_at: number; completed_at: number | null;
-};
+// ---------------------------------------------------------------- rows ⇄ domain
 
-const COLUMNS: Record<keyof FolderPatch | 'touchedAt', string> = {
-  title: 'title', color: 'color', symbol: 'symbol', gravity: 'gravity',
-  pinned: 'pinned', completedAt: 'completed_at', touchedAt: 'touched_at',
-};
+const num = (v: SqlValue | undefined): number | null => (v === null || v === undefined ? null : Number(v));
 
-function fromRow(r: FolderRow): Folder {
+function toFolder(r: Row): Folder {
+  const pinOrder = num(r.pin_order);
   return {
-    id: r.id, title: r.title, color: r.color, symbol: r.symbol, gravity: r.gravity, pinned: r.pinned === 1,
-    createdAt: r.created_at, touchedAt: r.touched_at, completedAt: r.completed_at,
+    id: String(r.id), title: String(r.title ?? ''), color: (r.color as string) ?? null, symbol: (r.symbol as string) ?? null,
+    gravity: num(r.gravity), pinned: pinOrder !== null, pinOrder,
+    createdAt: Number(r.created_at), touchedAt: Number(r.touched_at), completedAt: num(r.completed_at),
   };
 }
+function folderRow(f: Folder): Row {
+  return {
+    id: f.id, title: f.title, color: f.color, symbol: f.symbol, gravity: f.gravity, pinned: f.pinOrder === null ? 0 : 1,
+    pin_order: f.pinOrder, created_at: f.createdAt, touched_at: f.touchedAt, completed_at: f.completedAt, deleted_at: null,
+  };
+}
+const toBlock = (r: Row): Block => ({
+  id: String(r.id), folderId: String(r.folder_id), kind: r.kind as BlockKind, body: String(r.body ?? ''),
+  checked: Number(r.checked) === 1, position: Number(r.position),
+});
+const blockRow = (b: Block): Row => ({
+  id: b.id, folder_id: b.folderId, kind: b.kind, body: b.body, checked: b.checked ? 1 : 0, position: b.position,
+});
+const toSpace = (r: Row): Space => ({ id: String(r.id), name: String(r.name), color: String(r.color), position: Number(r.position) });
+const spaceRow = (s: Space): Row => ({ id: s.id, name: s.name, color: s.color, position: s.position });
+const toSchedule = (r: Row): ScheduleRow => ({
+  id: String(r.id), folderId: String(r.folder_id), recur: r.recur === 'once' ? 'once' : 'weekly',
+  days: r.days ? String(r.days).split(',').filter(Boolean).map(Number) : [],
+  date: (r.date as string) ?? null, startMinute: num(r.start_minute), durationMinutes: num(r.duration_minutes),
+});
+const scheduleRow = (s: ScheduleRow): Row => ({
+  id: s.id, folder_id: s.folderId, recur: s.recur, days: s.days.join(','), date: s.date,
+  start_minute: s.startMinute, duration_minutes: s.durationMinutes, travel_minutes: null, travel_source: null,
+});
 
-function toSql(v: unknown): SqlValue {
-  if (typeof v === 'boolean') return v ? 1 : 0;
-  return v === undefined ? null : (v as SqlValue);
+function derive(t: Tables, kv: Record<string, string>, drafts: Record<string, string>): State {
+  const folders: Record<string, Folder> = {};
+  t.folders.forEach((r) => {
+    if (r.deleted_at === null || r.deleted_at === undefined) folders[String(r.id)] = toFolder(r);
+  });
+  const blocks: Record<string, Block> = {};
+  t.blocks.forEach((r) => (blocks[String(r.id)] = toBlock(r)));
+  const spaces: Record<string, Space> = {};
+  t.spaces.forEach((r) => (spaces[String(r.id)] = toSpace(r)));
+  const folderSpaces: Record<string, string[]> = {};
+  t.folder_spaces.forEach((r) => (folderSpaces[String(r.folder_id)] ??= []).push(String(r.space_id)));
+  const schedules: Record<string, ScheduleRow> = {};
+  t.schedules.forEach((r) => (schedules[String(r.id)] = toSchedule(r)));
+  return { folders, blocks, spaces, folderSpaces, schedules, kv, drafts };
 }
 
-export function createStore(db: Sql, opts: { now?: () => number; onError?: (e: Error) => void } = {}): Store {
+const plural = (n: number, one: string, many: string) => (n === 1 ? `Deleted ${one}` : `Deleted ${n} ${many}`);
+
+// ---------------------------------------------------------------- the store
+
+export function createStore(
+  db: Sql,
+  opts: { now?: () => number; onError?: (e: Error) => void; onReadOnly?: () => void } = {},
+): Store {
   const now = opts.now ?? Date.now;
-  migrate(db);
+  let readOnly = false;
+  try {
+    migrate(db);
+  } catch {
+    readOnly = true;
+    opts.onReadOnly?.();
+  }
 
-  const readFolder = (id: string) =>
-    db.get<FolderRow>('select * from folders where id = ? and deleted_at is null', [id]);
+  const tables = {} as Tables;
+  for (const name of TABLES) {
+    tables[name] = new Map();
+    try {
+      for (const r of db.all<Row>(`select * from ${name}`)) tables[name].set(rowKey(name, r), r);
+    } catch {
+      // A table an older, read-only database doesn't have yet: empty.
+    }
+  }
+  const kvRows = db.all<{ key: string; value: string }>('select key, value from kv');
+  const draftRows = db.all<{ key: string; body: string }>('select key, body from drafts');
+  let state = derive(tables, Object.fromEntries(kvRows.map((r) => [r.key, r.value])), Object.fromEntries(draftRows.map((r) => [r.key, r.body])));
 
-  let state: State = {
-    folders: Object.fromEntries(
-      db.all<FolderRow>('select * from folders where deleted_at is null').map((r) => [r.id, fromRow(r)]),
-    ),
-    kv: Object.fromEntries(db.all<{ key: string; value: string }>('select key, value from kv').map((r) => [r.key, r.value])),
-    drafts: Object.fromEntries(db.all<{ key: string; body: string }>('select key, body from drafts').map((r) => [r.key, r.body])),
-  };
-  const undoStack: { seq: number; op: UndoOp }[] = db
-    .all<{ seq: number; op: string }>('select seq, op from undo order by seq')
-    .map((r) => ({ seq: r.seq, op: JSON.parse(r.op) as UndoOp }));
+  const undoStack: Entry[] = readOnly
+    ? []
+    : db.all<{ seq: number; op: string }>('select seq, op from undo order by seq').flatMap((r) => {
+        try {
+          const e = JSON.parse(r.op) as Omit<Entry, 'seq'>;
+          return Array.isArray(e.snaps) ? [{ ...e, seq: r.seq }] : [];
+        } catch {
+          return [];
+        }
+      });
+
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
 
-  /** Show `next` now; write; on failure put `state` back. Returns whether the write held. */
-  /** keepOnFail: leave the new state on screen even if the write fails (drafts — the user's typing must not vanish). */
-  function commit(next: State, write: () => void, inverse: UndoOp | null, keepOnFail = false): boolean {
+  function writeRow(table: Table, key: string, row: Row | null): void {
+    if (row) {
+      const cols = Object.keys(row);
+      db.run(
+        `insert or replace into ${table} (${cols.map((c) => `"${c}"`).join(', ')}) values (${cols.map(() => '?').join(', ')})`,
+        cols.map((c) => row[c]),
+      );
+    } else {
+      const keys = TABLES.includes(table) ? key.split('\u0000') : [];
+      const names = table === 'folder_spaces' ? ['folder_id', 'space_id'] : ['id'];
+      db.run(`delete from ${table} where ${names.map((n) => `${n} = ?`).join(' and ')}`, keys);
+    }
+  }
+
+  /**
+   * Applies row changes: shows them, writes them (plus `extra` in the same transaction), rolls back on failure.
+   * Returns the snapshots taken, or null if it didn't hold.
+   */
+  function apply(
+    changes: { table: Table; key: string; row: Row | null }[],
+    extra: (snaps: Snapshot[]) => void,
+    next?: (s: State) => State,
+  ): Snapshot[] | null {
+    const snaps: Snapshot[] = [];
+    const seen = new Set<string>();
+    const touched = new Set<Table>();
+    const prevTables = { ...tables };
+    const prevState = state;
+    for (const c of changes) {
+      const id = `${c.table}\u0001${c.key}`;
+      if (!seen.has(id)) {
+        seen.add(id);
+        snaps.push({ table: c.table, key: c.key, before: tables[c.table].get(c.key) ?? null });
+      }
+      if (!touched.has(c.table)) {
+        touched.add(c.table);
+        tables[c.table] = new Map(tables[c.table]);
+      }
+      if (c.row) tables[c.table].set(c.key, c.row);
+      else tables[c.table].delete(c.key);
+    }
+    let shown = derive(tables, state.kv, state.drafts);
+    if (next) shown = next(shown);
+    state = shown;
+    notify();
+    try {
+      db.transaction(() => {
+        for (const s of snaps) writeRow(s.table, s.key, tables[s.table].get(s.key) ?? null);
+        extra(snaps);
+      });
+      return snaps;
+    } catch (e) {
+      Object.assign(tables, prevTables);
+      state = prevState;
+      notify();
+      opts.onError?.(e instanceof Error ? e : new Error(String(e)));
+      return null;
+    }
+  }
+
+  function record(label: string, snaps: Snapshot[], coalesce?: string): () => void {
+    // Runs inside the transaction: add (or extend) the undo entry.
+    return () => {
+      const top = undoStack[undoStack.length - 1];
+      const t = now();
+      if (coalesce && top && top.coalesce === coalesce && t - top.at < COALESCE_MS) {
+        const have = new Set(top.snaps.map((s) => `${s.table}\u0001${s.key}`));
+        const merged = { ...top, at: t, snaps: [...top.snaps, ...snaps.filter((s) => !have.has(`${s.table}\u0001${s.key}`))] };
+        db.run('update undo set op = ? where seq = ?', [JSON.stringify({ label, snaps: merged.snaps, coalesce, at: t }), top.seq]);
+        pending = () => (undoStack[undoStack.length - 1] = merged);
+        return;
+      }
+      const entry = { label, snaps, coalesce, at: t };
+      db.run('insert into undo (op) values (?)', [JSON.stringify(entry)]);
+      const seq = db.get<{ seq: number }>('select last_insert_rowid() as seq')!.seq;
+      db.run('delete from undo where seq not in (select seq from undo order by seq desc limit ?)', [UNDO_LIMIT]);
+      pending = () => {
+        undoStack.push({ ...entry, seq });
+        if (undoStack.length > UNDO_LIMIT) undoStack.splice(0, undoStack.length - UNDO_LIMIT);
+      };
+    };
+  }
+  let pending: (() => void) | null = null;
+
+  function refuse(): false {
+    opts.onError?.(new Error('read-only'));
+    return false;
+  }
+
+  const store: Store = {
+    getState: () => state,
+    subscribe(cb) {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    isReadOnly: () => readOnly,
+
+    mutate(label, fn, o = {}) {
+      if (readOnly) return refuse();
+      const changes: { table: Table; key: string; row: Row | null }[] = [];
+      const tx: Tx = {
+        put: (table, row) => changes.push({ table, key: rowKey(table, row), row }),
+        remove: (table, key) => changes.push({ table, key: rowKey(table, key), row: null }),
+      };
+      try {
+        fn(tx, state);
+      } catch (e) {
+        opts.onError?.(e instanceof Error ? e : new Error(String(e)));
+        return false;
+      }
+      if (!changes.length && !o.also) return true;
+      pending = null;
+      const snaps = apply(
+        changes,
+        (taken) => {
+          if (taken.length) record(label, taken, o.coalesce)();
+          o.also?.();
+        },
+        o.next,
+      );
+      if (!snaps) {
+        pending = null;
+        return false;
+      }
+      // record() set `pending` inside the transaction; the in-memory stack changes only now that it held.
+      (pending as (() => void) | null)?.();
+      pending = null;
+      return true;
+    },
+
+    undo() {
+      if (readOnly) return null;
+      const top = undoStack[undoStack.length - 1];
+      if (!top) return null;
+      const ok = apply(
+        top.snaps.map((s) => ({ table: s.table, key: s.key, row: s.before })),
+        () => db.run('delete from undo where seq = ?', [top.seq]),
+      );
+      if (!ok) return null;
+      undoStack.pop();
+      return top.label;
+    },
+    canUndo: () => undoStack.length > 0,
+
+    createFolder(input = {}) {
+      const t = now();
+      const f: Folder = {
+        id: newId(t), title: input.title ?? '', color: input.color ?? null, symbol: null, gravity: null,
+        pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
+      };
+      const draft = input.clearDraft;
+      const ok = store.mutate('Made a folder', (tx) => tx.put('folders', folderRow(f)), draft === undefined ? {} : clearing(draft));
+      return ok ? f : null;
+    },
+
+    captureFolder({ title, spaceIds, schedule, clearDraft }) {
+      const t = now();
+      const f: Folder = {
+        id: newId(t), title, color: null, symbol: null, gravity: null,
+        pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
+      };
+      const ok = store.mutate(
+        'Caught a thought',
+        (tx) => {
+          tx.put('folders', folderRow(f));
+          for (const sid of spaceIds) tx.put('folder_spaces', { folder_id: f.id, space_id: sid });
+          if (schedule) tx.put('schedules', scheduleRow({ ...schedule, id: newId(t), folderId: f.id }));
+        },
+        clearDraft === undefined ? {} : clearing(clearDraft),
+      );
+      return ok ? f : null;
+    },
+
+    updateFolder(id, patch) {
+      const cur = state.folders[id];
+      if (!cur) return;
+      const { pinned, ...rest } = patch;
+      let pinOrder = cur.pinOrder;
+      if (pinned === true && pinOrder === null) pinOrder = topPin();
+      if (pinned === false) pinOrder = null;
+      const textOnly = Object.keys(patch).every((k) => k === 'title');
+      store.mutate(
+        'Edited a folder',
+        (tx) => tx.put('folders', folderRow({ ...cur, ...rest, pinOrder, pinned: pinOrder !== null, touchedAt: now() })),
+        textOnly ? { coalesce: `folder-title:${id}` } : {},
+      );
+    },
+
+    deleteFolder(id) {
+      if (state.folders[id]) store.mutate('Deleted folder', (tx, s) => removeFolder(tx, s, id));
+    },
+    deleteFolders(ids) {
+      const live = ids.filter((id) => state.folders[id]);
+      if (live.length) store.mutate(plural(live.length, 'folder', 'folders'), (tx, s) => live.forEach((id) => removeFolder(tx, s, id)));
+    },
+
+    setPinned(id, pinned) {
+      store.updateFolder(id, { pinned });
+    },
+    movePin(id, before) {
+      const cur = state.folders[id];
+      if (!cur || cur.pinOrder === null) return;
+      const pins = Object.values(state.folders)
+        .filter((f) => f.pinOrder !== null && f.id !== id)
+        .sort((a, b) => a.pinOrder! - b.pinOrder!);
+      const i = before === null ? pins.length : pins.findIndex((f) => f.id === before);
+      if (i < 0) return;
+      const order = between(pins[i - 1]?.pinOrder ?? null, pins[i]?.pinOrder ?? null);
+      store.mutate('Moved a pin', (tx) => tx.put('folders', folderRow({ ...cur, pinOrder: order })));
+    },
+
+    addBlock(folderId, kind, after) {
+      if (!state.folders[folderId]) return null;
+      const list = blocksOf(folderId);
+      const i = after === undefined ? list.length : list.findIndex((b) => b.id === after) + 1;
+      const position = between(list[i - 1]?.position ?? null, list[i]?.position ?? null);
+      const b: Block = { id: newId(now()), folderId, kind, body: '', checked: false, position };
+      return store.mutate('Added a line', (tx) => {
+        tx.put('blocks', blockRow(b));
+        touch(tx, folderId);
+      })
+        ? b
+        : null;
+    },
+    updateBlock(id, patch) {
+      const cur = state.blocks[id];
+      if (!cur) return;
+      const textOnly = Object.keys(patch).every((k) => k === 'body');
+      store.mutate(
+        'Edited a line',
+        (tx) => {
+          tx.put('blocks', blockRow({ ...cur, ...patch }));
+          touch(tx, cur.folderId);
+        },
+        textOnly ? { coalesce: `block:${id}` } : {},
+      );
+    },
+    moveBlock(id, before) {
+      const cur = state.blocks[id];
+      if (!cur) return;
+      const list = blocksOf(cur.folderId).filter((b) => b.id !== id);
+      const i = before === null ? list.length : list.findIndex((b) => b.id === before);
+      if (i < 0) return;
+      const position = between(list[i - 1]?.position ?? null, list[i]?.position ?? null);
+      store.mutate('Moved a line', (tx) => tx.put('blocks', blockRow({ ...cur, position })));
+    },
+    deleteBlock(id) {
+      const cur = state.blocks[id];
+      if (cur) store.mutate('Deleted a line', (tx) => tx.remove('blocks', { id }));
+    },
+
+    createSpace(name, color) {
+      const last = Object.values(state.spaces).reduce<number | null>((m, s) => (m === null || s.position > m ? s.position : m), null);
+      const sp: Space = { id: newId(now()), name, color, position: between(last, null) };
+      return store.mutate('Made a space', (tx) => tx.put('spaces', spaceRow(sp))) ? sp : null;
+    },
+    updateSpace(id, patch) {
+      const cur = state.spaces[id];
+      if (cur) store.mutate('Edited a space', (tx) => tx.put('spaces', spaceRow({ ...cur, ...patch })));
+    },
+    moveSpace(id, before) {
+      const cur = state.spaces[id];
+      if (!cur) return;
+      const list = Object.values(state.spaces).filter((s) => s.id !== id).sort((a, b) => a.position - b.position);
+      const i = before === null ? list.length : list.findIndex((s) => s.id === before);
+      if (i < 0) return;
+      const position = between(list[i - 1]?.position ?? null, list[i]?.position ?? null);
+      store.mutate('Moved a space', (tx) => tx.put('spaces', spaceRow({ ...cur, position })));
+    },
+    deleteSpace(id) {
+      if (!state.spaces[id]) return;
+      store.mutate('Deleted space', (tx, s) => {
+        tx.remove('spaces', { id });
+        for (const [fid, sids] of Object.entries(s.folderSpaces)) {
+          if (sids.includes(id)) tx.remove('folder_spaces', { folder_id: fid, space_id: id });
+        }
+      });
+    },
+    setFolderSpaces(folderId, spaceIds) {
+      if (!state.folders[folderId]) return;
+      const have = state.folderSpaces[folderId] ?? [];
+      const want = spaceIds.filter((sid) => state.spaces[sid]);
+      store.mutate('Changed spaces', (tx) => {
+        for (const sid of have) if (!want.includes(sid)) tx.remove('folder_spaces', { folder_id: folderId, space_id: sid });
+        for (const sid of want) if (!have.includes(sid)) tx.put('folder_spaces', { folder_id: folderId, space_id: sid });
+        touch(tx, folderId);
+      });
+    },
+    addToSpace(folderIds, spaceId) {
+      if (!state.spaces[spaceId]) return;
+      const ids = folderIds.filter((id) => state.folders[id] && !(state.folderSpaces[id] ?? []).includes(spaceId));
+      if (ids.length) store.mutate('Added to a space', (tx) => ids.forEach((id) => tx.put('folder_spaces', { folder_id: id, space_id: spaceId })));
+    },
+    setSchedule(folderId, s) {
+      if (!state.folders[folderId]) return;
+      const existing = Object.values(state.schedules).filter((x) => x.folderId === folderId);
+      store.mutate(s ? 'Scheduled' : 'Removed the schedule', (tx) => {
+        for (const x of existing) tx.remove('schedules', { id: x.id });
+        if (s) tx.put('schedules', scheduleRow({ ...s, id: newId(now()), folderId }));
+        touch(tx, folderId);
+      });
+    },
+
+    setKv(key, value) {
+      if (readOnly) return void refuse();
+      plain({ ...state, kv: { ...state.kv, [key]: value } }, () =>
+        db.run('insert into kv (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', [key, value]),
+      );
+    },
+    setDraft(key, body) {
+      if (body === '') return store.clearDraft(key);
+      if (readOnly) return void refuse();
+      plain(
+        { ...state, drafts: { ...state.drafts, [key]: body } },
+        () =>
+          db.run(
+            'insert into drafts (key, body, updated_at) values (?, ?, ?) on conflict(key) do update set body = excluded.body, updated_at = excluded.updated_at',
+            [key, body, now()],
+          ),
+        true,
+      );
+    },
+    clearDraft(key) {
+      if (!(key in state.drafts) || readOnly) return;
+      const drafts = { ...state.drafts };
+      delete drafts[key];
+      plain({ ...state, drafts }, () => db.run('delete from drafts where key = ?', [key]));
+    },
+  };
+
+
+  /** Clears a draft in the same write as a mutation. */
+  function clearing(draft: string) {
+    return {
+      also: () => db.run('delete from drafts where key = ?', [draft]),
+      next: (s: State) => {
+        if (!(draft in s.drafts)) return s;
+        const drafts = { ...s.drafts };
+        delete drafts[draft];
+        return { ...s, drafts };
+      },
+    };
+  }
+
+  function plain(next: State, write: () => void, keepOnFail = false): void {
     const prev = state;
     state = next;
     notify();
     try {
-      let seq = 0;
-      db.transaction(() => {
-        write();
-        if (inverse) {
-          db.run('insert into undo (op) values (?)', [JSON.stringify(inverse)]);
-          seq = db.get<{ seq: number }>('select last_insert_rowid() as seq')!.seq;
-          db.run('delete from undo where seq not in (select seq from undo order by seq desc limit ?)', [UNDO_LIMIT]);
-        }
-      });
-      if (inverse) {
-        undoStack.push({ seq, op: inverse });
-        if (undoStack.length > UNDO_LIMIT) undoStack.splice(0, undoStack.length - UNDO_LIMIT);
-      }
-      return true;
+      db.transaction(write);
     } catch (e) {
       if (!keepOnFail) {
         state = prev;
         notify();
       }
       opts.onError?.(e instanceof Error ? e : new Error(String(e)));
-      return false;
     }
   }
 
-  function patchSql(id: string, patch: Partial<Record<keyof typeof COLUMNS, unknown>>): void {
-    const keys = Object.keys(patch) as (keyof typeof COLUMNS)[];
-    if (!keys.length) return;
-    db.run(
-      `update folders set ${keys.map((k) => `${COLUMNS[k]} = ?`).join(', ')} where id = ?`,
-      [...keys.map((k) => toSql(patch[k])), id],
+  function blocksOf(folderId: string): Block[] {
+    return Object.values(state.blocks).filter((b) => b.folderId === folderId).sort((a, b) => a.position - b.position);
+  }
+  function topPin(): number {
+    const min = Object.values(state.folders).reduce<number | null>(
+      (m, f) => (f.pinOrder === null ? m : m === null || f.pinOrder < m ? f.pinOrder : m),
+      null,
     );
+    return between(null, min);
+  }
+  function touch(tx: Tx, folderId: string) {
+    const f = state.folders[folderId];
+    if (f) tx.put('folders', folderRow({ ...f, touchedAt: now() }));
+  }
+  function removeFolder(tx: Tx, s: State, id: string) {
+    tx.remove('folders', { id });
+    for (const b of Object.values(s.blocks)) if (b.folderId === id) tx.remove('blocks', { id: b.id });
+    for (const x of Object.values(s.schedules)) if (x.folderId === id) tx.remove('schedules', { id: x.id });
+    for (const sid of s.folderSpaces[id] ?? []) tx.remove('folder_spaces', { folder_id: id, space_id: sid });
   }
 
-  const withFolder = (f: Folder): State => ({ ...state, folders: { ...state.folders, [f.id]: f } });
-  const withoutFolder = (id: string): State => {
-    const folders = { ...state.folders };
-    delete folders[id];
-    return { ...state, folders };
-  };
-
-  /** Applies an undo op as a mutation of its own, minus the undo entry; extra runs in the same transaction. */
-  function apply(op: UndoOp, extra: () => void): boolean {
-    if (op.t === 'delete') {
-      return commit(withoutFolder(op.id), () => {
-        db.run('update folders set deleted_at = ? where id = ?', [now(), op.id]);
-        extra();
-      }, null);
-    }
-    if (op.t === 'restore') {
-      let restored: Folder | undefined;
-      const prev = state;
-      const ok = commit(state, () => {
-        db.run('update folders set deleted_at = null where id = ?', [op.id]);
-        const row = readFolder(op.id);
-        if (row) restored = fromRow(row);
-        extra();
-      }, null);
-      if (ok && restored) {
-        state = { ...prev, folders: { ...prev.folders, [restored.id]: restored } };
-        notify();
-      }
-      return ok;
-    }
-    const cur = state.folders[op.id];
-    if (!cur) return commit(state, extra, null);
-    return commit(withFolder({ ...cur, ...op.patch }), () => {
-      patchSql(op.id, op.patch);
-      extra();
-    }, null);
-  }
-
-  return {
-    getState: () => state,
-    subscribe(cb) {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    createFolder(input = {}) {
-      const t = now();
-      const f: Folder = {
-        id: newId(t), title: input.title ?? '', color: input.color ?? null, symbol: null, gravity: null,
-        pinned: false, createdAt: t, touchedAt: t, completedAt: null,
-      };
-      const draft = input.clearDraft;
-      let next = withFolder(f);
-      if (draft !== undefined && draft in next.drafts) {
-        const drafts = { ...next.drafts };
-        delete drafts[draft];
-        next = { ...next, drafts };
-      }
-      const ok = commit(next, () => {
-        db.run(
-          'insert into folders (id, title, color, created_at, touched_at) values (?, ?, ?, ?, ?)',
-          [f.id, f.title, f.color, f.createdAt, f.touchedAt],
-        );
-        if (draft !== undefined) db.run('delete from drafts where key = ?', [draft]);
-      }, { t: 'delete', id: f.id });
-      return ok ? f : null;
-    },
-    updateFolder(id, patch) {
-      const cur = state.folders[id];
-      if (!cur) return;
-      const before: FolderPatch & { touchedAt: number } = { touchedAt: cur.touchedAt };
-      for (const k of Object.keys(patch) as (keyof FolderPatch)[]) (before as Record<string, unknown>)[k] = cur[k];
-      const next = { ...patch, touchedAt: now() };
-      commit(withFolder({ ...cur, ...next }), () => patchSql(id, next), { t: 'patch', id, patch: before });
-    },
-    deleteFolder(id) {
-      if (!state.folders[id]) return;
-      commit(withoutFolder(id), () => {
-        db.run('update folders set deleted_at = ? where id = ?', [now(), id]);
-      }, { t: 'restore', id });
-    },
-    undo() {
-      const top = undoStack[undoStack.length - 1];
-      if (!top) return false;
-      const ok = apply(top.op, () => db.run('delete from undo where seq = ?', [top.seq]));
-      if (ok) undoStack.pop();
-      return ok;
-    },
-    canUndo: () => undoStack.length > 0,
-    setKv(key, value) {
-      commit({ ...state, kv: { ...state.kv, [key]: value } }, () => {
-        db.run('insert into kv (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', [key, value]);
-      }, null);
-    },
-    setDraft(key, body) {
-      if (body === '') return this.clearDraft(key);
-      commit({ ...state, drafts: { ...state.drafts, [key]: body } }, () => {
-        db.run(
-          'insert into drafts (key, body, updated_at) values (?, ?, ?) on conflict(key) do update set body = excluded.body, updated_at = excluded.updated_at',
-          [key, body, now()],
-        );
-      }, null, true);
-    },
-    clearDraft(key) {
-      if (!(key in state.drafts)) return;
-      const drafts = { ...state.drafts };
-      delete drafts[key];
-      commit({ ...state, drafts }, () => db.run('delete from drafts where key = ?', [key]), null);
-    },
-  };
+  return store;
 }

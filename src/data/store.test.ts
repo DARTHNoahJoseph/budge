@@ -57,13 +57,13 @@ test('undo reverses create, update and delete in order', () => {
   const f = s.createFolder({ title: 'A' })!;
   s.updateFolder(f.id, { title: 'B' });
   s.deleteFolder(f.id);
-  assert.equal(s.undo(), true);
+  assert.notEqual(s.undo(), null);
   assert.equal(s.getState().folders[f.id].title, 'B');
-  assert.equal(s.undo(), true);
+  assert.notEqual(s.undo(), null);
   assert.equal(s.getState().folders[f.id].title, 'A');
-  assert.equal(s.undo(), true);
+  assert.notEqual(s.undo(), null);
   assert.equal(s.getState().folders[f.id], undefined);
-  assert.equal(s.undo(), false);
+  assert.equal(s.undo(), null);
   assert.equal(s.canUndo(), false);
 });
 
@@ -74,7 +74,7 @@ test('undo survives a new store on the same file', () => {
   a.updateFolder(f.id, { title: 'After' });
   const b = createStore(openNodeSql(file));
   assert.equal(b.canUndo(), true);
-  b.undo();
+  assert.notEqual(b.undo(), null);
   assert.equal(b.getState().folders[f.id].title, 'Before');
   const c = createStore(openNodeSql(file));
   assert.equal(c.getState().folders[f.id].title, 'Before');
@@ -126,20 +126,25 @@ test('rolls back state when the write throws', () => {
   assert.equal(errors.length, 1);
   assert.ok(calls > 0);
   // Only the create is undoable: the failed update left no undo entry.
-  assert.equal(s.undo(), true);
+  assert.notEqual(s.undo(), null);
   assert.equal(s.getState().folders[f.id], undefined);
-  assert.equal(s.undo(), false);
+  assert.equal(s.undo(), null);
 });
 
 test('undo stack keeps the newest 50', () => {
   const db = openNodeSql(':memory:');
-  const s = createStore(db);
+  const c = clock(0);
+  const s = createStore(db, { now: c.now });
   const f = s.createFolder({ title: '0' })!;
-  for (let i = 1; i <= UNDO_LIMIT; i++) s.updateFolder(f.id, { title: String(i) });
+  // 3 s apart, so title edits don't coalesce into one entry.
+  for (let i = 1; i <= UNDO_LIMIT; i++) {
+    c.set(i * 3000);
+    s.updateFolder(f.id, { title: String(i) });
+  }
   assert.equal(UNDO_LIMIT, 50);
   assert.equal(db.get<{ n: number }>('select count(*) as n from undo')?.n, 50);
-  for (let i = 0; i < 50; i++) assert.equal(s.undo(), true);
-  assert.equal(s.undo(), false);
+  for (let i = 0; i < 50; i++) assert.notEqual(s.undo(), null);
+  assert.equal(s.undo(), null);
   // The oldest entry (undo the create) fell off; the folder stays at its first title.
   assert.equal(s.getState().folders[f.id].title, '0');
 });
