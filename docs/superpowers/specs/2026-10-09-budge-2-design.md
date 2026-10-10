@@ -134,7 +134,8 @@ One SQLite database (`budge2.db`), versioned migrations, WAL on.
 | `undo` | the last 50 inverse operations (survives restarts) |
 
 - **Writes are local and synchronous to the screen**: a repo call updates the in-memory store
-  (screens re-render at once) and queues the SQL write in one serialized queue. A failed write
+  (screens re-render at once) and writes SQL in the same call through expo-sqlite's synchronous
+  API, inside one transaction with its undo entry — serialized by construction. A failed write
   rolls the store back and shows a plain message — the only error users can meet in v1.
 - **Undo**: every repo mutation returns its inverse; `undo()` applies the last one. Delete is a
   soft delete (`deleted_at`) until undo can no longer reach it.
@@ -148,7 +149,8 @@ One SQLite database (`budge2.db`), versioned migrations, WAL on.
 ### 4.4 Ported from Budge (copied with their tests, then owned by Budge 2)
 
 `types/index.ts`; `services/{time,schedules,goals,brief,serial}.ts`; `updates/{types,fromSchedule}.ts`;
-`today/{week,payload,summary,fan}.ts`; `orb/{geometry,prefs,menu}.ts`; `theme/{tokens,textPrefs}.ts`.
+`today/{week,payload,summary,fan}.ts`; `orb/{geometry,prefs}.ts`; `theme/textPrefs.ts` (Budge's
+`theme/tokens.ts` values seed `src/design/palette.ts`; `orb/menu.ts` is rewritten for Budge 2's tabs).
 Not ported: everything under `idealog/` (WebView board), `storage/`, `backend/`, `feedback/`.
 
 ### 4.5 Notifications (P4)
