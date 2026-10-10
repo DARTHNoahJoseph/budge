@@ -10,7 +10,7 @@ import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { toEngine } from '../../src/logic/today/adapter';
 import { nextLevel, monthGrid, weekOf, type Level } from '../../src/logic/calendar/geometry';
 import { addDays } from '../../src/logic/services/schedules';
-import { formatMinute, localDateKey } from '../../src/logic/services/time';
+import { localDateKey } from '../../src/logic/services/time';
 import { blocksByDay } from '../../src/calendar/data';
 import { DayView } from '../../src/calendar/DayView';
 import { WeekView } from '../../src/calendar/WeekView';
@@ -74,9 +74,9 @@ export default function Calendar() {
         : new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
   const open = (folderId: string) => router.push({ pathname: '/folder/[id]', params: { id: folderId } });
+  // The exact day and time travel as data, not as words for the parser to guess (no wrong years).
   const create = (start: number, end: number) => {
-    const when = day === today ? 'today' : `${MONTHS[m - 1].toLowerCase()} ${d}`;
-    router.push({ pathname: '/capture', params: { prefill: `${when} ${formatMinute(start)}-${formatMinute(end)} ` } });
+    router.push({ pathname: '/capture', params: { date: day, start: String(start), end: String(end) } });
   };
   const inner = width - PAGE_MARGIN * 2;
 
@@ -95,7 +95,7 @@ export default function Calendar() {
       <GestureDetector gesture={gestures}>
         <View style={{ flex: 1, paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.m }}>
           {level === 'day' ? (
-            <DayView blocks={byDay[day] ?? []} isToday={day === today} nowMinute={nowMinute} width={inner} onOpen={open} onCreate={create} />
+            <DayView blocks={byDay[day] ?? []} isToday={day === today} nowMinute={nowMinute} width={inner} onOpen={open} onCreate={day >= today ? create : undefined} />
           ) : level === 'week' ? (
             <WeekView days={week} byDay={byDay} today={today} selected={day} nowMinute={nowMinute} width={inner} onSelect={setDay} onOpen={open} />
           ) : (

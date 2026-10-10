@@ -67,7 +67,8 @@ export function todayModel(input: {
       .map(({ folderId, title }) => ({ folderId, title })),
     nextUp: pending.find((b) => b.endMinute > nowMin) ?? null,
     updates: payload.updates,
-    ended: day.blocks.length > 0 && pending.length === 0,
+    // A miss that still needs a decision keeps the day open.
+    ended: day.blocks.length > 0 && pending.length === 0 && !day.blocks.some((b) => b.status === 'missed' && b.recovery.length > 0),
     tomorrow: { count: tomorrowPending.length, first: tomorrowPending[0] ? formatMinute(tomorrowPending[0].startMinute) : null },
     view,
   };

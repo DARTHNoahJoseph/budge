@@ -101,3 +101,33 @@ test('a v2 database migrates to 3 with everything intact', () => {
   assert.deepEqual(s.getState().schedules['s'].days, [1, 3]);
   assert.deepEqual(s.getState().occurrences, {});
 });
+
+test('a moved session starts fresh: Not today on it asks again what happens', () => {
+  const { s, block } = setup();
+  s.checkIn(block, 'postpone', NOW, 'tomorrow');
+  const moved = Object.values(s.getState().occurrences).find((o) => o.id !== block.id)!;
+  assert.equal(moved.recoveryChoice, undefined);
+  const SUN = new Date(2026, 9, 11, 9, 30);
+  s.checkIn(moved, 'missed', SUN);
+  const after = s.getState().occurrences[moved.id];
+  assert.equal(after.status, 'missed');
+  assert.equal(after.recoveryChoice, undefined);
+});
+
+test('the store refuses check-ins on a point that has already moved on', () => {
+  const { s, block } = setup();
+  s.checkIn(block, 'done', NOW);
+  const done = s.getState().occurrences[block.id];
+  assert.equal(s.checkIn(block, 'postpone', NOW, 'tomorrow'), false);
+  assert.equal(s.getState().occurrences[block.id], done);
+  assert.equal(s.recover(done, 'tomorrow', NOW), false);
+});
+
+test('a recovery decision can only be made once', () => {
+  const { s, block } = setup();
+  s.checkIn(block, 'missed', NOW);
+  const missed = s.getState().occurrences[block.id];
+  assert.equal(s.recover(missed, 'tomorrow', NOW), true);
+  assert.equal(s.recover(missed, 'tomorrow', NOW), false);
+  assert.equal(Object.values(s.getState().occurrences).length, 2);
+});

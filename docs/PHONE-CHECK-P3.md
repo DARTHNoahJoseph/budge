@@ -1,5 +1,7 @@
 # Budge 2 — Phase 3 phone check (Today and calendars)
 
+**First: the orb.** Tap it → Home, Today, Calendar and Settings fan out around it at 9, 11, 1 and 3 o'clock. Tap one to go there; tap anywhere else and they tuck back. Drag the orb to the top half and tap → they fan downward.
+
 Phase 1 and 2 checks still apply. Go top to bottom; note anything off (screen + what happened).
 
 | # | Do | Expect |
@@ -13,7 +15,7 @@ Phase 1 and 2 checks still apply. Go top to bottom; note anything off (screen + 
 | 7 | Hold a point ⅓ s and slide toward "Not today" | The choice grows with a tick as you point at it; let go → "Not today — decided. · Undo" |
 | 8 | On a point you said Not today to: tap it | Its real options: Tomorrow / Later this week / Let it go |
 | 9 | Double-tap a pending point | Done straight away, with Undo |
-| 10 | Open Lunch's folder → "Getting there" → 20 → Done; back to Today | Lunch shows "Leave by 12:10pm"; the ⓘ shows "Leave by 12:10pm — it's 20 min to get there (you said)." |
+| 10 | Open Lunch's folder → "Getting there" → 20 → Done (on the bar above the keypad); back to Today | Lunch shows "Leave by 12:10pm"; the ⓘ shows "Leave by 12:10pm — it's 20 min to get there (you said)." |
 | 11 | Check in every timed point today | "That's the day." and tomorrow's peek ("Tomorrow: 1 thing, first at 7am.") |
 | 12 | Updates (when a leave-by is within 2 h, or a miss is undecided) | A sheet with what needs you; tap › for the next; ✕ dismisses it for good |
 | 13 | Orb → Calendar | Week view: S M T W T F S with dates, today ringed; your points in their colors |
@@ -21,6 +23,7 @@ Phase 1 and 2 checks still apply. Go top to bottom; note anything off (screen + 
 | 15 | Swipe left / right | Next / previous week (or day / month) |
 | 16 | Week: hold on the day letters and slide | A highlight glides day to day with a tick each; let go → that day is selected |
 | 17 | Month: tap a day | Day view of that day |
-| 18 | Day view: hold on an empty time and drag down | A ghost block snapping to 15 min with ticks; let go → capture opens with "<day> 5pm-6pm " written; type a title, Save |
+| 18 | Day view: hold on an empty time and drag down | A ghost block snapping to 15 min with ticks; let go → capture opens with that day and time already understood (chip); type a title, Save. On a day already past, nothing happens |
 | 19 | Tap a point in Day or Week | Its folder opens |
+| 19b | Postpone a point to Tomorrow; tomorrow, say Not today to it | It still asks what happens next (it doesn't vanish) |
 | 20 | Delete a folder that you checked in today, then Undo | Its check-ins come back with it |

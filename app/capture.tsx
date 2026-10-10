@@ -6,7 +6,6 @@
 import { useMemo, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect } from 'react';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { parseCapture } from '../src/logic/capture/parse';
 import { describeSchedule } from '../src/logic/board/describe';
@@ -25,10 +24,15 @@ export default function Capture() {
   const { p } = useTheme();
   const text = useStoreState((s) => s.drafts[KEY] ?? '');
   // From the calendar: the day and time are already written; the thought goes after them.
-  const { prefill } = useLocalSearchParams<{ prefill?: string }>();
-  useEffect(() => {
-    if (prefill && !store.getState().drafts[KEY]) store.setDraft(KEY, prefill);
-  }, [prefill, store]);
+  // From the calendar: the exact day and time, as a schedule of their own (the text can still override it).
+  const params = useLocalSearchParams<{ date?: string; start?: string; end?: string }>();
+  const fromCalendar =
+    params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date) && params.start
+      ? {
+          recur: 'once' as const, days: [], date: params.date, startMinute: Number(params.start),
+          durationMinutes: params.end ? Math.max(15, Number(params.end) - Number(params.start)) : null,
+        }
+      : null;
   const spaces = useStoreState((s) => s.spaces);
   const homeSpace = useStoreState((s) => s.kv['home.space'] || null);
   const [preset, setPreset] = useState<string[]>(() => (homeSpace && store.getState().spaces[homeSpace] ? [homeSpace] : []));
@@ -36,9 +40,10 @@ export default function Capture() {
   const parsed = useMemo(() => parseCapture(text, new Date(), list), [text, list]);
   // Tap the date chip to ignore it: the words stay in the title and nothing is scheduled.
   const [ignored, setIgnored] = useState<string | null>(null);
-  const said = parsed.schedule ? describeSchedule(parsed.schedule, localDateKey()) : null;
+  const understood = parsed.schedule ?? fromCalendar;
+  const said = understood ? describeSchedule(understood, localDateKey()) : null;
   const ignoring = said !== null && said === ignored;
-  const schedule = ignoring ? null : parsed.schedule;
+  const schedule = ignoring ? null : understood;
   const spaceIds = [...new Set([...preset, ...parsed.spaceIds])];
 
   // "@gy" at the end of the text → matching Spaces to tap in.

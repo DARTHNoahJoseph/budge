@@ -88,3 +88,12 @@ test('why explains a leave-by time in the user\'s own numbers', () => {
   assert.equal(why(b, 40), "Leave by 4:20pm — it's 40 min to get there (you said).");
   assert.equal(why(b, null), null);
 });
+
+test('the day does not end while a miss still needs a decision', () => {
+  const f = { gym: folder('gym', { title: 'Gym' }) };
+  const s = { g: at('g', 'gym', 7 * 60) };
+  const missed = { 'g@2026-10-10': { id: 'g@2026-10-10', goalId: 'gym', scheduleId: 'g', date: '2026-10-10', startMinute: 420, durationMinutes: 60, origin: 'user' as const, status: 'missed' as const, completedAt: null } };
+  assert.equal(model(f, s, missed).ended, false);
+  const decided = { 'g@2026-10-10': { ...missed['g@2026-10-10'], recoveryChoice: 'skip' } };
+  assert.equal(model(f, s, decided).ended, true);
+});

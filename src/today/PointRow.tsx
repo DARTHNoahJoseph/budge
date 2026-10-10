@@ -32,6 +32,7 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
     });
   const double = Gesture.Tap()
     .numberOfTaps(2)
+    .maxDelay(250)
     .runOnJS(true)
     .onEnd((_e, ok) => {
       if (ok && block.status === 'pending' && block.actionable) pick('done');

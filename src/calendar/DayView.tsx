@@ -19,7 +19,7 @@ export function DayView({
   blocks, isToday, nowMinute, width, onOpen, onCreate,
 }: {
   blocks: CalBlock[]; isToday: boolean; nowMinute: number; width: number;
-  onOpen: (folderId: string) => void; onCreate: (start: number, end: number) => void;
+  onOpen: (folderId: string) => void; /** Absent on days already past: nothing new starts there. */ onCreate?: (start: number, end: number) => void;
 }) {
   const { p } = useTheme();
   const range = dayRange(blocks);
@@ -32,6 +32,7 @@ export function DayView({
   const lastRef = useRef(0);
 
   const create = Gesture.Pan()
+    .enabled(!!onCreate)
     .activateAfterLongPress(300)
     .runOnJS(true)
     .onStart((e) => {
@@ -50,7 +51,7 @@ export function DayView({
       }
     })
     .onEnd(() => {
-      onCreate(startRef.current, lastRef.current);
+      onCreate?.(startRef.current, lastRef.current);
     })
     .onFinalize(() => setGhost(null));
 

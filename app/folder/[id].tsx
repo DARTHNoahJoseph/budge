@@ -4,7 +4,7 @@
  * nothing in it removes it (Budge's rule).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { InputAccessoryView, Keyboard, TextInput, View } from 'react-native';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { shallowEqual } from '../../src/data/memo';
@@ -19,6 +19,46 @@ import { FONTS, TYPE } from '../../src/design/type';
 import { SPACE } from '../../src/design/space';
 import type { BlockKind } from '../../src/data/store';
 import { S } from '../../src/strings';
+
+/** Minutes to get there: a number pad with a Done bar; saves on Done, on leaving the field, and if the folder closes mid-edit. */
+function TravelField({ value, onSave }: { value: number | null; onSave: (n: number | null) => void }) {
+  const { p } = useTheme();
+  const [text, setText] = useState(value === null ? '' : String(value));
+  const latest = useRef(text);
+  latest.current = text;
+  const commit = () => {
+    const t = latest.current.trim();
+    const n = t === '' ? null : Number(t);
+    if (n === null || (Number.isInteger(n) && n >= 0 && n < 600)) {
+      if (n !== value) onSave(n);
+    } else setText(value === null ? '' : String(value)); // not a time it could be: back to what was saved
+  };
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  useEffect(() => () => commitRef.current(), []);
+  return (
+    <>
+      <TextInput
+        value={text}
+        onChangeText={(t) => setText(t.replace(/[^0-9]/g, '').slice(0, 3))}
+        onEndEditing={commit}
+        keyboardType="number-pad"
+        inputAccessoryViewID="travel-done"
+        placeholder="0"
+        placeholderTextColor={p.inkFaint}
+        accessibilityLabel={`${S.travel}, minutes`}
+        style={{ minWidth: 56, minHeight: 36, fontFamily: FONTS.ui, fontSize: TYPE.callout.size, color: p.ink, backgroundColor: p.surface, borderRadius: 8, paddingHorizontal: SPACE.s, textAlign: 'right' }}
+      />
+      <InputAccessoryView nativeID="travel-done">
+        <View style={{ alignItems: 'flex-end', backgroundColor: p.surfaceSunken, paddingHorizontal: SPACE.l, borderTopWidth: 0.5, borderColor: p.line }}>
+          <Pressable accessibilityLabel={S.done} onPress={() => Keyboard.dismiss()}>
+            <Text variant="headline" color="accentBright">{S.done}</Text>
+          </Pressable>
+        </View>
+      </InputAccessoryView>
+    </>
+  );
+}
 
 function Label({ children }: { children: string }) {
   return <Text variant="footnote" color="inkSoft" style={{ marginTop: SPACE.l, marginBottom: SPACE.s }}>{children.toUpperCase()}</Text>;
@@ -117,20 +157,10 @@ export default function FolderScreen() {
               <View style={{ marginTop: SPACE.s, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
                   <Text variant="callout" color="inkSoft">{S.travel}</Text>
-                  <TextInput
+                  <TravelField
                     key={`travel:${schedule.id}`}
-                    defaultValue={schedule.travelMinutes === null ? '' : String(schedule.travelMinutes)}
-                    keyboardType="number-pad"
-                    returnKeyType="done"
-                    placeholder="0"
-                    placeholderTextColor={p.inkFaint}
-                    accessibilityLabel={`${S.travel}, minutes`}
-                    onEndEditing={(e) => {
-                      const t = e.nativeEvent.text.trim();
-                      const n = t === '' ? null : Number(t);
-                      if (n === null || (Number.isFinite(n) && n >= 0 && n < 600)) store.setTravel(id, n);
-                    }}
-                    style={{ minWidth: 56, minHeight: 36, fontFamily: FONTS.ui, fontSize: TYPE.callout.size, color: p.ink, backgroundColor: p.surface, borderRadius: 8, paddingHorizontal: SPACE.s, textAlign: 'right' }}
+                    value={schedule.travelMinutes}
+                    onSave={(n) => store.setTravel(id, n)}
                   />
                   <Text variant="callout" color="inkSoft">{S.travelUnit}</Text>
                 </View>

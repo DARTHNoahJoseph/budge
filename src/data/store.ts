@@ -632,15 +632,23 @@ export function createStore(
 
     checkIn(block, choice, at = new Date(now()), target, occupied = []) {
       if (!state.folders[block.goalId]) return false;
+      // Only a point that's still open can be checked in (never overwrite Done, never decide twice).
+      const stored = state.occurrences[block.id];
+      if (stored && stored.status !== 'pending') return false;
+      const { recoveryChoice: _old, ...fresh } = stored ?? block;
       if (choice === 'postpone') {
         if (!target) return false;
-        return moveBlock(block, target, at, occupied, 'missed');
+        return moveBlock(fresh, target, at, occupied, 'missed');
       }
-      const next: ScheduleBlock = { ...block, status: choice, completedAt: choice === 'done' ? at.toISOString() : null };
+      const next: ScheduleBlock = { ...fresh, status: choice, completedAt: choice === 'done' ? at.toISOString() : null };
       return store.mutate('Checked in', (tx) => tx.put('occurrences', occurrenceRow(next)));
     },
     recover(block, optionId, at = new Date(now()), occupied = []) {
       if (!state.folders[block.goalId]) return false;
+      // Only a stored miss that hasn't been decided yet.
+      const stored = state.occurrences[block.id];
+      if (!stored || stored.status !== 'missed' || stored.recoveryChoice) return false;
+      block = stored;
       if (optionId === 'tomorrow' || optionId === 'this-week') return moveBlock(block, optionId, at, occupied, block.status);
       return store.mutate('Checked in', (tx) => tx.put('occurrences', occurrenceRow({ ...block, recoveryChoice: optionId })));
     },
@@ -725,9 +733,12 @@ export function createStore(
   }
   /** The miss (with its decision) and the moved session, as one action — Budge never rewrites what happened. */
   function moveBlock(block: ScheduleBlock, target: 'tomorrow' | 'this-week', at: Date, occupied: ScheduleBlock[], status: ScheduleBlock['status']): boolean {
-    const decided: ScheduleBlock = { ...block, status: status === 'pending' ? 'missed' : status, recoveryChoice: target };
-    const after = applyRecovery(target, decided, [decided], () => newId(at.getTime()), at, occupied.length ? occupied : [decided]);
-    const moved = after.find((b) => b.id !== decided.id);
+    const { recoveryChoice: _none, ...plain } = block;
+    const decided: ScheduleBlock = { ...plain, status: status === 'pending' ? 'missed' : status, recoveryChoice: target };
+    // The moved session is a new, open point: it must not carry the miss's decision with it.
+    const base: ScheduleBlock = { ...plain, status: decided.status };
+    const after = applyRecovery(target, base, [base], () => newId(at.getTime()), at, occupied.length ? occupied : [base]);
+    const moved = after.find((b) => b.id !== base.id);
     return store.mutate('Moved', (tx) => {
       tx.put('occurrences', occurrenceRow(decided));
       if (moved) tx.put('occurrences', occurrenceRow(moved));
