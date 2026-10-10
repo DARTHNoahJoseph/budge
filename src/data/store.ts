@@ -16,7 +16,7 @@
  * transaction) and the store opens read-only: everything readable, every
  * change refused.
  */
-import { migrate } from './schema';
+import { LATEST, migrate } from './schema';
 import { newId } from './ids';
 import { TABLES, rowKey, type Row, type Snapshot, type Table } from './rows';
 import { between } from '../logic/board/order';
@@ -120,6 +120,12 @@ export interface Store {
   /** A missed point's decision: tomorrow / this-week add a moved block; skip / acknowledge just record it. */
   recover(block: ScheduleBlock, optionId: string, now?: Date, occupied?: ScheduleBlock[]): boolean;
   setTravel(folderId: string, minutes: number | null): boolean;
+  /** Everything, as one JSON-able object (Settings → Export). */
+  exportAll(): { app: 'budge-2'; version: number; exportedAt: string; tables: Record<string, Row[]> };
+  /** Replaces everything with an export from Budge 2 (this version or older). All or nothing; clears undo. */
+  importAll(file: unknown): { ok: true } | { ok: false; reason: string };
+  /** Empties every table and undo. Keeps only `onboarded`. Cannot be undone. */
+  deleteEverything(): boolean;
   setKv(key: string, value: string): void;
   setDraft(key: string, body: string): void;
   clearDraft(key: string): void;
@@ -661,6 +667,62 @@ export function createStore(
       );
     },
 
+    exportAll() {
+      const out: Record<string, Row[]> = {};
+      for (const t of TABLES) out[t] = [...tables[t].values()];
+      out.kv = db.all<Row>('select key, value from kv');
+      out.drafts = db.all<Row>('select key, body, updated_at from drafts');
+      return { app: 'budge-2', version: LATEST, exportedAt: new Date(now()).toISOString(), tables: out };
+    },
+
+    importAll(file) {
+      if (readOnly) return { ok: false, reason: 'read-only' };
+      const f = file as { app?: unknown; version?: unknown; tables?: Record<string, unknown> } | null;
+      if (!f || typeof f !== 'object' || f.app !== 'budge-2') return { ok: false, reason: "This isn't a Budge 2 export." };
+      if (typeof f.version !== 'number' || f.version > LATEST) return { ok: false, reason: 'This export is from a newer Budge 2. Update first.' };
+      if (!f.tables || typeof f.tables !== 'object') return { ok: false, reason: 'This export is empty or damaged.' };
+      const names = [...TABLES, 'kv', 'drafts'];
+      const rows: Record<string, Row[]> = {};
+      for (const n of names) {
+        const v = f.tables[n] ?? [];
+        // Rows must be plain objects whose keys are plain column names (they go into the SQL as identifiers).
+        const plainRow = (r: unknown) =>
+          !!r && typeof r === 'object' && !Array.isArray(r) && Object.keys(r as object).every((k) => /^[a-z_]{1,40}$/.test(k));
+        if (!Array.isArray(v) || !v.every(plainRow)) return { ok: false, reason: 'This export is damaged.' };
+        rows[n] = v as Row[];
+      }
+      try {
+        db.transaction(() => {
+          for (const n of [...names, 'undo']) db.run(`delete from ${n}`);
+          for (const n of names) {
+            for (const r of rows[n]) {
+              const cols = Object.keys(r);
+              db.run(`insert into ${n} (${cols.map((c) => `"${c}"`).join(', ')}) values (${cols.map(() => '?').join(', ')})`, cols.map((c) => r[c] as SqlValue));
+            }
+          }
+        });
+      } catch {
+        return { ok: false, reason: "That file couldn't be read in. Nothing was changed." };
+      }
+      reload();
+      return { ok: true };
+    },
+
+    deleteEverything() {
+      if (readOnly) return refuse();
+      try {
+        db.transaction(() => {
+          for (const n of [...TABLES, 'drafts', 'undo']) db.run(`delete from ${n}`);
+          db.run("delete from kv where key <> 'onboarded'");
+        });
+      } catch (e) {
+        opts.onError?.(e instanceof Error ? e : new Error(String(e)));
+        return false;
+      }
+      reload();
+      return true;
+    },
+
     setKv(key, value) {
       if (readOnly) return void refuse();
       plain({ ...state, kv: { ...state.kv, [key]: value } }, () =>
@@ -715,6 +777,19 @@ export function createStore(
       }
       opts.onError?.(e instanceof Error ? e : new Error(String(e)));
     }
+  }
+
+  /** Everything from the database again (after import / delete everything); undo starts empty. */
+  function reload() {
+    for (const name of TABLES) {
+      tables[name] = new Map();
+      for (const r of db.all<Row>(`select * from ${name}`)) tables[name].set(rowKey(name, r), r);
+    }
+    const kv = Object.fromEntries(db.all<{ key: string; value: string }>('select key, value from kv').map((r) => [r.key, r.value]));
+    const drafts = Object.fromEntries(db.all<{ key: string; body: string }>('select key, body from drafts').map((r) => [r.key, r.body]));
+    undoStack.splice(0, undoStack.length);
+    state = derive(tables, kv, drafts);
+    notify();
   }
 
   function blocksOf(folderId: string): Block[] {
