@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MENU, currentMenu } from './menu';
 
-test('four entries in order', () => {
+test('five entries in order; Spaces opens its own ring rather than a page', () => {
   assert.deepEqual(MENU.map((m) => [m.id, m.path, m.symbol]), [
     ['home', '/', 'house'],
+    ['spaces', null, 'square.grid.2x2'],
     ['today', '/today', 'sun.max'],
     ['calendar', '/calendar', 'calendar'],
     ['settings', '/settings', 'gearshape'],
