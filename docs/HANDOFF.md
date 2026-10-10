@@ -1,0 +1,63 @@
+# Budge 2 — handoff
+
+Last updated: 2026-10-10. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+
+Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own, X, Facebook,
+Instagram, Things 3, Linear, Superhuman, Airbnb, Headspace, Duolingo, Spotify, Notion). Same
+product and rules as Budge; a separate app. Founder: Noah.
+
+## Right now
+
+**Phase 1 (Foundation) is built** on branch `phase-1`, pending the founder's phone check
+(`docs/PHONE-CHECK-P1.md`) and the final review. Next: fix what the check finds → merge to `main`
+→ write the Phase 2 plan (Board and folders).
+
+## Where things are
+
+| What | Where |
+|---|---|
+| Code | `~/Documents/budge-2` → GitHub `DARTHNoahJoseph/budge-2` (private) |
+| Design | `docs/superpowers/specs/2026-10-09-budge-2-design.md` |
+| Research (12 apps, 325 strengths) | `docs/research/2026-10-09-great-apps-catalogue.md` — the P5 audit walks every row |
+| Plans | `docs/superpowers/plans/` |
+| Logic copied from Budge | `src/logic/PORTED.md` (from budge-app `3a6520b`; owned by Budge 2 now) |
+| Dev server | Terminal tab "Budge 2 dev server (tunnel)": `npx expo start --tunnel --port 8082 --clear` → `exp://ismysdu-darthdaddy-8082.exp.direct` |
+
+Kept apart from Budge: name "Budge 2", bundle id `com.darthnoahjoseph.budge2`, scheme `budge2`,
+database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in code.
+
+## What's built (Phase 1)
+
+- **Expo SDK 57**, React Native 0.86.3, Reanimated 4.5.1 + worklets **0.10.1**, expo-router native tabs.
+- **Design tokens** (`src/design/`): palettes for light, dark and true black, tested against WCAG
+  (body text AAA, secondary AA, accent ≥ 3:1, text on accent AA); iOS type scale in Rubik/Fraunces;
+  4-pt spacing; two springs (`snappy` never overshoots, `calm` soft) + crossfade for Reduce Motion;
+  a five-name haptic vocabulary.
+- **Data** (`src/data/`): SQLite (`budge2.db`, WAL) through one synchronous `Sql` interface;
+  versioned migrations (all spec tables); a store that shows every change at once, writes it in
+  one transaction with its undo entry, and rolls the screen back if the write fails (one quiet
+  toast). Undo (50 deep) and drafts survive force-quit. An older database is snapshotted with
+  `VACUUM INTO` before migrating.
+- **UI primitives** (`src/ui/`): Text (Dynamic Type, never capped), Pressable (press-in on every
+  touchable, optional haptic, ≥ 44 pt), Screen (orb lane + large title), Empty, Toast, ThemeProvider.
+- **The orb** (`src/orb/`, adapted from Budge): launch screen (big, then glides), tap = menu (glass
+  panel), hold and let go = capture, hold and move = drag (spot saved). Rules in
+  `src/logic/orb/gesture.ts`. VoiceOver actions.
+- **Screens**: Home (thoughts land as rows), Today and Calendar (empty states), Capture (stub:
+  saves on every keystroke), Settings (look: system / light / dark / true black).
+- **Tests**: 151 (`npm test`) — Budge's 112 ported unchanged + tokens, schema, store, orb rules.
+
+## Decisions to keep
+
+- Everything in Budge's rules (README): Budge computes, the model talks; nothing scores the user;
+  no wasted touches; no doubt, no "push through"; light delivery, heavy substance; no shadiness.
+- No spinners; nothing waits on a network; every destructive action undoable.
+- Haptics only `select / light / medium / success / warning`; motion only `snappy / calm`.
+- Copy lives in `src/strings.ts`.
+
+## Next, in order
+
+1. Founder's phone check of Phase 1 → fixes → merge `phase-1` to `main`.
+2. Phase 2 plan: Home board, folders (blocks), real capture (natural-language dates, @space), Spaces,
+   search + commands, pins, reorder, undo toasts, state restoration.
+3. Phases 3–5 per the spec.
