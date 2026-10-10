@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openNodeSql } from './sqlNode';
 import { createStore } from './store';
-import { MIGRATIONS, userVersion } from './schema';
+import { LATEST, MIGRATIONS, userVersion } from './schema';
 import type { Sql } from './sql';
 
 const tempDb = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'b2-')), 'test.db');
@@ -154,7 +154,7 @@ test('captureFolder makes the folder, its spaces and schedule in one undo entry 
   assert.equal(Object.values(s.getState().schedules).length, 0);
 });
 
-test('a Phase 1 database migrates to 2 with everything intact', () => {
+test('a Phase 1 database migrates to the latest with everything intact', () => {
   const file = tempDb();
   const v1 = openNodeSql(file);
   v1.exec(MIGRATIONS[0]);
@@ -166,7 +166,7 @@ test('a Phase 1 database migrates to 2 with everything intact', () => {
   v1.run(`insert into undo (op) values ('{"t":"delete","id":"p"}')`);
   const db = openNodeSql(file);
   const s = createStore(db);
-  assert.equal(userVersion(db), 2);
+  assert.equal(userVersion(db), LATEST);
   assert.equal(s.getState().folders['p'].pinned, true);
   assert.equal(s.getState().folders['d'], undefined);
   assert.equal(s.getState().drafts['capture'], 'half a thought');

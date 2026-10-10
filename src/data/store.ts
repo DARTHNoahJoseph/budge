@@ -20,6 +20,8 @@ import { migrate } from './schema';
 import { newId } from './ids';
 import { TABLES, rowKey, type Row, type Snapshot, type Table } from './rows';
 import { between } from '../logic/board/order';
+import { applyRecovery } from '../logic/services/brief';
+import type { ScheduleBlock } from '../logic/types';
 import type { Sql, SqlValue } from './sql';
 
 export interface Folder {
@@ -46,8 +48,12 @@ export interface ScheduleRow {
   date: string | null;
   startMinute: number | null;
   durationMinutes: number | null;
+  /** Minutes to get there — asked once, user-stated (Budge: no maps API). */
+  travelMinutes: number | null;
+  travelSource: 'user-stated' | null;
 }
-export type ScheduleInput = Omit<ScheduleRow, 'id' | 'folderId'>;
+export type ScheduleInput = Omit<ScheduleRow, 'id' | 'folderId' | 'travelMinutes' | 'travelSource'> &
+  Partial<Pick<ScheduleRow, 'travelMinutes' | 'travelSource'>>;
 
 export interface State {
   folders: Record<string, Folder>;
@@ -56,6 +62,8 @@ export interface State {
   /** folderId → spaceIds */
   folderSpaces: Record<string, string[]>;
   schedules: Record<string, ScheduleRow>;
+  /** Check-ins and moved sessions (ScheduleBlock with goalId = folder id). */
+  occurrences: Record<string, ScheduleBlock>;
   kv: Record<string, string>;
   drafts: Record<string, string>;
 }
@@ -107,6 +115,11 @@ export interface Store {
   addToSpace(folderIds: string[], spaceId: string): boolean;
   /** One schedule per folder in Phase 2; null removes it. */
   setSchedule(folderId: string, s: ScheduleInput | null): boolean;
+  /** Done / Not today / postpone (to the target the engine offered). One undo entry. */
+  checkIn(block: ScheduleBlock, choice: 'done' | 'missed' | 'postpone', now?: Date, target?: 'tomorrow' | 'this-week', occupied?: ScheduleBlock[]): boolean;
+  /** A missed point's decision: tomorrow / this-week add a moved block; skip / acknowledge just record it. */
+  recover(block: ScheduleBlock, optionId: string, now?: Date, occupied?: ScheduleBlock[]): boolean;
+  setTravel(folderId: string, minutes: number | null): boolean;
   setKv(key: string, value: string): void;
   setDraft(key: string, body: string): void;
   clearDraft(key: string): void;
@@ -149,10 +162,26 @@ const toSchedule = (r: Row): ScheduleRow => ({
   id: String(r.id), folderId: String(r.folder_id), recur: r.recur === 'once' ? 'once' : 'weekly',
   days: r.days ? String(r.days).split(',').filter(Boolean).map(Number) : [],
   date: (r.date as string) ?? null, startMinute: num(r.start_minute), durationMinutes: num(r.duration_minutes),
+  travelMinutes: num(r.travel_minutes), travelSource: r.travel_source === 'user-stated' ? 'user-stated' : null,
 });
 const scheduleRow = (s: ScheduleRow): Row => ({
   id: s.id, folder_id: s.folderId, recur: s.recur, days: s.days.join(','), date: s.date,
-  start_minute: s.startMinute, duration_minutes: s.durationMinutes, travel_minutes: null, travel_source: null,
+  start_minute: s.startMinute, duration_minutes: s.durationMinutes, travel_minutes: s.travelMinutes, travel_source: s.travelSource,
+});
+const toOccurrence = (r: Row): ScheduleBlock => {
+  const b: ScheduleBlock = {
+    id: String(r.id), goalId: String(r.folder_id), date: String(r.date), startMinute: Number(r.start_minute),
+    durationMinutes: Number(r.duration_minutes), origin: r.origin === 'proposed' ? 'proposed' : 'user',
+    status: r.status as ScheduleBlock['status'], completedAt: (r.completed_at as string) ?? null,
+  };
+  if (r.schedule_id) b.scheduleId = String(r.schedule_id);
+  if (r.recovery_choice) b.recoveryChoice = String(r.recovery_choice);
+  return b;
+};
+const occurrenceRow = (b: ScheduleBlock): Row => ({
+  id: b.id, folder_id: b.goalId, schedule_id: b.scheduleId ?? null, date: b.date, start_minute: b.startMinute,
+  duration_minutes: b.durationMinutes, origin: b.origin, status: b.status, completed_at: b.completedAt,
+  recovery_choice: b.recoveryChoice ?? null,
 });
 
 /**
@@ -206,7 +235,12 @@ function derive(t: Tables, kv: Record<string, string>, drafts: Record<string, st
     schedules = {};
     t.schedules.forEach((r) => (schedules[String(r.id)] = as(r, toSchedule)));
   }
-  return { folders, blocks, spaces, folderSpaces, schedules, kv, drafts };
+  let occurrences = prev?.occurrences as Record<string, ScheduleBlock>;
+  if (fresh('occurrences')) {
+    occurrences = {};
+    t.occurrences.forEach((r) => (occurrences[String(r.id)] = as(r, toOccurrence)));
+  }
+  return { folders, blocks, spaces, folderSpaces, schedules, occurrences, kv, drafts };
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? `Deleted ${one}` : `Deleted ${n} ${many}`);
@@ -421,7 +455,7 @@ export function createStore(
         (tx) => {
           tx.put('folders', folderRow(f));
           for (const sid of spaceIds) tx.put('folder_spaces', { folder_id: f.id, space_id: sid });
-          if (schedule) tx.put('schedules', scheduleRow({ ...schedule, id: newId(t), folderId: f.id }));
+          if (schedule) tx.put('schedules', scheduleRow({ travelMinutes: null, travelSource: null, ...schedule, id: newId(t), folderId: f.id }));
         },
         clearDraft === undefined ? {} : clearing(clearDraft),
       );
@@ -585,9 +619,38 @@ export function createStore(
       if (!s && !existing.length) return false;
       return store.mutate(s ? 'Scheduled' : 'Removed the schedule', (tx) => {
         for (const x of existing) tx.remove('schedules', { id: x.id });
-        if (s) tx.put('schedules', scheduleRow({ ...s, id: newId(now()), folderId }));
+        // A new schedule keeps the travel time the user already gave for this folder.
+        const keep = existing[0];
+        if (s)
+          tx.put('schedules', scheduleRow({
+            travelMinutes: keep?.travelMinutes ?? null, travelSource: keep?.travelSource ?? null,
+            ...s, id: newId(now()), folderId,
+          }));
         touch(tx, folderId);
       });
+    },
+
+    checkIn(block, choice, at = new Date(now()), target, occupied = []) {
+      if (!state.folders[block.goalId]) return false;
+      if (choice === 'postpone') {
+        if (!target) return false;
+        return moveBlock(block, target, at, occupied, 'missed');
+      }
+      const next: ScheduleBlock = { ...block, status: choice, completedAt: choice === 'done' ? at.toISOString() : null };
+      return store.mutate('Checked in', (tx) => tx.put('occurrences', occurrenceRow(next)));
+    },
+    recover(block, optionId, at = new Date(now()), occupied = []) {
+      if (!state.folders[block.goalId]) return false;
+      if (optionId === 'tomorrow' || optionId === 'this-week') return moveBlock(block, optionId, at, occupied, block.status);
+      return store.mutate('Checked in', (tx) => tx.put('occurrences', occurrenceRow({ ...block, recoveryChoice: optionId })));
+    },
+    setTravel(folderId, minutes) {
+      const sched = Object.values(state.schedules).find((x) => x.folderId === folderId);
+      if (!sched) return false;
+      const m = minutes === null ? null : Math.max(0, Math.round(minutes));
+      return store.mutate('Set travel time', (tx) =>
+        tx.put('schedules', scheduleRow({ ...sched, travelMinutes: m, travelSource: m === null ? null : 'user-stated' })),
+      );
     },
 
     setKv(key, value) {
@@ -660,8 +723,20 @@ export function createStore(
     const f = state.folders[folderId];
     if (f) tx.put('folders', folderRow({ ...f, touchedAt: now() }));
   }
+  /** The miss (with its decision) and the moved session, as one action — Budge never rewrites what happened. */
+  function moveBlock(block: ScheduleBlock, target: 'tomorrow' | 'this-week', at: Date, occupied: ScheduleBlock[], status: ScheduleBlock['status']): boolean {
+    const decided: ScheduleBlock = { ...block, status: status === 'pending' ? 'missed' : status, recoveryChoice: target };
+    const after = applyRecovery(target, decided, [decided], () => newId(at.getTime()), at, occupied.length ? occupied : [decided]);
+    const moved = after.find((b) => b.id !== decided.id);
+    return store.mutate('Moved', (tx) => {
+      tx.put('occurrences', occurrenceRow(decided));
+      if (moved) tx.put('occurrences', occurrenceRow(moved));
+    });
+  }
+
   function removeFolder(tx: Tx, s: State, id: string) {
     tx.remove('folders', { id });
+    for (const o of Object.values(s.occurrences)) if (o.goalId === id) tx.remove('occurrences', { id: o.id });
     for (const b of Object.values(s.blocks)) if (b.folderId === id) tx.remove('blocks', { id: b.id });
     for (const x of Object.values(s.schedules)) if (x.folderId === id) tx.remove('schedules', { id: x.id });
     for (const sid of s.folderSpaces[id] ?? []) tx.remove('folder_spaces', { folder_id: id, space_id: sid });

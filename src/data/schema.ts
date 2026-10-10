@@ -48,6 +48,18 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE schedules ADD COLUMN start_minute INTEGER;
   ALTER TABLE schedules ADD COLUMN duration_minutes INTEGER;
   `,
+  // 3 — Phase 3: check-ins are stored occurrences (Budge's model: history is never rewritten; recovery adds a
+  // block). The never-written checkins table goes.
+  `
+  CREATE TABLE occurrences (
+    id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, schedule_id TEXT, date TEXT NOT NULL,
+    start_minute INTEGER NOT NULL, duration_minutes INTEGER NOT NULL, origin TEXT NOT NULL,
+    status TEXT NOT NULL, completed_at TEXT, recovery_choice TEXT
+  );
+  CREATE INDEX occurrences_date ON occurrences (date);
+  CREATE INDEX occurrences_folder ON occurrences (folder_id);
+  DROP TABLE checkins;
+  `,
 ];
 
 export const LATEST = MIGRATIONS.length;
