@@ -12,6 +12,7 @@ import { ThemeProvider, ToastHost, useTheme } from '../src/ui';
 import { OrbLayer } from '../src/orb/OrbLayer';
 import { firstScreenDrawn, onFirstScreen } from '../src/logic/app/ready';
 import { restoreTarget, tabOf } from '../src/logic/app/restore';
+import { useTouches } from '../src/touches/useTouches';
 import { useStore } from '../src/data/StoreProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -22,6 +23,7 @@ function Shell() {
   const store = useStore();
   const router = useRouter();
   const pathname = usePathname();
+  useTouches();
 
   // Reopen where you left it: the last tab, then the folder that was open.
   const [restored, setRestored] = useState(false);

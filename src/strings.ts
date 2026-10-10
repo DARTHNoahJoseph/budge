@@ -89,6 +89,12 @@ export const S = {
   travelHelp: 'How long it takes you to get there. Budge uses it for "leave by" — nothing is looked up.',
   calendarLevels: { day: 'Day', week: 'Week', month: 'Month' },
   newHere: 'Hold and drag down on an empty time to start something there.',
+
+  // Phase 4
+  askTitle: 'Want a heads-up?',
+  askBody: 'A short brief on mornings with something on, and a nudge before you need to leave. Nothing on the other days.',
+  askYes: 'Yes, please',
+  askLater: 'Not now',
   orbTitle: 'The orb',
   resetOrb: 'Put the orb back at the bottom',
   orbHelp: 'Hold the orb and drag it anywhere. Tap it for the menu; hold and let go to catch a thought.',

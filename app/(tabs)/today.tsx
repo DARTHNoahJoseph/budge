@@ -16,6 +16,7 @@ import { FanLayer } from '../../src/today/FanLayer';
 import { PointRow } from '../../src/today/PointRow';
 import { UpdateSheets } from '../../src/today/UpdateSheets';
 import { useNow } from '../../src/today/useNow';
+import { AskCard } from '../../src/touches/AskCard';
 import { Pressable, Screen, Text, undoToast, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { RADIUS, SPACE } from '../../src/design/space';
@@ -81,6 +82,8 @@ function TodayPage() {
           {m.summary.facts ? <Text variant="headline">{m.summary.facts}</Text> : null}
           <Text variant="callout" color="inkSoft">{m.summary.note}</Text>
         </View>
+
+        <AskCard />
 
         {m.updates.length ? (
           <View style={{ marginBottom: SPACE.xl, gap: SPACE.s }}>
