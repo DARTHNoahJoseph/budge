@@ -1,0 +1,96 @@
+/**
+ * Budge 2 — the orb above every screen. It's also the loading screen: while the
+ * app gets ready it sits big in the middle of a plain ground; when the first
+ * screen has drawn, the ground fades and the orb glides to its spot (Budge's
+ * behaviour). Hidden while typing and on the capture sheet.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { Keyboard, View, useWindowDimensions } from 'react-native';
+import { usePathname, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { Orb } from './Orb';
+import { OrbMenu } from './OrbMenu';
+import { defaultCenter, fromFractions, toFractions, type Point, type Screen } from '../logic/orb/geometry';
+import { parseOrbPrefs, type OrbPrefs } from '../logic/orb/prefs';
+import { useStore, useStoreState } from '../data/StoreProvider';
+import { haptic } from '../design/haptics';
+import { useReduceMotion } from '../design/useMotion';
+import { CROSSFADE_MS } from '../design/motion';
+import { useTheme } from '../ui/ThemeProvider';
+
+export const ORB_KEY = 'orb.v1';
+
+function readPrefs(raw: string | undefined): OrbPrefs {
+  try {
+    return parseOrbPrefs(raw ? JSON.parse(raw) : null);
+  } catch {
+    return parseOrbPrefs(null);
+  }
+}
+
+export function OrbLayer({ loading }: { loading: boolean }) {
+  const store = useStore();
+  const raw = useStoreState((s) => s.kv[ORB_KEY]);
+  const prefs = useMemo(() => readPrefs(raw), [raw]);
+  const { width: w, height: h } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const screen: Screen = useMemo(() => ({ w, h, insets }), [w, h, insets]);
+  const center: Point = prefs.spot ? fromFractions(prefs.spot, prefs.size, screen) : defaultCenter(prefs.size, screen);
+  const calm = useReduceMotion();
+  const router = useRouter();
+  const pathname = usePathname();
+  const { p } = useTheme();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [typing, setTyping] = useState(false);
+
+  useEffect(() => {
+    const a = Keyboard.addListener('keyboardWillShow', () => setTyping(true));
+    const b = Keyboard.addListener('keyboardWillHide', () => setTyping(false));
+    return () => {
+      a.remove();
+      b.remove();
+    };
+  }, []);
+
+  // The plain ground behind the loading orb fades out once the first screen is up.
+  const cover = useSharedValue(1);
+  useEffect(() => {
+    if (!loading) cover.value = withTiming(0, { duration: calm ? CROSSFADE_MS : 320 });
+  }, [loading, calm, cover]);
+  const coverStyle = useAnimatedStyle(() => ({ opacity: cover.value }));
+
+  const hidden = !loading && (typing || pathname === '/capture');
+
+  return (
+    <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
+      <Animated.View
+        pointerEvents={loading ? 'auto' : 'none'}
+        style={[{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: p.ground }, coverStyle]}
+      />
+      {menuOpen && <OrbMenu orb={center} size={prefs.size} screen={screen} onClose={() => setMenuOpen(false)} />}
+      {!hidden && (
+        <Orb
+          size={prefs.size}
+          center={center}
+          calm={calm}
+          screen={screen}
+          hero={loading}
+          onPress={() => {
+            haptic('light');
+            setMenuOpen((o) => !o);
+          }}
+          onCapture={() => {
+            haptic('light');
+            setMenuOpen(false);
+            router.push('/capture');
+          }}
+          onMoveEnd={(c) => {
+            haptic('medium');
+            store.setKv(ORB_KEY, JSON.stringify({ ...prefs, spot: toFractions(c, screen) }));
+          }}
+        />
+      )}
+    </View>
+  );
+}
