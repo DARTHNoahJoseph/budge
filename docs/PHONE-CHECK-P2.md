@@ -5,6 +5,11 @@ Go top to bottom; note anything off (screen + what happened). Fixes come after t
 
 | # | Do | Expect |
 |---|---|---|
+| 0a | If you dragged the orb during the Phase 1 check: tap it → Settings → **Put the orb back at the bottom** | The orb glides to bottom centre, where the tab bar used to be; there's no tab bar anymore |
+| 0b | Tap the orb | A glass bar slides up around it: Home · Today · (orb) · Calendar · Settings; your page is highlighted |
+| 0c | Tap Today in the bar; tap the orb again, then tap anywhere above the bar | Today opens and the bar tucks away; tapping elsewhere just closes it |
+| 0d | Hold the orb and drag it to the top of the screen; tap it | It stays there; the bar still opens at the bottom |
+| 0e | Cold open (swipe Expo Go away first) | Big orb in the middle → glides down to the bottom |
 | 1 | Hold the orb, let go; type `lift every mon and wed 7am` | Under the text: a chip "Mon & Wed · 7am" |
 | 2 | Save | The folder "lift" on Home with "Mon & Wed · 7am" under it |
 | 3 | Capture `pay rent tomorrow 5pm`, Save | Card says "Tomorrow · 5pm" |

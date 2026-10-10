@@ -7,6 +7,7 @@ import { ActionSheetIOS, View, type NativeScrollEvent, type NativeSyntheticEvent
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
+import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { homeSections } from '../../src/logic/board/order';
 import { describeSchedule } from '../../src/logic/board/describe';
@@ -34,7 +35,8 @@ export default function Home() {
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const armed = useRef(false);
-  const safeTop = useSafeAreaInsets().top;
+  const insets = useSafeAreaInsets();
+  const safeTop = insets.top;
   const { initialY, onScroll: saveScroll, onSettle } = useRestoredScroll('home');
 
   const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId), [folders, folderSpaces, spaces, spaceId]);
@@ -178,7 +180,7 @@ export default function Home() {
       {selecting ? (
         <View
           style={{
-            position: 'absolute', left: SPACE.l, right: SPACE.l, bottom: 96, backgroundColor: p.surface, borderRadius: RADIUS.l,
+            position: 'absolute', left: SPACE.l, right: SPACE.l, bottom: insets.bottom + ORB_DEFAULT + SPACE.l, backgroundColor: p.surface, borderRadius: RADIUS.l,
             flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: SPACE.m,
             borderWidth: 0.5, borderColor: p.line,
           }}

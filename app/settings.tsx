@@ -2,6 +2,8 @@
 import { View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
+import { ORB_KEY } from '../src/orb/OrbLayer';
+import { parseOrbPrefs } from '../src/logic/orb/prefs';
 import { Pressable, Screen, Text, ToastHost, useTheme, type ThemeChoice } from '../src/ui';
 import { RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
@@ -14,7 +16,7 @@ export default function Settings() {
   const choice = (useStoreState((s) => s.kv['theme']) ?? 'system') as ThemeChoice;
   return (
     <>
-    <Screen title={S.settingsTitle}>
+    <Screen title={S.settingsTitle} noLane>
       <Text variant="footnote" color="inkSoft" style={{ marginBottom: SPACE.s }}>{S.themeTitle.toUpperCase()}</Text>
       <View style={{ backgroundColor: p.surface, borderRadius: RADIUS.m, overflow: 'hidden' }}>
         {CHOICES.map((c, i) => (
@@ -34,6 +36,26 @@ export default function Settings() {
           </Pressable>
         ))}
       </View>
+      <Text variant="footnote" color="inkSoft" style={{ marginTop: SPACE.xxl, marginBottom: SPACE.s }}>{S.orbTitle.toUpperCase()}</Text>
+      <View style={{ backgroundColor: p.surface, borderRadius: RADIUS.m, overflow: 'hidden' }}>
+        <Pressable
+          accessibilityLabel={S.resetOrb}
+          haptic="success"
+          onPress={() => {
+            let prefs;
+            try {
+              prefs = parseOrbPrefs(JSON.parse(store.getState().kv[ORB_KEY] ?? 'null'));
+            } catch {
+              prefs = parseOrbPrefs(null);
+            }
+            store.setKv(ORB_KEY, JSON.stringify({ ...prefs, spot: null }));
+          }}
+          style={{ paddingHorizontal: SPACE.l }}
+        >
+          <Text color="accentBright">{S.resetOrb}</Text>
+        </Pressable>
+      </View>
+      <Text variant="footnote" color="inkSoft" style={{ marginTop: SPACE.s }}>{S.orbHelp}</Text>
     </Screen>
     <ToastHost />
     </>

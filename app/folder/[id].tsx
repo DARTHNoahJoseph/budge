@@ -83,7 +83,7 @@ export default function FolderScreen() {
       <Screen automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
         <Link.AppleZoomTarget>
           <View>
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: -SPACE.xxxl * 2 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 0 }}>
               <Pressable accessibilityLabel={S.closeFolder} haptic="light" onPress={() => router.back()}>
                 <Text variant="headline" color="accentBright">{S.closeFolder}</Text>
               </Pressable>

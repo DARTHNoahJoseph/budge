@@ -7,6 +7,7 @@ import { AccessibilityInfo, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createHostStack } from '../logic/app/hostStack';
+import { ORB_DEFAULT } from '../logic/orb/geometry';
 import { RADIUS, SPACE } from '../design/space';
 import { useTheme } from './ThemeProvider';
 import { Text } from './Text';
@@ -40,7 +41,7 @@ export function ToastHost() {
       exiting={FadeOut}
       pointerEvents={msg.action ? 'box-none' : 'none'}
       style={{
-        position: 'absolute', left: SPACE.l, right: SPACE.l, bottom: insets.bottom + 72,
+        position: 'absolute', left: SPACE.l, right: SPACE.l, bottom: insets.bottom + ORB_DEFAULT + SPACE.l, // above the orb's home spot
         backgroundColor: p.ink, borderRadius: RADIUS.m, paddingLeft: SPACE.l, paddingRight: SPACE.xs,
         paddingVertical: msg.action ? 0 : SPACE.m, flexDirection: 'row', alignItems: 'center',
       }}

@@ -69,4 +69,7 @@ export const S = {
   addedTo: (name: string) => `Added to ${name}`,
   removedSchedule: 'Removed the schedule',
   ignore: 'Ignore',
+  orbTitle: 'The orb',
+  resetOrb: 'Put the orb back at the bottom',
+  orbHelp: 'Hold the orb and drag it anywhere. Tap it for the menu; hold and let go to catch a thought.',
 } as const;

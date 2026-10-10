@@ -10,8 +10,9 @@ import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Orb } from './Orb';
-import { OrbMenu } from './OrbMenu';
-import { defaultCenter, fromFractions, toFractions, type Point, type Screen } from '../logic/orb/geometry';
+import { OrbBar } from './OrbBar';
+import { fromFractions, toFractions, type Point, type Screen } from '../logic/orb/geometry';
+import { dockCenter } from '../logic/orb/dock';
 import { parseOrbPrefs, type OrbPrefs } from '../logic/orb/prefs';
 import { useStore, useStoreState } from '../data/StoreProvider';
 import { haptic } from '../design/haptics';
@@ -36,7 +37,8 @@ export function OrbLayer({ loading }: { loading: boolean }) {
   const { width: w, height: h } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const screen: Screen = useMemo(() => ({ w, h, insets }), [w, h, insets]);
-  const center: Point = prefs.spot ? fromFractions(prefs.spot, prefs.size, screen) : defaultCenter(prefs.size, screen);
+  // Home is bottom centre, where the tab bar was; a spot the user dragged it to wins.
+  const center: Point = prefs.spot ? fromFractions(prefs.spot, prefs.size, screen) : dockCenter(prefs.size, screen);
   const calm = useReduceMotion();
   const router = useRouter();
   const pathname = usePathname();
@@ -68,7 +70,7 @@ export function OrbLayer({ loading }: { loading: boolean }) {
         pointerEvents={loading ? 'auto' : 'none'}
         style={[{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: p.ground }, coverStyle]}
       />
-      {menuOpen && <OrbMenu orb={center} size={prefs.size} screen={screen} onClose={() => setMenuOpen(false)} />}
+      {menuOpen && <OrbBar size={prefs.size} screen={screen} onClose={() => setMenuOpen(false)} />}
       {!hidden && (
         <Orb
           size={prefs.size}
