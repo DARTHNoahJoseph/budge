@@ -1,0 +1,112 @@
+/**
+ * The hour planner for one day: hour lines, a now line, points in their folder's color (side by side when
+ * they overlap). Tap a point → its folder. Hold an empty time and drag down → a ghost that snaps to 15 min
+ * with a tick; let go → capture opens with that day and time already written.
+ */
+import { useRef, useState } from 'react';
+import { ScrollView, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { HOUR_PT, dayRange, layoutDay, minuteToY, yToMinute } from '../logic/calendar/geometry';
+import { formatMinute } from '../logic/services/time';
+import { haptic } from '../design/haptics';
+import { RADIUS, SPACE } from '../design/space';
+import { Pressable, Text, useTheme } from '../ui';
+import type { CalBlock } from './data';
+
+const GUTTER = 52;
+
+export function DayView({
+  blocks, isToday, nowMinute, width, onOpen, onCreate,
+}: {
+  blocks: CalBlock[]; isToday: boolean; nowMinute: number; width: number;
+  onOpen: (folderId: string) => void; onCreate: (start: number, end: number) => void;
+}) {
+  const { p } = useTheme();
+  const range = dayRange(blocks);
+  const laid = layoutDay(blocks, range);
+  const byId = new Map(blocks.map((b) => [b.id, b]));
+  const height = minuteToY(range.end, range);
+  const lane = width - GUTTER - SPACE.s;
+  const [ghost, setGhost] = useState<{ start: number; end: number } | null>(null);
+  const startRef = useRef(0);
+  const lastRef = useRef(0);
+
+  const create = Gesture.Pan()
+    .activateAfterLongPress(300)
+    .runOnJS(true)
+    .onStart((e) => {
+      const s = yToMinute(e.y, range);
+      startRef.current = s;
+      lastRef.current = s + 30;
+      haptic('light');
+      setGhost({ start: s, end: s + 30 });
+    })
+    .onUpdate((e) => {
+      const end = Math.max(startRef.current + 15, yToMinute(e.y, range));
+      if (end !== lastRef.current) {
+        lastRef.current = end;
+        haptic('select');
+        setGhost({ start: startRef.current, end });
+      }
+    })
+    .onEnd(() => {
+      onCreate(startRef.current, lastRef.current);
+    })
+    .onFinalize(() => setGhost(null));
+
+  const hours = [];
+  for (let m = range.start; m <= range.end; m += 60) hours.push(m);
+
+  return (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 160 }}>
+      <GestureDetector gesture={create}>
+        <View style={{ height: height + SPACE.l }} accessible={false}>
+          {hours.map((m) => (
+            <View key={m} style={{ position: 'absolute', top: minuteToY(m, range), left: 0, right: 0, flexDirection: 'row', alignItems: 'center' }}>
+              <Text variant="caption" color="inkFaint" style={{ width: GUTTER - SPACE.s, textAlign: 'right', marginTop: -16 }}>
+                {m < 1440 ? formatMinute(m) : ''}
+              </Text>
+              <View style={{ flex: 1, height: 0.5, backgroundColor: p.line, marginLeft: SPACE.s }} />
+            </View>
+          ))}
+          {laid.map((o) => {
+            const b = byId.get(o.id)!;
+            const w = lane / o.columns;
+            return (
+              <Pressable
+                key={o.id}
+                accessibilityLabel={`${b.title}, ${formatMinute(b.startMinute)} to ${formatMinute(b.endMinute % 1440)}`}
+                onPress={() => onOpen(b.folderId)}
+                style={{
+                  position: 'absolute', top: o.top, height: o.height, left: GUTTER + SPACE.s + o.column * w, width: w - 2,
+                  minHeight: 0, justifyContent: 'flex-start',
+                }}
+              >
+                <View style={{ flex: 1, borderRadius: RADIUS.s - 4, backgroundColor: b.color, opacity: b.done ? 0.45 : 0.9, paddingHorizontal: SPACE.s, paddingVertical: 2 }}>
+                  <Text variant="footnote" numberOfLines={o.height > 40 ? 2 : 1} style={{ color: '#FFFFFF' }}>{b.title}</Text>
+                </View>
+              </Pressable>
+            );
+          })}
+          {ghost ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute', top: minuteToY(ghost.start, range), height: minuteToY(ghost.end, range) - minuteToY(ghost.start, range),
+                left: GUTTER + SPACE.s, right: 0, borderRadius: RADIUS.s - 4, borderWidth: 2, borderColor: p.accentBright,
+                backgroundColor: p.surfaceSunken, paddingHorizontal: SPACE.s,
+              }}
+            >
+              <Text variant="footnote" color="accentBright">{formatMinute(ghost.start)}–{formatMinute(ghost.end)}</Text>
+            </View>
+          ) : null}
+          {isToday && nowMinute >= range.start && nowMinute <= range.end ? (
+            <View pointerEvents="none" style={{ position: 'absolute', top: minuteToY(nowMinute, range), left: GUTTER, right: 0, height: 2, backgroundColor: p.stop }} />
+          ) : null}
+        </View>
+      </GestureDetector>
+    </ScrollView>
+  );
+}
+
+export { HOUR_PT };

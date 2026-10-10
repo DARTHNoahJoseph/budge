@@ -5,7 +5,8 @@
  */
 import { useMemo, useState } from 'react';
 import { TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect } from 'react';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { parseCapture } from '../src/logic/capture/parse';
 import { describeSchedule } from '../src/logic/board/describe';
@@ -23,6 +24,11 @@ export default function Capture() {
   const router = useRouter();
   const { p } = useTheme();
   const text = useStoreState((s) => s.drafts[KEY] ?? '');
+  // From the calendar: the day and time are already written; the thought goes after them.
+  const { prefill } = useLocalSearchParams<{ prefill?: string }>();
+  useEffect(() => {
+    if (prefill && !store.getState().drafts[KEY]) store.setDraft(KEY, prefill);
+  }, [prefill, store]);
   const spaces = useStoreState((s) => s.spaces);
   const homeSpace = useStoreState((s) => s.kv['home.space'] || null);
   const [preset, setPreset] = useState<string[]>(() => (homeSpace && store.getState().spaces[homeSpace] ? [homeSpace] : []));
