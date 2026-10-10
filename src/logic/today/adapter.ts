@@ -1,0 +1,117 @@
+/**
+ * Budge 2 → Budge's engines. Folders, their schedules and the stored check-ins become the Goal /
+ * Schedule / ScheduleBlock shapes the ported engines (expandSchedules, buildWeekPayload, the brief,
+ * Updates, recovery) already understand — so they run unchanged. Pure.
+ */
+import type { CharacterId, Goal, Gravity, Schedule, ScheduleBlock, UserProfile } from '../types';
+
+type FolderIn = { id: string; title: string; color: string | null; gravity: number | null; completedAt: number | null; createdAt: number };
+type ScheduleIn = {
+  id: string; folderId: string; recur: 'once' | 'weekly'; days: number[]; date: string | null;
+  startMinute: number | null; durationMinutes: number | null; travelMinutes: number | null; travelSource: 'user-stated' | null;
+};
+
+const GRAVITY: Gravity[] = ['light', 'moderate', 'real', 'heavy', 'critical'];
+const CHARACTERS: CharacterId[] = ['nudge', 'mudge', 'budge', 'hudge', 'judge'];
+// The wordmark palette (src/design/palette.ts CHARACTER), lower-cased for matching.
+const COLOR_KEY: Record<string, CharacterId> = {
+  '#c9962e': 'nudge', '#3fae58': 'mudge', '#1e8f76': 'budge', '#1fa6c9': 'hudge', '#c9453a': 'judge',
+};
+
+export const DEFAULT_PROFILE: UserProfile = {
+  workStartMinute: 9 * 60,
+  workEndMinute: 17 * 60,
+  sleepStartMinute: 23 * 60,
+  wakeMinute: 7 * 60,
+  briefMinute: 7 * 60 + 30,
+  onboardedAt: null,
+};
+
+/** kv `profile.v1` (set in Phase 4's onboarding), validated field by field. */
+export function profileFrom(kv: Record<string, string>): UserProfile {
+  let raw: Record<string, unknown> = {};
+  try {
+    const v = JSON.parse(kv['profile.v1'] ?? '{}');
+    if (v && typeof v === 'object') raw = v;
+  } catch {
+    // keep the defaults
+  }
+  const minute = (k: keyof UserProfile) => {
+    const v = raw[k];
+    return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1440 ? v : (DEFAULT_PROFILE[k] as number);
+  };
+  return {
+    workStartMinute: minute('workStartMinute'),
+    workEndMinute: minute('workEndMinute'),
+    sleepStartMinute: minute('sleepStartMinute'),
+    wakeMinute: minute('wakeMinute'),
+    briefMinute: minute('briefMinute'),
+    onboardedAt: typeof raw.onboardedAt === 'string' ? raw.onboardedAt : null,
+  };
+}
+
+export function toEngine(
+  s: { folders: Record<string, FolderIn>; schedules: Record<string, ScheduleIn>; occurrences: Record<string, ScheduleBlock> },
+  now: Date,
+): {
+  goals: Goal[];
+  schedules: Schedule[];
+  stored: ScheduleBlock[];
+  colors: Record<string, string>;
+  anytime: { folderId: string; title: string; date: string | null; days: number[] }[];
+} {
+  const live = Object.values(s.folders).filter((f) => f.completedAt === null);
+  const liveIds = new Set(live.map((f) => f.id));
+  const rows = Object.values(s.schedules).filter((x) => liveIds.has(x.folderId));
+  const byFolder = new Map(rows.map((x) => [x.folderId, x]));
+
+  const goals: Goal[] = live.map((f) => {
+    const sc = byFolder.get(f.id);
+    const band = f.gravity && f.gravity >= 1 && f.gravity <= 5 ? f.gravity - 1 : null;
+    const character = band === null ? 'budge' : CHARACTERS[band];
+    return {
+      id: f.id,
+      title: f.title || 'Untitled',
+      kind: 'habit',
+      gravity: band === null ? 'moderate' : GRAVITY[band],
+      characterRecommended: character,
+      characterConfirmed: character,
+      state: 'active',
+      recoverability: 'movable',
+      dateHardness: 'rolling',
+      cadencePerWeek: sc && sc.recur === 'weekly' && sc.days.length ? sc.days.length : 1,
+      sessionMinutes: sc?.durationMinutes ?? 60,
+      travelMinutes: sc?.travelMinutes ?? null,
+      travelSource: sc?.travelSource ?? null,
+      createdAt: new Date(f.createdAt).toISOString(),
+    };
+  });
+
+  const schedules: Schedule[] = [];
+  const anytime: { folderId: string; title: string; date: string | null; days: number[] }[] = [];
+  for (const x of rows) {
+    if (x.startMinute === null) {
+      anytime.push({ folderId: x.folderId, title: s.folders[x.folderId].title || 'Untitled', date: x.date, days: x.days });
+      continue;
+    }
+    schedules.push({
+      id: x.id,
+      goalId: x.folderId,
+      recur: x.recur,
+      days: x.recur === 'weekly' ? x.days : [],
+      date: x.recur === 'once' ? x.date : null,
+      startMinute: x.startMinute,
+      durationMinutes: x.durationMinutes ?? 60,
+      createdAt: now.toISOString(),
+    });
+  }
+
+  const colors: Record<string, string> = {};
+  for (const f of live) {
+    const key = f.color ? COLOR_KEY[f.color.toLowerCase()] : undefined;
+    if (key) colors[f.id] = key;
+  }
+
+  const stored = Object.values(s.occurrences).filter((o) => liveIds.has(o.goalId));
+  return { goals, schedules, stored, colors, anytime };
+}
