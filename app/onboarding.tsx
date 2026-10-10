@@ -3,7 +3,7 @@
  * 1. What Budge 2 is and isn't. 2. Your first folder (or a sample). 3. Your day (wake, bedtime). Then the board.
  */
 import { useMemo, useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useStore } from '../src/data/StoreProvider';
@@ -49,6 +49,13 @@ export default function Onboarding() {
   const [text, setText] = useState('');
   const [profile, setProfile] = useState(() => profileFrom(store.getState().kv));
   const parsed = useMemo(() => parseCapture(text, new Date(), []), [text]);
+  // Moving wake moves the morning brief with it (30 min after waking); wake stays an hour from bedtime.
+  const setWake = (d: number) => {
+    const wake = (profile.wakeMinute + d + 1440) % 1440;
+    const gap = (profile.sleepStartMinute - wake + 1440) % 1440;
+    if (gap < 60 || gap > 1380) return haptic('warning');
+    setProfile({ ...profile, wakeMinute: wake, briefMinute: (wake + 30) % 1440 });
+  };
 
   const finish = () => {
     store.setKv('profile.v1', JSON.stringify(profile));
@@ -58,6 +65,11 @@ export default function Onboarding() {
     router.replace('/');
   };
   const next = () => (step < 2 ? (haptic('light'), setStep(step + 1)) : finish());
+  const makeIt = () => {
+    const title = parsed.title || text.trim();
+    if (title) store.captureFolder({ title, spaceIds: [], schedule: parsed.schedule });
+    next();
+  };
 
   const primary = (label: string, onPress: () => void, disabled = false) => (
     <Pressable
@@ -71,7 +83,7 @@ export default function Onboarding() {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: p.ground, paddingTop: insets.top + SPACE.xl, paddingBottom: insets.bottom + SPACE.l, paddingHorizontal: PAGE_MARGIN }}>
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: p.ground, paddingTop: insets.top + SPACE.xl, paddingBottom: insets.bottom + SPACE.l, paddingHorizontal: PAGE_MARGIN }}>
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
         <Pressable accessibilityLabel="Skip" onPress={finish}>
           <Text variant="headline" color="inkSoft">Skip</Text>
@@ -98,8 +110,11 @@ export default function Onboarding() {
               placeholder="e.g. gym every mon and wed 7am"
               placeholderTextColor={p.inkFaint}
               multiline
+              submitBehavior="submit"
+              returnKeyType="done"
+              onSubmitEditing={() => text.trim() && makeIt()}
               accessibilityLabel="Your first thought"
-              style={{ fontFamily: FONTS.ui, fontSize: TYPE.title2.size, lineHeight: TYPE.title2.lineHeight, color: p.ink, minHeight: 80, backgroundColor: p.surface, borderRadius: RADIUS.m, padding: SPACE.m }}
+              style={{ fontFamily: FONTS.ui, fontSize: TYPE.title2.size, lineHeight: TYPE.title2.lineHeight, color: p.ink, minHeight: 64, backgroundColor: p.surface, borderRadius: RADIUS.m, padding: SPACE.m }}
             />
             <ParsedPreview schedule={parsed.schedule} spaces={[]} />
             <Pressable
@@ -127,7 +142,7 @@ export default function Onboarding() {
             <Text variant="title" accessibilityRole="header">Your day</Text>
             <Text color="inkSoft">So I never speak up before you're awake or after you're in bed.</Text>
             <Group title="Your day">
-              <StepperRow first label="Wake" value={formatMinute(profile.wakeMinute)} onMinus={() => setProfile({ ...profile, wakeMinute: (profile.wakeMinute + 1410) % 1440 })} onPlus={() => setProfile({ ...profile, wakeMinute: (profile.wakeMinute + 30) % 1440 })} />
+              <StepperRow first label="Wake" value={formatMinute(profile.wakeMinute)} onMinus={() => setWake(-30)} onPlus={() => setWake(30)} />
               <StepperRow label="Bedtime" value={formatMinute(profile.sleepStartMinute)} onMinus={() => setProfile({ ...profile, sleepStartMinute: (profile.sleepStartMinute + 1410) % 1440 })} onPlus={() => setProfile({ ...profile, sleepStartMinute: (profile.sleepStartMinute + 30) % 1440 })} />
             </Group>
           </>
@@ -139,13 +154,9 @@ export default function Onboarding() {
         {step === 0
           ? primary('Start', next)
           : step === 1
-            ? primary('Make it', () => {
-                const title = parsed.title || text.trim();
-                if (title) store.captureFolder({ title, spaceIds: [], schedule: parsed.schedule });
-                next();
-              }, !text.trim())
+            ? primary('Make it', makeIt, !text.trim())
             : primary('Done', finish)}
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }

@@ -19,6 +19,7 @@
 import { LATEST, migrate } from './schema';
 import { newId } from './ids';
 import { TABLES, rowKey, type Row, type Snapshot, type Table } from './rows';
+import { LOCAL_KV, TRANSFER_TABLES, checkImport } from './transfer';
 import { between } from '../logic/board/order';
 import { applyRecovery } from '../logic/services/brief';
 import type { ScheduleBlock } from '../logic/types';
@@ -132,6 +133,10 @@ export interface Store {
 }
 
 export const UNDO_LIMIT = 50;
+const S_READ_ONLY = "Budge 2 couldn't update its storage. Your things are safe and readable; changes are paused.";
+/** SQL: kv rows that are NOT this phone's own (those are deleted on import). */
+const localKeep = () =>
+  "not (key = 'touches.asked' or key like 'nav.%' or key = 'folder.open' or key like 'scroll.%' or key like 'calendar.%' or key = 'onboarded' or key = 'whatsnew.seen')";
 export const COALESCE_MS = 2000;
 
 type Entry = { seq: number; label: string; snaps: Snapshot[]; coalesce?: string; at: number };
@@ -676,26 +681,18 @@ export function createStore(
     },
 
     importAll(file) {
-      if (readOnly) return { ok: false, reason: 'read-only' };
-      const f = file as { app?: unknown; version?: unknown; tables?: Record<string, unknown> } | null;
-      if (!f || typeof f !== 'object' || f.app !== 'budge-2') return { ok: false, reason: "This isn't a Budge 2 export." };
-      if (typeof f.version !== 'number' || f.version > LATEST) return { ok: false, reason: 'This export is from a newer Budge 2. Update first.' };
-      if (!f.tables || typeof f.tables !== 'object') return { ok: false, reason: 'This export is empty or damaged.' };
-      const names = [...TABLES, 'kv', 'drafts'];
-      const rows: Record<string, Row[]> = {};
-      for (const n of names) {
-        const v = f.tables[n] ?? [];
-        // Rows must be plain objects whose keys are plain column names (they go into the SQL as identifiers).
-        const plainRow = (r: unknown) =>
-          !!r && typeof r === 'object' && !Array.isArray(r) && Object.keys(r as object).every((k) => /^[a-z_]{1,40}$/.test(k));
-        if (!Array.isArray(v) || !v.every(plainRow)) return { ok: false, reason: 'This export is damaged.' };
-        rows[n] = v as Row[];
-      }
+      if (readOnly) return { ok: false, reason: S_READ_ONLY };
+      const problem = checkImport(file);
+      if (problem) return { ok: false, reason: problem };
+      const names = TRANSFER_TABLES;
+      const rows = (file as { tables: Record<string, Row[]> }).tables;
       try {
         db.transaction(() => {
-          for (const n of [...names, 'undo']) db.run(`delete from ${n}`);
+          // This phone's own settings stay; everything else is replaced.
+          for (const n of [...names, 'undo']) db.run(n === 'kv' ? 'delete from kv where ' + localKeep() : `delete from ${n}`);
           for (const n of names) {
             for (const r of rows[n]) {
+              if (n === 'kv' && LOCAL_KV.test(String(r.key))) continue;
               const cols = Object.keys(r);
               db.run(`insert into ${n} (${cols.map((c) => `"${c}"`).join(', ')}) values (${cols.map(() => '?').join(', ')})`, cols.map((c) => r[c] as SqlValue));
             }
@@ -713,11 +710,18 @@ export function createStore(
       try {
         db.transaction(() => {
           for (const n of [...TABLES, 'drafts', 'undo']) db.run(`delete from ${n}`);
-          db.run("delete from kv where key <> 'onboarded'");
+          db.run("delete from kv where key not in ('onboarded', 'whatsnew.seen')");
         });
       } catch (e) {
         opts.onError?.(e instanceof Error ? e : new Error(String(e)));
         return false;
+      }
+      // Gone from the file too, not just marked free.
+      try {
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+        db.exec('VACUUM');
+      } catch {
+        // best effort
       }
       reload();
       return true;

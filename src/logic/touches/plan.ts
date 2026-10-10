@@ -42,7 +42,11 @@ export function planTouches(input: { engine: ReturnType<typeof toEngine>; profil
   const out: Touch[] = [];
 
   if (prefs.brief) {
-    for (const b of buildBriefSchedule(engine.goals, view, profile, now)) {
+    // Never before you wake: a brief time earlier than wake moves to wake time.
+    const awakeBrief = profile.wakeMinute < profile.sleepStartMinute && profile.briefMinute < profile.wakeMinute
+      ? { ...profile, briefMinute: profile.wakeMinute }
+      : profile;
+    for (const b of buildBriefSchedule(engine.goals, view, awakeBrief, now)) {
       out.push({ id: `brief:${localDateKey(0, b.fireAt)}`, kind: 'morning-brief', fireAt: b.fireAt, title: b.title, body: b.body });
     }
   }

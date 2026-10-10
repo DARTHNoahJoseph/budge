@@ -3,9 +3,8 @@ import { TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import type { Block } from '../data/store';
 import { haptic } from '../design/haptics';
-import { FONTS, TYPE } from '../design/type';
 import { SPACE } from '../design/space';
-import { Pressable, useTheme } from '../ui';
+import { Pressable, useTextStyle, useTheme } from '../ui';
 import { S } from '../strings';
 
 type Props = {
@@ -20,7 +19,7 @@ type Props = {
 /** One line of a folder: text, a heading, or a checklist item. Return makes the next line. */
 export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ block, onChange, onToggle, onReturn, onBackspaceEmpty, onFocus }, ref) {
   const { p } = useTheme();
-  const t = block.kind === 'heading' ? TYPE.title2 : TYPE.body;
+  const t = useTextStyle(block.kind === 'heading' ? 'title2' : 'body');
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: SPACE.s }}>
       {block.kind === 'check' ? (
@@ -54,7 +53,7 @@ export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ bl
         style={{
           flex: 1, paddingVertical: SPACE.s, color: block.checked ? p.inkFaint : p.ink,
           textDecorationLine: block.checked ? 'line-through' : 'none',
-          fontFamily: FONTS[t.font], fontSize: t.size, lineHeight: t.lineHeight,
+          ...t,
         }}
       />
     </View>

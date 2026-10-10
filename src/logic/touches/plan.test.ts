@@ -86,3 +86,13 @@ test('touch prefs parse field by field', () => {
   assert.deepEqual(parseTouchPrefs('{"brief":false}'), { brief: false, departure: true });
   assert.deepEqual(parseTouchPrefs('nope'), DEFAULT_TOUCH_PREFS);
 });
+
+test('the brief never comes before you wake: a late riser gets it at wake time', () => {
+  const late = { ...DEFAULT_PROFILE, wakeMinute: 8 * 60 }; // brief stays 7:30
+  const t = planTouches({
+    engine: toEngine({ folders: { gym: folder('gym', 'Gym') }, schedules: { s: sched('s', 'gym') }, occurrences: {} }, NOW),
+    profile: late, prefs: DEFAULT_TOUCH_PREFS, now: NOW,
+  });
+  const brief = t.find((x) => x.kind === 'morning-brief')!;
+  assert.equal(brief.fireAt.getHours() * 60 + brief.fireAt.getMinutes(), 8 * 60);
+});

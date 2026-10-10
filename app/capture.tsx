@@ -11,7 +11,7 @@ import { parseCapture } from '../src/logic/capture/parse';
 import { describeSchedule } from '../src/logic/board/describe';
 import { localDateKey } from '../src/logic/services/time';
 import { ParsedPreview } from '../src/capture/ParsedPreview';
-import { Chip, Pressable, Text, ToastHost, useTheme } from '../src/ui';
+import { Chip, Pressable, Text, ToastHost, useTextStyle, useTheme } from '../src/ui';
 import { FONTS, TYPE } from '../src/design/type';
 import { PAGE_MARGIN, RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
@@ -22,6 +22,7 @@ export default function Capture() {
   const store = useStore();
   const router = useRouter();
   const { p } = useTheme();
+  const bodyStyle = useTextStyle('body');
   const text = useStoreState((s) => s.drafts[KEY] ?? '');
   // From the calendar: the day and time are already written; the thought goes after them.
   // From the calendar: the exact day and time, as a schedule of their own (the text can still override it).
@@ -87,7 +88,7 @@ export default function Capture() {
         placeholderTextColor={p.inkFaint}
         accessibilityLabel={S.captureTitle}
         accessibilityHint="Add a day or time like tomorrow 5pm, or @ and a space"
-        style={{ fontFamily: FONTS.ui, fontSize: TYPE.body.size, lineHeight: TYPE.body.lineHeight, color: p.ink, minHeight: 96 }}
+        style={{ ...bodyStyle, color: p.ink, minHeight: 96 }}
       />
       {suggestions.length ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.s }}>

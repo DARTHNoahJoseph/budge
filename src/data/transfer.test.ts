@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { openNodeSql } from './sqlNode';
 import { createStore } from './store';
 import { LATEST } from './schema';
+import { checkImport } from './transfer';
 
 function filled() {
   const s = createStore(openNodeSql(':memory:'));
@@ -54,7 +55,7 @@ test('a failed import changes nothing', () => {
   assert.equal(JSON.stringify(s.getState()), before);
 });
 
-test('delete everything empties every table and undo, and keeps onboarding done', () => {
+test('delete everything empties every table and undo', () => {
   const s = filled();
   s.setKv('onboarded', '1');
   assert.equal(s.deleteEverything(), true);
@@ -71,4 +72,47 @@ test('import refuses rows whose column names are not plain names', () => {
   file.tables.kv.push({ 'key") values (1); --': 'x', value: 'y' } as Record<string, unknown>);
   assert.equal(s.importAll(file).ok, false);
   assert.equal(JSON.stringify(s.getState()), before);
+});
+
+test('import refuses a file with tables missing (it must not wipe what is here)', () => {
+  const s = filled();
+  const before = JSON.stringify(s.getState());
+  assert.equal(s.importAll({ app: 'budge-2', version: LATEST, tables: {} }).ok, false);
+  assert.equal(JSON.stringify(s.getState()), before);
+});
+
+test('import refuses other versions with a plain reason, and odd version numbers', () => {
+  const s = filled();
+  const file = s.exportAll();
+  const older = s.importAll({ ...file, version: LATEST - 1 });
+  assert.equal(older.ok, false);
+  assert.match((older as { reason: string }).reason, /older Budge 2/);
+  assert.equal(s.importAll({ ...file, version: LATEST - 0.5 }).ok, false);
+});
+
+test('import leaves this phone\'s own settings alone (asked-for notifications, where you were)', () => {
+  const a = filled();
+  a.setKv('touches.asked', 'granted');
+  a.setKv('nav.tab', '/today');
+  const file = a.exportAll();
+  const b = createStore(openNodeSql(':memory:'));
+  b.setKv('touches.asked', 'later');
+  assert.deepEqual(b.importAll(JSON.parse(JSON.stringify(file))), { ok: true });
+  assert.equal(b.getState().kv['touches.asked'], 'later');
+  assert.equal(b.getState().kv['nav.tab'], undefined);
+  assert.equal(b.getState().kv['theme'], 'dark');
+});
+
+test('checkImport says what is wrong without touching anything', () => {
+  const s = filled();
+  assert.equal(checkImport(s.exportAll()), null);
+  assert.match(checkImport({ app: 'other' }) ?? '', /isn't a Budge 2 export/);
+});
+
+test('delete everything keeps onboarding and what\'s-new seen, nothing else', () => {
+  const s = filled();
+  s.setKv('onboarded', '1');
+  s.setKv('whatsnew.seen', '0.4.0');
+  s.deleteEverything();
+  assert.deepEqual(s.getState().kv, { onboarded: '1', 'whatsnew.seen': '0.4.0' });
 });

@@ -13,7 +13,7 @@ import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { BlockRow } from '../../src/folder/BlockRow';
 import { SlashMenu } from '../../src/folder/SlashMenu';
-import { Chip, ColorDots, Empty, GravityPicker, Pressable, Screen, Text, ToastHost, undoToast, useTheme } from '../../src/ui';
+import { Chip, ColorDots, Empty, GravityPicker, Pressable, Screen, Text, ToastHost, undoToast, useTextStyle, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { FONTS, TYPE } from '../../src/design/type';
 import { SPACE } from '../../src/design/space';
@@ -69,6 +69,7 @@ export default function FolderScreen() {
   const store = useStore();
   const router = useRouter();
   const { p } = useTheme();
+  const titleStyle = useTextStyle('title');
   const folder = useStoreState((s) => s.folders[id]);
   const blocks = useStoreState(
     (s) => Object.values(s.blocks).filter((b) => b.folderId === id).sort((a, b) => a.position - b.position),
@@ -138,7 +139,7 @@ export default function FolderScreen() {
               submitBehavior="blurAndSubmit"
               onSubmitEditing={() => (blocks.length ? refs.current[blocks[0].id]?.focus() : addAfter())}
               accessibilityLabel={S.folderTitle}
-              style={{ fontFamily: FONTS.display, fontSize: TYPE.title.size, lineHeight: TYPE.title.lineHeight, color: p.ink, marginTop: SPACE.m }}
+              style={{ ...titleStyle, color: p.ink, marginTop: SPACE.m }}
             />
             {schedule ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>

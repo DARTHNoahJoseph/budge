@@ -2,13 +2,13 @@
  * Settings — everything a person expects, plainly: the look, type and the orb; touches; your day; what
  * Budge knows; your data; what's new. Searchable. Nothing leaves the phone.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Linking, TextInput, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { SymbolView } from 'expo-symbols';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
-import { File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { ORB_KEY } from '../src/orb/OrbLayer';
 import { Orb } from '../src/orb/Orb';
@@ -18,7 +18,9 @@ import { FACES, SIZES, parseTextPrefs } from '../src/logic/theme/textPrefs';
 import { parseTouchPrefs } from '../src/logic/touches/plan';
 import { profileFrom } from '../src/logic/today/adapter';
 import { formatMinute } from '../src/logic/services/time';
-import { cancelAll } from '../src/touches/scheduler';
+import { ask, cancelAll, permission } from '../src/touches/scheduler';
+import { checkImport } from '../src/data/transfer';
+import { deleteAllCopies, listBeforeImport, writeBeforeImport, writeExport } from '../src/settings/files';
 import { ActionRow, Group, Row, StepperRow, SwitchRow } from '../src/settings/parts';
 import { WHATS_NEW } from '../src/settings/whatsNew';
 import { Chip, Pressable, Screen, Text, ToastHost, toast, useTheme, type ThemeChoice } from '../src/ui';
@@ -52,17 +54,47 @@ export default function Settings() {
   const touches = parseTouchPrefs(kv['touches.v1']);
   const profile = profileFrom(kv);
   const [orbSize, setOrbSize] = useState(orb.size);
+  useEffect(() => setOrbSize(orb.size), [orb.size]);
+  const [perm, setPerm] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
+  useEffect(() => {
+    permission().then(setPerm).catch(() => {});
+  }, [kv]);
+  const [restorable, setRestorable] = useState(false);
+  useEffect(() => {
+    try {
+      setRestorable(listBeforeImport().length > 0);
+    } catch {
+      setRestorable(false);
+    }
+  }, [kv]);
+  const touchesOn = kv['touches.asked'] === 'granted' && perm === 'granted';
+
+  async function turnOnTouches() {
+    if (perm === 'denied') return Linking.openSettings();
+    try {
+      const ok = await ask();
+      store.setKv('touches.asked', ok ? 'granted' : 'denied');
+      if (ok) haptic('success');
+    } catch {
+      toast("Couldn't ask for notifications just now.");
+    }
+  }
 
   const setJson = (key: string, v: unknown) => store.setKv(key, JSON.stringify(v));
-  const shift = (field: 'wakeMinute' | 'sleepStartMinute' | 'briefMinute', d: number) =>
-    setJson('profile.v1', { ...profile, [field]: (profile[field] + d + 1440) % 1440 });
+  const shift = (field: 'wakeMinute' | 'sleepStartMinute' | 'briefMinute', d: number) => {
+    const next = { ...profile, [field]: (profile[field] + d + 1440) % 1440 };
+    // Waking and bedtime stay at least an hour apart (equal would silence everything).
+    const gap = (next.sleepStartMinute - next.wakeMinute + 1440) % 1440;
+    if (gap < 60 || gap > 1380) return haptic('warning');
+    // The brief comes after waking: moving wake past it moves the brief along.
+    if (field === 'wakeMinute' && ((next.briefMinute - next.wakeMinute + 1440) % 1440) > 720) next.briefMinute = next.wakeMinute + 30;
+    setJson('profile.v1', next);
+  };
 
   const show = (...words: string[]) => !q.trim() || words.join(' ').toLowerCase().includes(q.trim().toLowerCase());
 
   async function exportNow() {
-    const day = new Date().toISOString().slice(0, 10);
-    const f = new File(Paths.cache, `budge-2-${day}.json`);
-    f.write(JSON.stringify(store.exportAll(), null, 1));
+    const f = writeExport(store.exportAll());
     if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { mimeType: 'application/json', dialogTitle: 'Export Budge 2' });
   }
 
@@ -75,19 +107,43 @@ export default function Settings() {
     } catch {
       return toast("That file isn't a Budge 2 export.");
     }
-    // A copy of what's here now, first — so an import can always be walked back.
-    new File(Paths.cache, `budge-2-before-import-${Date.now()}.json`).write(JSON.stringify(store.exportAll()));
+    const problem = checkImport(parsed);
+    if (problem) return toast(problem);
+    // A copy of what's here now, first — so an import can always be walked back (Your data → Restore).
+    writeBeforeImport(store.exportAll());
     const r = store.importAll(parsed);
     if (r.ok) {
       haptic('success');
-      toast('Imported. Your earlier data is saved in a backup on this phone.');
+      toast('Imported. What was here before is kept — Your data → Restore brings it back.');
     } else toast(r.reason);
+  }
+
+  function restoreNow() {
+    const [latest] = listBeforeImport();
+    if (!latest) return;
+    Alert.alert('Restore from before the last import?', 'What is here now will be replaced by the copy made before your last import.', [
+      { text: S.cancel, style: 'cancel' },
+      {
+        text: 'Restore',
+        onPress: async () => {
+          try {
+            const r = store.importAll(JSON.parse(await latest.text()));
+            if (r.ok) {
+              haptic('success');
+              toast('Restored.');
+            } else toast(r.reason);
+          } catch {
+            toast("That copy couldn't be read. Nothing was changed.");
+          }
+        },
+      },
+    ]);
   }
 
   function deleteNow() {
     Alert.alert(
       'Delete everything?',
-      `${plural(nF, 'folder')}, ${plural(nB, 'line')}, ${plural(nS, 'space')}, ${plural(nSc, 'schedule')} and ${plural(nO, 'check-in')} will be gone from this phone. This can't be undone.`,
+      `${plural(nF, 'folder')}, ${plural(nB, 'line')}, ${plural(nS, 'space')}, ${plural(nSc, 'schedule')} and ${plural(nO, 'check-in')} will be gone from this phone, with every export and backup copy Budge made. This can't be undone. (Files you saved elsewhere, like in Files, stay there.)`,
       [
         { text: S.cancel, style: 'cancel' },
         {
@@ -96,6 +152,11 @@ export default function Settings() {
           onPress: () => {
             if (store.deleteEverything()) {
               cancelAll().catch(() => {});
+              try {
+                deleteAllCopies();
+              } catch {
+                // the data itself is gone; leftover copies are best effort
+              }
               haptic('warning');
               toast('Everything is deleted.');
             }
@@ -187,15 +248,15 @@ export default function Settings() {
           <Group
             title="Touches"
             help={
-              kv['touches.asked'] === 'denied'
-                ? "Notifications are off for Budge 2 in iPhone Settings. Budge works fine without them."
+              perm === 'denied'
+                ? 'Notifications are off in iPhone Settings. Budge works fine without them.'
                 : 'Budge only speaks on days with something on. Nothing on the other days.'
             }
           >
-            <SwitchRow first label="Morning brief" value={touches.brief} onChange={(v) => setJson('touches.v1', { ...touches, brief: v })} />
+            {!touchesOn ? <ActionRow first label={perm === 'denied' ? 'Open iPhone Settings' : 'Turn on touches'} onPress={turnOnTouches} /> : null}
+            <SwitchRow first={touchesOn} label="Morning brief" value={touches.brief} onChange={(v) => setJson('touches.v1', { ...touches, brief: v })} />
             <StepperRow label="Brief at" value={formatMinute(profile.briefMinute)} onMinus={() => shift('briefMinute', -15)} onPlus={() => shift('briefMinute', 15)} />
             <SwitchRow label="Heads-up before leaving" value={touches.departure} onChange={(v) => setJson('touches.v1', { ...touches, departure: v })} />
-            {kv['touches.asked'] === 'denied' ? <ActionRow label="Open iPhone Settings" onPress={() => Linking.openSettings()} /> : null}
           </Group>
         ) : null}
 
@@ -220,6 +281,7 @@ export default function Settings() {
           <Group title="Your data">
             <ActionRow first label="Export everything" onPress={() => exportNow().catch(() => toast("That export didn't work. Nothing changed."))} />
             <ActionRow label="Import a Budge 2 export" onPress={() => importNow().catch(() => toast("That import didn't work. Nothing changed."))} />
+            {restorable ? <ActionRow label="Restore from before the last import" onPress={restoreNow} /> : null}
             <ActionRow danger label="Delete everything" onPress={deleteNow} />
           </Group>
         ) : null}

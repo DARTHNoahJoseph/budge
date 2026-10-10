@@ -25,9 +25,13 @@ export function AskCard() {
           accessibilityLabel={S.askYes}
           haptic="light"
           onPress={async () => {
-            const ok = await ask();
-            store.setKv('touches.asked', ok ? 'granted' : 'denied');
-            if (ok) haptic('success');
+            try {
+              const ok = await ask();
+              store.setKv('touches.asked', ok ? 'granted' : 'denied');
+              if (ok) haptic('success');
+            } catch {
+              store.setKv('touches.asked', 'denied');
+            }
           }}
           style={{ backgroundColor: p.accent, borderRadius: RADIUS.m, paddingHorizontal: SPACE.l }}
         >
