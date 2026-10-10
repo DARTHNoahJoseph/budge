@@ -1,0 +1,184 @@
+/**
+ * A folder: it zooms open from its card. One scroll — title, color, Spaces, how
+ * much it matters, when it's scheduled, then its lines. Closing a folder that has
+ * nothing in it removes it (Budge's rule).
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput, View } from 'react-native';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
+import { useStore, useStoreState } from '../../src/data/StoreProvider';
+import { shallowEqual } from '../../src/data/memo';
+import { isBlankFolder, shortcut, slashQuery } from '../../src/logic/folder/blocksInput';
+import { describeSchedule } from '../../src/logic/board/describe';
+import { localDateKey } from '../../src/logic/services/time';
+import { BlockRow } from '../../src/folder/BlockRow';
+import { SlashMenu } from '../../src/folder/SlashMenu';
+import { Chip, ColorDots, Empty, GravityPicker, Pressable, Screen, Text, ToastHost, undoToast, useTheme } from '../../src/ui';
+import { haptic } from '../../src/design/haptics';
+import { FONTS, TYPE } from '../../src/design/type';
+import { SPACE } from '../../src/design/space';
+import type { BlockKind } from '../../src/data/store';
+import { S } from '../../src/strings';
+
+function Label({ children }: { children: string }) {
+  return <Text variant="footnote" color="inkSoft" style={{ marginTop: SPACE.l, marginBottom: SPACE.s }}>{children.toUpperCase()}</Text>;
+}
+
+export default function FolderScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const store = useStore();
+  const router = useRouter();
+  const { p } = useTheme();
+  const folder = useStoreState((s) => s.folders[id]);
+  const blocks = useStoreState(
+    (s) => Object.values(s.blocks).filter((b) => b.folderId === id).sort((a, b) => a.position - b.position),
+    shallowEqual,
+  );
+  const schedule = useStoreState((s) => Object.values(s.schedules).find((x) => x.folderId === id) ?? null);
+  const mySpaces = useStoreState((s) => s.folderSpaces[id]);
+  const spaces = useStoreState((s) => s.spaces);
+  const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
+  const refs = useRef<Record<string, TextInput | null>>({});
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const pendingFocus = useRef<string | null>(null);
+
+  // Remember the open folder (reopened on launch); on close, a blank folder goes.
+  useEffect(() => {
+    store.setKv('folder.open', id);
+    return () => {
+      store.setKv('folder.open', '');
+      const s = store.getState();
+      const f = s.folders[id];
+      if (!f) return;
+      const bl = Object.values(s.blocks).filter((b) => b.folderId === id);
+      const has = Object.values(s.schedules).some((x) => x.folderId === id);
+      if (isBlankFolder(f, bl, has, s.folderSpaces[id] ?? [])) store.discardFolder(id);
+    };
+  }, [id, store]);
+
+  useEffect(() => {
+    const want = pendingFocus.current;
+    if (want && refs.current[want]) {
+      refs.current[want]!.focus();
+      pendingFocus.current = null;
+    }
+  });
+
+  if (!folder) {
+    return (
+      <Screen>
+        <Empty title="This folder isn't here anymore" body="It may have been deleted. Undo on Home can bring it back." />
+      </Screen>
+    );
+  }
+
+  const have = mySpaces ?? [];
+  const addAfter = (after?: string, kind: BlockKind = 'text') => {
+    const b = store.addBlock(id, kind, after);
+    if (b) pendingFocus.current = b.id;
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: p.ground }}>
+      <Screen automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled">
+        <Link.AppleZoomTarget>
+          <View>
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: -SPACE.xxxl * 2 }}>
+              <Pressable accessibilityLabel={S.closeFolder} haptic="light" onPress={() => router.back()}>
+                <Text variant="headline" color="accentBright">{S.closeFolder}</Text>
+              </Pressable>
+            </View>
+            <TextInput
+              value={folder.title}
+              onChangeText={(t) => store.updateFolder(id, { title: t })}
+              placeholder={S.untitled}
+              placeholderTextColor={p.inkFaint}
+              autoFocus={!folder.title && blocks.length === 0}
+              multiline
+              submitBehavior="blurAndSubmit"
+              onSubmitEditing={() => (blocks.length ? refs.current[blocks[0].id]?.focus() : addAfter())}
+              accessibilityLabel={S.folderTitle}
+              style={{ fontFamily: FONTS.display, fontSize: TYPE.title.size, lineHeight: TYPE.title.lineHeight, color: p.ink, marginTop: SPACE.m }}
+            />
+            {schedule ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
+                <Text variant="callout" color="accentBright">{describeSchedule(schedule, localDateKey())}</Text>
+                <Pressable
+                  accessibilityLabel={S.removeSchedule}
+                  onPress={() => {
+                    store.setSchedule(id, null);
+                    undoToast(store, 'Removed the schedule');
+                  }}
+                >
+                  <Text variant="subhead" color="inkSoft">{S.removeSchedule}</Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        </Link.AppleZoomTarget>
+
+        <View style={{ marginTop: SPACE.l, gap: 2 }}>
+          {blocks.map((b, i) => {
+            const q = focusId === b.id ? slashQuery(b.body) : null;
+            return (
+              <View key={b.id}>
+                <BlockRow
+                  ref={(r) => {
+                    refs.current[b.id] = r;
+                  }}
+                  block={b}
+                  onFocus={() => setFocusId(b.id)}
+                  onChange={(body) => {
+                    const sc = shortcut(body);
+                    if (sc && b.kind === 'text') store.updateBlock(b.id, sc);
+                    else store.updateBlock(b.id, { body });
+                  }}
+                  onToggle={() => store.updateBlock(b.id, { checked: !b.checked })}
+                  onReturn={() => addAfter(b.id, b.kind === 'check' ? 'check' : 'text')}
+                  onBackspaceEmpty={() => {
+                    const prev = blocks[i - 1];
+                    store.deleteBlock(b.id);
+                    if (prev) pendingFocus.current = prev.id;
+                  }}
+                />
+                {q !== null ? (
+                  <SlashMenu
+                    query={q}
+                    onPick={(kind) => {
+                      store.updateBlock(b.id, { kind, body: '' });
+                      pendingFocus.current = b.id;
+                    }}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+          <Pressable accessibilityLabel={S.addLine} onPress={() => addAfter(blocks[blocks.length - 1]?.id)} style={{ alignSelf: 'flex-start' }}>
+            <Text variant="callout" color="inkFaint">+ {S.addLine}</Text>
+          </Pressable>
+        </View>
+
+        <Label>{S.spacesTitle}</Label>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.s }}>
+          {spaceList.map((sp) => (
+            <Chip
+              key={sp.id}
+              label={sp.name}
+              color={sp.color}
+              selected={have.includes(sp.id)}
+              onPress={() => store.setFolderSpaces(id, have.includes(sp.id) ? have.filter((x) => x !== sp.id) : [...have, sp.id])}
+            />
+          ))}
+          <Chip label={`+ ${S.newSpace}`} onPress={() => router.push('/spaces')} />
+        </View>
+
+        <Label>{S.color}</Label>
+        <ColorDots value={folder.color} onChange={(c) => store.updateFolder(id, { color: c })} />
+
+        <Label>{S.gravityTitle}</Label>
+        <GravityPicker value={folder.gravity} onChange={(g) => store.updateFolder(id, { gravity: g })} />
+      </Screen>
+      <ToastHost />
+    </View>
+  );
+}

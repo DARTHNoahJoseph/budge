@@ -212,3 +212,29 @@ test('pinning several folders is one undo entry', () => {
   assert.equal(s.undo(), 'Pinned');
   assert.equal(s.getState().folders[a.id].pinned || s.getState().folders[b.id].pinned, false);
 });
+
+test('discarding a blank folder leaves no undo entry', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const kept = s.createFolder({ title: 'kept' })!;
+  s.updateFolder(kept.id, { color: '#C9962E' });
+  const blank = s.createFolder()!;
+  s.discardFolder(blank.id);
+  assert.equal(s.getState().folders[blank.id], undefined);
+  // The newest undo is the blank folder's own creation… which is now gone, so undo skips straight past it.
+  assert.equal(s.undo(), 'Edited a folder');
+  assert.equal(s.getState().folders[blank.id], undefined);
+});
+
+test('a toast undoes only the action it announced', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const a = s.createFolder({ title: 'a' })!;
+  s.deleteFolder(a.id);
+  const mark = s.undoMark();
+  const b = s.createFolder({ title: 'b' })!;
+  assert.equal(s.undo(mark), null);
+  assert.equal(s.getState().folders[b.id].title, 'b');
+  assert.equal(s.getState().folders[a.id], undefined);
+  s.undo();
+  assert.equal(s.undo(mark), 'Deleted folder');
+  assert.equal(s.getState().folders[a.id].title, 'a');
+});

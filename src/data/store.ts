@@ -72,15 +72,22 @@ export interface Store {
   getState(): State;
   subscribe(cb: () => void): () => void;
   isReadOnly(): boolean;
-  mutate(label: string, fn: (tx: Tx, state: State) => void, opts?: { coalesce?: string; also?: () => void; next?: (s: State) => State }): boolean;
-  /** Undoes the newest action; returns its label, or null if there's nothing to undo (or it couldn't be written). */
-  undo(): string | null;
+  mutate(label: string, fn: (tx: Tx, state: State) => void, opts?: { coalesce?: string; also?: () => void; next?: (s: State) => State; record?: boolean }): boolean;
+  /**
+   * Undoes the newest action; returns its label, or null if there's nothing to undo (or it couldn't be written).
+   * With a mark (from undoMark right after an action), it only undoes if that action is still the newest — a
+   * toast's Undo never undoes something else.
+   */
+  undo(mark?: number | null): string | null;
+  undoMark(): number | null;
   canUndo(): boolean;
   /** Returns null when the write didn't hold. clearDraft clears that draft in the same write. */
   createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
   captureFolder(input: { title: string; spaceIds: string[]; schedule: ScheduleInput | null; clearDraft?: string }): Folder | null;
   updateFolder(id: string, patch: FolderPatch): void;
   deleteFolder(id: string): void;
+  /** Removes a folder that has nothing in it, leaving no trace in undo (Budge: blank folders don't stay). */
+  discardFolder(id: string): void;
   deleteFolders(ids: string[]): void;
   setPinned(id: string, pinned: boolean): void;
   /** Pins several (keeping their order on top) in one undo entry. */
@@ -322,7 +329,7 @@ export function createStore(
       const snaps = apply(
         changes,
         (taken) => {
-          if (taken.length) record(label, taken, o.coalesce)();
+          if (taken.length && o.record !== false) record(label, taken, o.coalesce)();
           o.also?.();
         },
         o.next,
@@ -337,10 +344,11 @@ export function createStore(
       return true;
     },
 
-    undo() {
+    undo(mark) {
       if (readOnly) return null;
       const top = undoStack[undoStack.length - 1];
       if (!top) return null;
+      if (mark !== undefined && mark !== top.seq) return null;
       const ok = apply(
         top.snaps.map((s) => ({ table: s.table, key: s.key, row: s.before })),
         () => db.run('delete from undo where seq = ?', [top.seq]),
@@ -350,6 +358,7 @@ export function createStore(
       return top.label;
     },
     canUndo: () => undoStack.length > 0,
+    undoMark: () => undoStack[undoStack.length - 1]?.seq ?? null,
 
     createFolder(input = {}) {
       const t = now();
@@ -397,6 +406,17 @@ export function createStore(
 
     deleteFolder(id) {
       if (state.folders[id]) store.mutate('Deleted folder', (tx, s) => removeFolder(tx, s, id));
+    },
+    discardFolder(id) {
+      if (!state.folders[id]) return;
+      const mine = (sn: Snapshot) =>
+        (sn.table === 'folders' && sn.key === id) || sn.before?.folder_id === id || (sn.table === 'folder_spaces' && sn.key.startsWith(`${id}\u0000`));
+      const drop = undoStack.filter((e) => e.snaps.every(mine));
+      store.mutate('Discarded', (tx, st) => removeFolder(tx, st, id), {
+        record: false,
+        also: () => drop.forEach((e) => db.run('delete from undo where seq = ?', [e.seq])),
+      });
+      if (!state.folders[id]) for (const e of drop) undoStack.splice(undoStack.indexOf(e), 1);
     },
     deleteFolders(ids) {
       const live = ids.filter((id) => state.folders[id]);
