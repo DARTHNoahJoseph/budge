@@ -16,6 +16,8 @@ product and rules as Budge; a separate app. Founder: Noah.
 - **Phase 3 (Today and calendars)** — built on branch `phase-3` in the worktree `~/Documents/budge-2-phase3`
   (node_modules symlinked, now gitignored). Pending: full independent review (data change), then the phone check
   (`docs/PHONE-CHECK-P3.md`) after Phase 2's.
+- **Phase 4 (First run and touches)** — built on branch `phase-4` in the worktree `~/Documents/budge-2-phase4`.
+  Pending: full independent review (import / delete everything are data), then `docs/PHONE-CHECK-P4.md`.
 - Merge order: `phase-1` → `main` after its check; then `phase-2` → `main` after its review and check.
 
 ## Where things are
@@ -90,6 +92,20 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
 - **Calendar**: Day (hour planner, now line, overlaps side by side, hold-and-drag to start something → capture
   prefilled), Week (scrub the day letters), Month (dots, tap → Day); pinch between, swipe through.
 - Tests: 279.
+
+## What's built (Phase 4, branch `phase-4`)
+
+- **Touches** (`src/logic/touches/plan.ts`): a morning brief (Budge's own words) on days with something on, and a
+  heads-up 30 min before a leave-by; never on an empty day, for a checked-in point, in the past or at night; ≤ 60.
+  Reconciled with iOS on launch / foreground / 2 s after changes (`src/touches/`), only `b2:` notifications.
+  Asked once, in context, on Today after the first timed folder.
+- **Settings**: look; typeface + text size (ported prefs, applied in `Text`); orb size with live preview; touches;
+  your day; What Budge knows; Export / Import (all or nothing, Budge 2 files only, automatic backup first) /
+  Delete everything (two steps, the only thing without Undo); What's new. Searchable.
+- **First run**: hello → first folder (or an example) → your day; people who already have folders skip it.
+  "What's new" once per version.
+- The three-month reflection is deferred until folder history is stored (no faking it).
+- Tests: 307.
 
 ## Decisions to keep
 
