@@ -13,6 +13,7 @@ import { OrbLayer } from '../src/orb/OrbLayer';
 import { firstScreenDrawn, onFirstScreen } from '../src/logic/app/ready';
 import { restoreTarget, tabOf } from '../src/logic/app/restore';
 import { useTouches } from '../src/touches/useTouches';
+import { useShakeToUndo } from '../src/touches/useShakeToUndo';
 import { launchSteps } from '../src/logic/app/firstRun';
 import { APP_VERSION } from '../src/settings/whatsNew';
 import { useStore } from '../src/data/StoreProvider';
@@ -26,6 +27,7 @@ function Shell() {
   const router = useRouter();
   const pathname = usePathname();
   useTouches();
+  useShakeToUndo();
 
   // Reopen where you left it: the last tab, then the folder that was open.
   const [restored, setRestored] = useState(false);

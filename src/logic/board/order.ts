@@ -29,3 +29,14 @@ export function homeSections<F extends Placed>(
     spaceId: scope,
   };
 }
+
+/** Completed: off the board, kept out of the way, newest first; scoped like the board. */
+export function completedFolders<F extends Placed>(
+  s: { folders: Record<string, F>; folderSpaces: Record<string, string[]>; spaces: Record<string, unknown> },
+  spaceId: string | null,
+): F[] {
+  const scope = spaceId && s.spaces[spaceId] ? spaceId : null;
+  return Object.values(s.folders)
+    .filter((f) => f.completedAt !== null && (scope === null || (s.folderSpaces[f.id] ?? []).includes(scope)))
+    .sort((a, b) => b.completedAt! - a.completedAt!);
+}

@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { search, type Hit } from '../src/logic/board/search';
+import { pushRecent } from '../src/logic/search/recent';
 import { Pressable, Text, ToastHost, useTheme } from '../src/ui';
 import { haptic } from '../src/design/haptics';
 import { FONTS, TYPE } from '../src/design/type';
@@ -22,10 +23,20 @@ export default function Search() {
   const blocks = useStoreState((s) => s.blocks);
   const spaces = useStoreState((s) => s.spaces);
   const [q, setQ] = useState('');
+  const recentRaw = useStoreState((s) => s.kv['search.recent']);
+  const recent = useMemo(() => {
+    try {
+      const v = JSON.parse(recentRaw ?? '[]');
+      return Array.isArray(v) ? (v.filter((x) => typeof x === 'string') as string[]) : [];
+    } catch {
+      return [];
+    }
+  }, [recentRaw]);
   const hits = useMemo(() => search(q, { folders, blocks, spaces }), [q, folders, blocks, spaces]);
 
   function open(h: Hit) {
     haptic('light');
+    store.setKv('search.recent', JSON.stringify(pushRecent(recent, q)));
     if (h.kind === 'folder' || h.kind === 'block') {
       router.replace({ pathname: '/folder/[id]', params: { id: h.folderId ?? h.id } });
     } else if (h.kind === 'space') {
@@ -63,6 +74,17 @@ export default function Search() {
       </View>
       <View style={{ paddingHorizontal: PAGE_MARGIN, gap: SPACE.l }}>
         {q.trim() && !hits.length ? <Text color="inkSoft">{S.searchEmpty}</Text> : null}
+        {!q.trim() && recent.length ? (
+          <View style={{ gap: 2 }}>
+            <Text variant="footnote" color="inkSoft" style={{ marginBottom: SPACE.xs }}>{S.recentSearches.toUpperCase()}</Text>
+            {recent.map((r) => (
+              <Pressable key={r} accessibilityLabel={`Search ${r}`} onPress={() => setQ(r)} style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
+                <SymbolView name="clock.arrow.circlepath" size={16} tintColor={p.inkFaint} />
+                <Text>{r}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
         {ORDER.map((kind) => {
           const group = hits.filter((h) => h.kind === kind);
           if (!group.length) return null;

@@ -95,6 +95,16 @@ export const S = {
   askBody: 'A short brief on mornings with something on, and a nudge before you need to leave. Nothing on the other days.',
   askYes: 'Yes, please',
   askLater: 'Not now',
+
+  // Phase 5
+  markDone: 'Mark done',
+  notDoneYet: 'Not done yet',
+  markedDone: 'Marked done',
+  broughtBack: 'Back on the board',
+  completed: 'Completed',
+  recentSearches: 'Recent',
+  exportMarkdown: 'Export as Markdown',
+  undoPrompt: (label: string) => `Undo ${label.charAt(0).toLowerCase()}${label.slice(1)}?`,
   orbTitle: 'The orb',
   resetOrb: 'Put the orb back at the bottom',
   orbHelp: 'Hold the orb and drag it anywhere. Tap it for the menu; hold and let go to catch a thought.',

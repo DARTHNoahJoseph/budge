@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { homeSections } from './order';
+import { completedFolders, homeSections } from './order';
 
 type F = { id: string; pinOrder: number | null; touchedAt: number; completedAt: number | null };
 const f = (id: string, touchedAt: number, pinOrder: number | null = null, completedAt: number | null = null): F => ({
@@ -39,4 +39,10 @@ test('homeSections falls back to all when the space is gone', () => {
   const r = homeSections(state([f('a', 1), f('b', 2)], { a: ['gone'] }, {}), 'gone');
   assert.deepEqual(ids(r.rest), ['b', 'a']);
   assert.equal(r.spaceId, null);
+});
+
+test('completed folders are listed newest first, scoped like the board', () => {
+  const s = state([f('a', 1, null, 10), f('b', 2, null, 30), f('c', 3)], { a: ['s'] });
+  assert.deepEqual(ids(completedFolders(s, null)), ['b', 'a']);
+  assert.deepEqual(ids(completedFolders(s, 's')), ['a']);
 });

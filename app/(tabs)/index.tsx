@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
 import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
-import { homeSections } from '../../src/logic/board/order';
+import { completedFolders, homeSections } from '../../src/logic/board/order';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard } from '../../src/board/FolderCard';
@@ -33,6 +33,7 @@ export default function Home() {
   const schedules = useStoreState((s) => s.schedules);
   const spaceId = useStoreState((s) => s.kv['home.space'] || null);
   const [selecting, setSelecting] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const armed = useRef(false);
   const insets = useSafeAreaInsets();
@@ -40,6 +41,7 @@ export default function Home() {
   const { initialY, onScroll: saveScroll, onSettle } = useRestoredScroll('home');
 
   const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId), [folders, folderSpaces, spaces, spaceId]);
+  const done = useMemo(() => completedFolders({ folders, folderSpaces, spaces }, spaceId), [folders, folderSpaces, spaces, spaceId]);
   const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
   const today = localDateKey();
   const firstLines = useMemo(() => {
@@ -98,6 +100,13 @@ export default function Home() {
           store.setPinned(f.id, !f.pinned);
           haptic('light');
         },
+        onDone: () => {
+          const done = f.completedAt === null;
+          if (store.setDone(f.id, done)) {
+            haptic(done ? 'success' : 'light');
+            undoToast(store, done ? S.markedDone : S.broughtBack);
+          }
+        },
         onSpaces: () => router.push({ pathname: '/folder-spaces/[id]', params: { id: f.id } }),
         onDelete: () => {
           if (store.deleteFolder(f.id)) undoToast(store, S.deletedFolder);
@@ -124,7 +133,7 @@ export default function Home() {
     }
   };
 
-  const empty = !sections.pinned.length && !sections.rest.length;
+  const empty = !sections.pinned.length && !sections.rest.length && !done.length;
 
   return (
     <View style={{ flex: 1 }}>
@@ -172,6 +181,21 @@ export default function Home() {
               <View style={{ gap: SPACE.s }}>
                 {sections.pinned.length ? <Text variant="footnote" color="inkSoft">{S.recent.toUpperCase()}</Text> : null}
                 {sections.rest.map((f) => card(f, false))}
+              </View>
+            ) : null}
+            {done.length ? (
+              <View style={{ gap: SPACE.s }}>
+                <Pressable
+                  accessibilityLabel={`${S.completed}, ${done.length}`}
+                  accessibilityState={{ expanded: showDone }}
+                  haptic="select"
+                  onPress={() => setShowDone((v) => !v)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}
+                >
+                  <Text variant="footnote" color="inkSoft">{S.completed.toUpperCase()} · {done.length}</Text>
+                  <Text variant="footnote" color="inkFaint">{showDone ? '▾' : '▸'}</Text>
+                </Pressable>
+                {showDone ? done.map((f) => <View key={f.id} style={{ opacity: 0.6 }}>{card(f, false)}</View>) : null}
               </View>
             ) : null}
           </View>

@@ -14,6 +14,7 @@ import { S } from '../strings';
 
 export type CardActions = {
   onPin: () => void;
+  onDone: () => void;
   onSpaces: () => void;
   onDelete: () => void;
   onMove?: (to: 'top' | 'up' | 'down') => void;
@@ -90,6 +91,7 @@ export const FolderCard = memo(function FolderCard(props: CardProps) {
           </Link.Menu>
         ) : null}
         <Link.MenuAction title={S.spacesAction} icon="square.grid.2x2" onPress={actions.onSpaces} />
+        <Link.MenuAction title={folder.completedAt === null ? S.markDone : S.notDoneYet} icon={folder.completedAt === null ? 'checkmark.circle' : 'arrow.uturn.backward'} onPress={actions.onDone} />
         <Link.MenuAction title={S.delete} icon="trash" destructive onPress={actions.onDelete} />
       </Link.Menu>
     </Link>

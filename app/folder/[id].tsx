@@ -125,6 +125,20 @@ export default function FolderScreen() {
         <Link.AppleZoomTarget>
           <View>
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 0 }}>
+              <Pressable
+                accessibilityLabel={folder.completedAt === null ? S.markDone : S.notDoneYet}
+                onPress={() => {
+                  const done = folder.completedAt === null;
+                  if (store.setDone(id, done)) {
+                    haptic(done ? 'success' : 'light');
+                    undoToast(store, done ? S.markedDone : S.broughtBack);
+                    if (done) router.back();
+                  }
+                }}
+                style={{ marginRight: 'auto' }}
+              >
+                <Text variant="headline" color="inkSoft">{folder.completedAt === null ? S.markDone : S.notDoneYet}</Text>
+              </Pressable>
               <Pressable accessibilityLabel={S.closeFolder} haptic="light" onPress={() => router.back()}>
                 <Text variant="headline" color="accentBright">{S.closeFolder}</Text>
               </Pressable>

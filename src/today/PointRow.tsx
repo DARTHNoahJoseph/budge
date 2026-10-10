@@ -2,13 +2,16 @@
  * One point on Today. Tap → the fan; hold ⅓ s and slide → choose and let go; double-tap → Done (with Undo).
  * A leave-by time can say why. Done reads finished, not celebrated.
  */
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SymbolView } from 'expo-symbols';
 import type { PlannerBlock } from '../logic/today/week';
 import { fanOptions } from '../logic/today/fan';
 import { CHARACTER } from '../design/palette';
+import { SPRINGS } from '../design/motion';
+import { haptic } from '../design/haptics';
 import { RADIUS, SPACE } from '../design/space';
 import { Pressable, Text, useTheme } from '../ui';
 import { useFan } from './FanLayer';
@@ -44,13 +47,46 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
     .onUpdate((e) => fan.move(e.absoluteX, e.absoluteY))
     .onEnd(() => fan.release())
     .onFinalize(() => fan.release());
-  const gesture = Gesture.Exclusive(hold, double, single);
+  // Swipe a pending point: right = Done, left = Not today. A tick where letting go would act.
+  const SWIPE = 96;
+  const dx = useSharedValue(0);
+  const armedRef = useRef<0 | 1 | -1>(0);
+  const canSwipe = block.status === 'pending' && block.actionable;
+  const swipe = Gesture.Pan()
+    .enabled(canSwipe)
+    .activeOffsetX([-16, 16])
+    .failOffsetY([-12, 12])
+    .runOnJS(true)
+    .onUpdate((e) => {
+      dx.value = e.translationX;
+      const armed = e.translationX > SWIPE ? 1 : e.translationX < -SWIPE ? -1 : 0;
+      if (armed !== armedRef.current) {
+        armedRef.current = armed;
+        if (armed) haptic('select');
+      }
+    })
+    .onEnd(() => {
+      const armed = armedRef.current;
+      armedRef.current = 0;
+      dx.value = withSpring(0, { ...SPRINGS.snappy });
+      if (armed === 1) pick('done');
+      else if (armed === -1) pick('missed');
+    });
+  const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: dx.value }] }));
+  const gesture = Gesture.Exclusive(hold, swipe, double, single);
 
   const label = [block.title, block.time, block.leaveBy ? `leave by ${block.leaveBy}` : null, done ? 'done' : null].filter(Boolean).join(', ');
 
   return (
     <View>
+      {canSwipe ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: SPACE.l, borderRadius: RADIUS.m }}>
+          <Text variant="subhead" color="done">{S.checkedDone}</Text>
+          <Text variant="subhead" color="inkSoft">Not today</Text>
+        </View>
+      ) : null}
       <GestureDetector gesture={options.length ? gesture : Gesture.Tap()}>
+        <Animated.View style={rowStyle}>
         <View
           accessible
           accessibilityLabel={label}
@@ -82,6 +118,7 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
             </Pressable>
           ) : null}
         </View>
+        </Animated.View>
       </GestureDetector>
       {showWhy && why ? (
         <Text variant="footnote" color="inkSoft" style={{ marginTop: SPACE.xs, marginLeft: SPACE.l }}>{why}</Text>

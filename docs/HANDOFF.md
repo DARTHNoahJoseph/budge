@@ -115,6 +115,15 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
 - Haptics only `select / light / medium / success / warning`; motion only `snappy / calm`.
 - Copy lives in `src/strings.ts`.
 
+## Phase 5 (quality audit, branch `phase-5`)
+
+- `docs/AUDIT-P5.md`: all 262 catalogue rows tagged P1–P5 checked against the code — 203 built, 10 built in
+  this phase, 20 partial (gap named), 19 not built yet, 8 n/a, 2 deferred. The partials and gaps are the backlog.
+- Built here (where several great apps agree): mark a folder done + Completed on Home; swipe a point on Today
+  (right = Done, left = Not today); recent searches; shake to undo (iOS-style prompt); export as Markdown.
+- Cold start measured on the founder's phone in development: 214–302 ms.
+- Tests: 324.
+
 ## Founder direction to keep (2026-10-10)
 
 - **The orb's fan**: icons and names only, no circles; a soft orb-style glow behind an icon only while it's being

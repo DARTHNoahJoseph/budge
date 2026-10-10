@@ -20,7 +20,9 @@ import { profileFrom } from '../src/logic/today/adapter';
 import { formatMinute } from '../src/logic/services/time';
 import { ask, cancelAll, permission } from '../src/touches/scheduler';
 import { checkImport } from '../src/data/transfer';
-import { deleteAllCopies, listBeforeImport, writeBeforeImport, writeExport } from '../src/settings/files';
+import { deleteAllCopies, listBeforeImport, writeBeforeImport, writeExport, writeMarkdown } from '../src/settings/files';
+import { toMarkdown } from '../src/logic/export/markdown';
+import { localDateKey } from '../src/logic/services/time';
 import { ActionRow, Group, Row, StepperRow, SwitchRow } from '../src/settings/parts';
 import { WHATS_NEW } from '../src/settings/whatsNew';
 import { Chip, Pressable, Screen, Text, ToastHost, toast, useTheme, type ThemeChoice } from '../src/ui';
@@ -96,6 +98,11 @@ export default function Settings() {
   async function exportNow() {
     const f = writeExport(store.exportAll());
     if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { mimeType: 'application/json', dialogTitle: 'Export Budge 2' });
+  }
+
+  async function exportMarkdownNow() {
+    const f = writeMarkdown(toMarkdown(store.getState(), localDateKey()));
+    if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { mimeType: 'text/markdown', UTI: 'net.daringfireball.markdown', dialogTitle: S.exportMarkdown });
   }
 
   async function importNow() {
@@ -280,6 +287,7 @@ export default function Settings() {
         {show('data export import delete backup') ? (
           <Group title="Your data">
             <ActionRow first label="Export everything" onPress={() => exportNow().catch(() => toast("That export didn't work. Nothing changed."))} />
+            <ActionRow label={S.exportMarkdown} onPress={() => exportMarkdownNow().catch(() => toast("That export didn't work. Nothing changed."))} />
             <ActionRow label="Import a Budge 2 export" onPress={() => importNow().catch(() => toast("That import didn't work. Nothing changed."))} />
             {restorable ? <ActionRow label="Restore from before the last import" onPress={restoreNow} /> : null}
             <ActionRow danger label="Delete everything" onPress={deleteNow} />

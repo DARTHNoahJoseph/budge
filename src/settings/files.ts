@@ -9,6 +9,14 @@ import { localDateKey } from '../logic/services/time';
 const backups = () => new Directory(Paths.document, 'backups');
 const KEEP = 3;
 
+export function writeMarkdown(md: string): File {
+  const f = new File(Paths.cache, `budge-2-${localDateKey()}.md`);
+  if (f.exists) f.delete();
+  f.create();
+  f.write(md);
+  return f;
+}
+
 export function writeExport(json: unknown): File {
   const f = new File(Paths.cache, `budge-2-${localDateKey()}.json`);
   if (f.exists) f.delete();
@@ -48,7 +56,7 @@ export function deleteAllCopies(): void {
   };
   tryDelete(backups());
   for (const x of new Directory(Paths.cache).list()) {
-    if (x instanceof File && /^budge-2-.*\.json$/.test(x.name)) tryDelete(x);
+    if (x instanceof File && /^budge-2-.*\.(json|md)$/.test(x.name)) tryDelete(x);
     // Copies the file picker made of files you chose.
     if (x instanceof Directory && /DocumentPicker/i.test(x.name)) tryDelete(x);
   }

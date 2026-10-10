@@ -89,12 +89,16 @@ export interface Store {
    */
   undo(mark?: number | null): string | null;
   undoMark(): number | null;
+  /** What Undo would undo right now (for "Undo Marked done?"), or null. */
+  undoLabel(): string | null;
   canUndo(): boolean;
   /** Returns null when the write didn't hold. clearDraft clears that draft in the same write. */
   createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
   captureFolder(input: { title: string; spaceIds: string[]; schedule: ScheduleInput | null; clearDraft?: string }): Folder | null;
   updateFolder(id: string, patch: FolderPatch): void;
   deleteFolder(id: string): boolean;
+  /** Done (off the board, into Completed) or back. False when nothing changed. */
+  setDone(id: string, done: boolean): boolean;
   /** Returns false when nothing happened (no such thing, or the write didn't hold) — show no Undo then. */
   /** Removes a folder that has nothing in it, leaving no trace in undo (Budge: blank folders don't stay). */
   discardFolder(id: string): void;
@@ -443,6 +447,7 @@ export function createStore(
     },
     canUndo: () => undoStack.length > 0,
     undoMark: () => undoStack[undoStack.length - 1]?.seq ?? null,
+    undoLabel: () => undoStack[undoStack.length - 1]?.label ?? null,
 
     createFolder(input = {}) {
       const t = now();
@@ -490,6 +495,13 @@ export function createStore(
 
     deleteFolder(id) {
       return !!state.folders[id] && store.mutate('Deleted folder', (tx, s) => removeFolder(tx, s, id));
+    },
+    setDone(id, done) {
+      const cur = state.folders[id];
+      if (!cur || (cur.completedAt !== null) === done) return false;
+      return store.mutate(done ? 'Marked done' : 'Brought back', (tx) =>
+        tx.put('folders', folderRow({ ...cur, completedAt: done ? now() : null, touchedAt: now() })),
+      );
     },
     discardFolder(id) {
       if (!state.folders[id]) return;
