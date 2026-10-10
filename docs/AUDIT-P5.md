@@ -6,10 +6,10 @@ Every row of `docs/research/2026-10-09-great-apps-catalogue.md` tagged for Phase
 
 | Status | Rows |
 |---|---|
-| Built | 203 |
+| Built | 208 |
 | Built in P5 | 10 |
-| Partial | 20 |
-| Gap | 19 |
+| Partial | 19 |
+| Gap | 15 |
 | N/A | 8 |
 | Deferred | 2 |
 | **All P1–P5 rows** | **262** |
@@ -25,7 +25,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Apple — iOS and its own apps #3 | Springs are the default motion: interruptible, velocity-preserving | Q2 | **Built** | P1 · motion tokens are springs |
 | Apple — iOS and its own apps #4 | Sheets with detents, a grabber, swipe to dismiss | Q2 | **Built** | P2 · capture and folder sheets |
 | Apple — iOS and its own apps #5 | Zoom transition from a card into its detail (iOS 18) | Q2 | **Built** | P2 · folder opens from its card |
-| Apple — iOS and its own apps #6 | Large titles collapse to inline as you scroll | Q3 | **Partial** | Titles scroll away with the page; no collapse to an inline title. |
+| Apple — iOS and its own apps #6 | Large titles collapse to inline as you scroll | Q3 | **Built** | Polish 1: the large title scrolls away and a compact title fades in at the top (pages, not sheets). |
 | Apple — iOS and its own apps #7 | A small haptic vocabulary: selection, light/medium impact, success, warning | Q2 | **Built** | P1 · `haptics` module with exactly these |
 | Apple — iOS and its own apps #8 | SF Symbols that match text weight; symbol effects (bounce, replace) | Q3 | **Partial** | SF Symbols everywhere; no symbol effects (bounce/replace) yet. |
 | Apple — iOS and its own apps #9 | Dynamic Type at every size; layouts reflow instead of truncating | Q10 | **Built** | P1 · text system scales from the system setting |
@@ -49,7 +49,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Apple — iOS and its own apps #29 | A consistent spacing grid and generous margins | Q3 | **Built** | P1 · spacing tokens |
 | Apple — iOS and its own apps #30 | Type tuned per size (tracking, optical size) | Q3 | **Built** | P1 · type scale |
 | Apple — iOS and its own apps #31 | Tap the active tab (or status bar) to scroll to top | Q5 | **Gap** | The tab bar is gone (the orb replaced it); no tap-to-top yet. |
-| Apple — iOS and its own apps #32 | The keyboard never covers what you're typing; accessory bar above it | Q4 | **Partial** | Keyboard never covers fields; a block toolbar above the keyboard isn't built (Notion #13). |
+| Apple — iOS and its own apps #32 | The keyboard never covers what you're typing; accessory bar above it | Q4 | **Built** | Polish 1: keyboard never covers fields; a line toolbar above the keyboard (Text / Heading / Checklist / + Line / Done). |
 | Apple — iOS and its own apps #33 | The launch screen is the first frame, so launch feels instant | Q1 | **Built** | P1 · ground color + orb |
 | X / Twitter #1 | Pull-to-refresh (born in Tweetie): the action is part of the scroll | Q2 | **Built** | P2 · adapted: the pull opens search (data is local, nothing to refresh) |
 | X / Twitter #2 | The timeline remembers your position across launches | Q4 | **Built** | P2 · state restoration per screen |
@@ -129,7 +129,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Things 3 #8 | A check animation that feels finished, not celebrated | Q2 | **Built** | P3 · check-in Done |
 | Things 3 #9 | Swipe right to schedule, left to select | Q2 | **Built in P5** | Swipe right on a point = Done (scheduling stays in the fan). |
 | Things 3 #10 | Tap and drag down to multi-select | Q2 | **Partial** | Select mode with taps; no drag-down multi-select. |
-| Things 3 #11 | Drag-and-drop with a lift, everywhere | Q5 | **Partial** | Pins move by menu; lines have a move API but no drag yet. |
+| Things 3 #11 | Drag-and-drop with a lift, everywhere | Q5 | **Partial** | Lines drag to reorder (polish 1); pins still move by menu. |
 | Things 3 #12 | Whitespace, bold headings, color only with meaning | Q3 | **Built** | P1 |
 | Things 3 #13 | Logbook: completed things are kept, out of the way | Q4 | **Built in P5** | Mark a folder done; Completed (collapsed) at the bottom of Home; Undo. |
 | Things 3 #14 | Deadlines flag gently, never alarm | Q8 | **Built** | P3 · Updates wording (already Budge's) |
@@ -260,22 +260,22 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Spotify #14 | Bold dark aesthetic | Q10 | **Built** | P1 |
 | Spotify #15 | Podcast resume position | Q4 | **Built** | P2 |
 | Spotify #19 | Search browse grid | Q3 | **Gap** | Empty search shows recents, not a browse grid. |
-| Spotify #20 | Queue reorder by drag | Q2 | **Gap** | No drag reorder (see Things #11). |
+| Spotify #20 | Queue reorder by drag | Q2 | **Partial** | Lines drag to reorder (polish 1); folders on Home don't yet. |
 | Spotify #21 | Car-mode-style large targets when needed | Q10 | **Built** | 44 pt targets. |
 | Spotify #23 | Clear, simple structure (three tabs) | Q3 | **Built** | Changed by the founder: the orb fan replaces the tab bar. |
 | Notion #1 | Everything is a block | Q5 | **Built** | P2 · folder content is blocks (text, heading, checklist, schedule) |
 | Notion #2 | "/" inserts any block | Q6 | **Built** | P2 |
 | Notion #3 | Markdown shortcuts | Q6 | **Built** | P2 |
-| Notion #4 | Drag handles reorder blocks | Q2 | **Gap** | No drag handles for lines yet. |
+| Notion #4 | Drag handles reorder blocks | Q2 | **Built** | Polish 1: hold a line's handle and drag; a line shows where it lands; a tick per place. |
 | Notion #5 | Same data, many views (board, calendar, list) | Q5 | **Built** | P2/P3 · Home, Today and Calendar read one store |
-| Notion #6 | Page icons | Q3 | **Gap** | Folders have a symbol field but no picker. |
+| Notion #6 | Page icons | Q3 | **Built** | Polish 1: an icon per folder (18 SF Symbols), shown on its card in its color. |
 | Notion #7 | Favorites | Q4 | **Built** | P2 · pins |
 | Notion #8 | Offline pages | Q4 | **Built** | P1 |
 | Notion #9 | Quick find with recents | Q1 | **Built in P5** | Recent searches. |
 | Notion #10 | Deep undo history | Q4 | **Built** | P1 · undo log |
 | Notion #11 | Empty page offers next steps | Q7 | **Built** | P2 |
 | Notion #12 | Toggles collapse sections | Q3 | **Gap** | No collapsible sections in folders. |
-| Notion #13 | Block toolbar above the keyboard | Q6 | **Gap** | No block toolbar above the keyboard. |
+| Notion #13 | Block toolbar above the keyboard | Q6 | **Built** | Polish 1: the line toolbar above the keyboard. |
 | Notion #14 | Page font choice (Default / Serif / Mono) | Q9 | **Built** | P4 · typeface (ported) |
 | Notion #15 | Small text / full width | Q10 | **Built** | P4 · text size (ported) |
 | Notion #16 | Import from other tools | Q7 | **Built** | P4 · import Budge's export |
