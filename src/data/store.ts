@@ -83,6 +83,8 @@ export interface Store {
   deleteFolder(id: string): void;
   deleteFolders(ids: string[]): void;
   setPinned(id: string, pinned: boolean): void;
+  /** Pins several (keeping their order on top) in one undo entry. */
+  pinFolders(ids: string[]): void;
   /** Moves a pinned folder before another pinned folder (null = to the end). */
   movePin(id: string, before: string | null): void;
   addBlock(folderId: string, kind: BlockKind, after?: string): Block | null;
@@ -403,6 +405,17 @@ export function createStore(
 
     setPinned(id, pinned) {
       store.updateFolder(id, { pinned });
+    },
+    pinFolders(ids) {
+      const todo = ids.map((id) => state.folders[id]).filter((f) => f && f.pinOrder === null);
+      if (!todo.length) return;
+      let top = topPin();
+      store.mutate('Pinned', (tx) => {
+        for (const f of [...todo].reverse()) {
+          tx.put('folders', folderRow({ ...f, pinOrder: top }));
+          top = between(null, top);
+        }
+      });
     },
     movePin(id, before) {
       const cur = state.folders[id];

@@ -202,3 +202,13 @@ test('undo survives a new store on the same file (Phase 2 entries)', () => {
   assert.equal(again.undo(), 'Deleted folder');
   assert.equal(again.getState().folders[f.id].title, 'Gym');
 });
+
+test('pinning several folders is one undo entry', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const a = s.createFolder({ title: 'a' })!;
+  const b = s.createFolder({ title: 'b' })!;
+  s.pinFolders([a.id, b.id]);
+  assert.equal(s.getState().folders[a.id].pinned && s.getState().folders[b.id].pinned, true);
+  assert.equal(s.undo(), 'Pinned');
+  assert.equal(s.getState().folders[a.id].pinned || s.getState().folders[b.id].pinned, false);
+});

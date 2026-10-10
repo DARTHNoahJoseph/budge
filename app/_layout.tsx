@@ -39,6 +39,13 @@ function Shell() {
           options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true, sheetCornerRadius: 22 }}
         />
         <Stack.Screen name="settings" options={{ presentation: 'pageSheet' }} />
+        <Stack.Screen name="search" options={{ presentation: 'pageSheet' }} />
+        <Stack.Screen name="spaces" options={{ presentation: 'pageSheet' }} />
+        <Stack.Screen
+          name="folder-spaces/[id]"
+          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.4, 0.8], sheetGrabberVisible: true, sheetCornerRadius: 22 }}
+        />
+        <Stack.Screen name="folder/[id]" />
       </Stack>
       <OrbLayer loading={!drawn} />
       <ToastHost />
