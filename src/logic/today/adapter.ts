@@ -4,6 +4,7 @@
  * Updates, recovery) already understand — so they run unchanged. Pure.
  */
 import type { CharacterId, Goal, Gravity, Schedule, ScheduleBlock, UserProfile } from '../types';
+import { localDateKey } from '../services/time';
 
 type FolderIn = { id: string; title: string; color: string | null; gravity: number | null; completedAt: number | null; createdAt: number };
 type ScheduleIn = {
@@ -59,6 +60,8 @@ export function toEngine(
   stored: ScheduleBlock[];
   colors: Record<string, string>;
   anytime: { folderId: string; title: string; date: string | null; days: number[] }[];
+  /** Done folders' past check-ins: finished work stays visible on the days it happened (never in the engines). */
+  history: { block: ScheduleBlock; title: string; color: string | null }[];
 } {
   const live = Object.values(s.folders).filter((f) => f.completedAt === null);
   const liveIds = new Set(live.map((f) => f.id));
@@ -113,5 +116,13 @@ export function toEngine(
   }
 
   const stored = Object.values(s.occurrences).filter((o) => liveIds.has(o.goalId));
-  return { goals, schedules, stored, colors, anytime };
+  const today = localDateKey(0, now);
+  const history = Object.values(s.occurrences)
+    .filter((o) => !liveIds.has(o.goalId) && s.folders[o.goalId] && o.date < today)
+    .map((block) => {
+      const f = s.folders[block.goalId];
+      const key = f.color ? COLOR_KEY[f.color.toLowerCase()] : undefined;
+      return { block, title: f.title || 'Untitled', color: key ?? null };
+    });
+  return { goals, schedules, stored, colors, anytime, history };
 }

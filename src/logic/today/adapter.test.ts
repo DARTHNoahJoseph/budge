@@ -70,3 +70,14 @@ test('profileFrom falls back field by field', () => {
   assert.deepEqual(profileFrom({ 'profile.v1': '{"wakeMinute":360,"briefMinute":"x"}' }), { ...DEFAULT_PROFILE, wakeMinute: 360 });
   assert.deepEqual(profileFrom({ 'profile.v1': 'not json' }), DEFAULT_PROFILE);
 });
+
+test('a done folder keeps its past check-ins as history, and nothing ahead', () => {
+  const o = (id: string, date: string) => ({ id, goalId: 'a', date, startMinute: 420, durationMinutes: 45, origin: 'user' as const, status: 'done' as const, completedAt: 'x' });
+  const e = toEngine(
+    { folders: { a: folder('a', { title: 'Taxes', completedAt: 5 }) }, schedules: { s: sched('s', 'a') }, occurrences: { p: o('p', '2026-10-08'), f: o('f', '2026-10-12') } },
+    NOW,
+  );
+  assert.equal(e.goals.length, 0);
+  assert.equal(e.stored.length, 0);
+  assert.deepEqual(e.history.map((h) => [h.title, h.block.date]), [['Taxes', '2026-10-08']]);
+});
