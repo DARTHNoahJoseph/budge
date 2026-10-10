@@ -1,8 +1,15 @@
-/** Capture (Phase 1 stub): the keyboard is up at once; every keystroke is saved as the draft. Phase 2 replaces it. */
+/**
+ * Capture: the keyboard is up at once; every keystroke is kept as a draft. Under
+ * the text, what Budge understood — "tomorrow 5pm", "every mon and wed", "@Gym" —
+ * as chips. Typing "@" offers your Spaces. Save makes it all in one step (one Undo).
+ */
+import { useMemo, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
-import { Pressable, Text, ToastHost, useTheme } from '../src/ui';
+import { parseCapture } from '../src/logic/capture/parse';
+import { ParsedPreview } from '../src/capture/ParsedPreview';
+import { Chip, Pressable, Text, ToastHost, useTheme } from '../src/ui';
 import { FONTS, TYPE } from '../src/design/type';
 import { PAGE_MARGIN, RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
@@ -14,27 +21,43 @@ export default function Capture() {
   const router = useRouter();
   const { p } = useTheme();
   const text = useStoreState((s) => s.drafts[KEY] ?? '');
+  const spaces = useStoreState((s) => s.spaces);
+  const homeSpace = useStoreState((s) => s.kv['home.space'] || null);
+  const [preset, setPreset] = useState<string[]>(() => (homeSpace && store.getState().spaces[homeSpace] ? [homeSpace] : []));
+  const list = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
+  const parsed = useMemo(() => parseCapture(text, new Date(), list), [text, list]);
+  const spaceIds = [...new Set([...preset, ...parsed.spaceIds])];
+
+  // "@gy" at the end of the text → matching Spaces to tap in.
+  const at = /(?:^|\s)@([^@\n]*)$/.exec(text);
+  const suggestions = at ? list.filter((sp) => sp.name.toLowerCase().startsWith(at[1].toLowerCase()) && !parsed.spaceIds.includes(sp.id)) : [];
+
+  const canSave = text.trim().length > 0;
   const save = () => {
-    const title = text.trim();
-    if (!title) {
-      store.clearDraft(KEY);
-      router.back();
-      return;
-    }
+    if (!canSave) return;
+    const f = store.captureFolder({
+      title: parsed.title || text.trim(),
+      spaceIds,
+      schedule: parsed.schedule,
+      clearDraft: KEY,
+    });
     // Only close when it held; if it didn't, the text stays and the message shows here.
-    if (store.createFolder({ title, clearDraft: KEY })) router.back();
+    if (f) router.back();
   };
+
   return (
     <View style={{ flex: 1, backgroundColor: p.surface, padding: PAGE_MARGIN, gap: SPACE.l }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Text variant="title2" accessibilityRole="header">{S.captureTitle}</Text>
         <Pressable
           accessibilityLabel={S.save}
+          accessibilityState={{ disabled: !canSave }}
+          disabled={!canSave}
           haptic="success"
           onPress={save}
-          style={{ backgroundColor: p.accent, borderRadius: RADIUS.m, paddingHorizontal: SPACE.l }}
+          style={{ backgroundColor: canSave ? p.accent : p.surfaceSunken, borderRadius: RADIUS.m, paddingHorizontal: SPACE.l }}
         >
-          <Text variant="headline" color="onAccent">{S.save}</Text>
+          <Text variant="headline" color={canSave ? 'onAccent' : 'inkFaint'}>{S.save}</Text>
         </Pressable>
       </View>
       <TextInput
@@ -45,7 +68,25 @@ export default function Capture() {
         placeholder={S.capturePlaceholder}
         placeholderTextColor={p.inkFaint}
         accessibilityLabel={S.captureTitle}
-        style={{ fontFamily: FONTS.ui, fontSize: TYPE.body.size, lineHeight: TYPE.body.lineHeight, color: p.ink, minHeight: 120 }}
+        accessibilityHint="Add a day or time like tomorrow 5pm, or @ and a space"
+        style={{ fontFamily: FONTS.ui, fontSize: TYPE.body.size, lineHeight: TYPE.body.lineHeight, color: p.ink, minHeight: 96 }}
+      />
+      {suggestions.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.s }}>
+          {suggestions.map((sp) => (
+            <Chip
+              key={sp.id}
+              label={`@${sp.name}`}
+              color={sp.color}
+              onPress={() => store.setDraft(KEY, text.replace(/@([^@\n]*)$/, `@${sp.name} `))}
+            />
+          ))}
+        </View>
+      ) : null}
+      <ParsedPreview
+        schedule={parsed.schedule}
+        spaces={spaceIds.map((id) => spaces[id]).filter(Boolean)}
+        onRemoveSpace={(id) => setPreset((cur) => cur.filter((x) => x !== id))}
       />
       <ToastHost />
     </View>
