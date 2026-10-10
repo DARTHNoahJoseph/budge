@@ -22,4 +22,5 @@ Go top to bottom. Note anything off (screen + what happened); fixes come after t
 | 13 | iPhone Settings → Accessibility → Display & Text Size → Larger Text → max, back to Budge 2 | Titles and the empty-state text wrap; nothing cut off |
 | 14 | Turn on Reduce Motion, cold open again | No glide — the orb just appears in its spot; dots drift slowly; no breathing |
 | 15 | VoiceOver on, swipe to the orb | Reads "Budge, Opens the menu"; actions menu offers Catch a thought and Move up/down/left/right |
-| 16 | Open Budge (v1) | Still works exactly as before |
+| 16 | Swipe quickly across the orb, keep sliding for a second | Nothing happens — the orb doesn't move, no menu |
+| 17 | Open Budge (v1) | Still works exactly as before |

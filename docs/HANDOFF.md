@@ -8,9 +8,9 @@ product and rules as Budge; a separate app. Founder: Noah.
 
 ## Right now
 
-**Phase 1 (Foundation) is built** on branch `phase-1`, pending the founder's phone check
-(`docs/PHONE-CHECK-P1.md`) and the final review. Next: fix what the check finds → merge to `main`
-→ write the Phase 2 plan (Board and folders).
+**Phase 1 (Foundation) is built and reviewed** on branch `phase-1` (fresh review: 0 critical, 5 important — all fixed
+test-first). Waiting on the founder's phone check (`docs/PHONE-CHECK-P1.md`). Then: fix what it finds → merge
+to `main` → execute the Phase 2 plan (`docs/superpowers/plans/2026-10-10-budge-2-phase-2-board-and-folders.md`, written).
 
 ## Where things are
 
@@ -41,11 +41,11 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
 - **UI primitives** (`src/ui/`): Text (Dynamic Type, never capped), Pressable (press-in on every
   touchable, optional haptic, ≥ 44 pt), Screen (orb lane + large title), Empty, Toast, ThemeProvider.
 - **The orb** (`src/orb/`, adapted from Budge): launch screen (big, then glides), tap = menu (glass
-  panel), hold and let go = capture, hold and move = drag (spot saved). Rules in
-  `src/logic/orb/gesture.ts`. VoiceOver actions.
+  panel), hold and let go = capture, hold and move = drag (spot saved). The touch is a tested tracker
+  (`src/logic/orb/gesture.ts`): a cancelled swipe never drags; jitter is measured from the hold. VoiceOver actions.
 - **Screens**: Home (thoughts land as rows), Today and Calendar (empty states), Capture (stub:
   saves on every keystroke), Settings (look: system / light / dark / true black).
-- **Tests**: 151 (`npm test`) — Budge's 112 ported unchanged + tokens, schema, store, orb rules.
+- **Tests**: 162 (`npm test`) — Budge's 112 ported unchanged + tokens, schema, store, orb rules.
 
 ## Decisions to keep
 
