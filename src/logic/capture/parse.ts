@@ -91,6 +91,7 @@ export function parseCapture(text: string, now: Date, spaces: { id: string; name
   const spaceIds: string[] = [];
   const byLength = [...spaces].sort((a, b) => b.name.length - a.name.length);
   for (let i = lower.indexOf('@'); i >= 0; i = lower.indexOf('@', i + 1)) {
+    if (i > 0 && !/\s/.test(lower.charAt(i - 1))) continue; // bob@home.com is an address, not a Space
     const rest = lower.slice(i + 1);
     const hit = byLength.find((sp) => {
       const n = sp.name.toLowerCase();
@@ -130,12 +131,20 @@ export function parseCapture(text: string, now: Date, spaces: { id: string; name
   each(new RegExp(`\\b(${MONTH})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'g'), (m, s, e) =>
     setDate({ kind: 'md', month: MONTHS.indexOf(m[1].slice(0, 3)), day: Number(m[2]) }, s, e),
   );
-  each(/\b(\d{1,2})\/(\d{1,2})\b/g, (m, s, e) => {
+  each(/\b(\d{1,2})\/(\d{1,2})\b(?!\s*(?:lbs?|oz|cups?|tsp|tbsp|kg|g|ml|l|in|inch(?:es)?|ft|mi|km|hrs?|of|an?)\b)/g, (m, s, e) => {
     const mo = Number(m[1]);
     const d = Number(m[2]);
     if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) setDate({ kind: 'md', month: mo - 1, day: d }, s, e);
   });
-  each(new RegExp(`\\b(next\\s+)?(${DAY})\\b`, 'g'), (m, s, e) => setDate({ kind: 'weekday', day: dayIndex(m[2]), next: !!m[1] }, s, e));
+  each(new RegExp(`\\b(next\\s+|on\\s+|this\\s+)?(${DAY})\\b`, 'g'), (m, s, e) => {
+    // "sat", "sun", "wed", "mon" are also words: they count after on/next/this or right before a time.
+    const word = m[2];
+    const ambiguous = /^(sun|sat|wed|mon)$/.test(word);
+    const timeAfter = /^\s+(?:at\s+)?\d/.test(lower.slice(e));
+    if (ambiguous && !m[1] && !timeAfter) return;
+    const prefix = m[1] && !m[1].startsWith('next') ? m[1].length : 0;
+    setDate({ kind: 'weekday', day: dayIndex(word), next: !!m[1] && m[1].startsWith('next') }, s + prefix, e);
+  });
 
   // ---- times
   let start = null as Clock | null;
@@ -154,9 +163,10 @@ export function parseCapture(text: string, now: Date, spaces: { id: string; name
       a.mer = asPm < minutesOf(b, false) ? b.mer : b.mer === 'pm' ? 'am' : 'pm';
       a.bare = false;
     }
-    if (!b.mer && a.mer) {
-      b.mer = a.mer;
-      b.bare = false;
+    // "9 to 5": a bare pair whose start is the larger hour is a morning-to-afternoon span.
+    if (a.bare && b.bare && a.h > b.h && a.h < 12) {
+      a.mer = 'am';
+      a.bare = false;
     }
     start = a;
     end = b;
@@ -177,7 +187,7 @@ export function parseCapture(text: string, now: Date, spaces: { id: string; name
     start = clock(m[1], undefined, m[2], false);
     take(s, e, 'time');
   });
-  each(/\bat\s+(\d{1,2})\b(?![\/:\d])/g, (m, s, e) => {
+  each(/\bat\s+(\d{1,2})\b(?![\/:.\d])/g, (m, s, e) => {
     if (start) return;
     const h = Number(m[1]);
     if (h > 23) return;
@@ -189,10 +199,27 @@ export function parseCapture(text: string, now: Date, spaces: { id: string; name
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   let schedule: ParsedSchedule | null = null;
-  const durationOf = (st: number) => (end ? (minutesOf(end, false) - st + 1440) % 1440 || null : null);
+
+  /** A bare hour away from today: 1–6 reads as afternoon, 7–11 as morning. */
+  const usual = (c: Clock) => minutesOf(c, c.h >= 1 && c.h <= 6);
+  /** A bare hour today: whichever of am/pm is still ahead; null if both have passed. */
+  const aheadToday = (c: Clock): number | null => {
+    const am = minutesOf(c, false);
+    const pm = minutesOf(c, true);
+    return am > nowMin ? am : pm > nowMin ? pm : null;
+  };
+  /** The end of a range: exact if it has am/pm, else the first time after the start (within 12 h). */
+  const durationOf = (st: number): number | null => {
+    if (!end) return null;
+    const e = end as Clock;
+    if (e.mer || !e.bare) return (minutesOf(e, false) - st + 1440) % 1440 || null;
+    const a = minutesOf(e, false);
+    const dur = [a, a + 720].map((x) => (x - st + 1440) % 1440).filter((d) => d > 0 && d <= 720);
+    return dur.length ? Math.min(...dur) : null;
+  };
 
   if (repeat) {
-    const st = start ? minutesOf(start, (start as Clock).h <= 6) : null;
+    const st = start ? usual(start as Clock) : null;
     schedule = { recur: 'weekly', days: repeat, date: null, startMinute: st, durationMinutes: st === null ? null : durationOf(st) };
   } else if (date || start) {
     let day = today;
@@ -202,30 +229,37 @@ export function parseCapture(text: string, now: Date, spaces: { id: string; name
     if (!d) {
       // A time with no day: the next time it comes round.
       if (s0!.bare) {
-        const am = minutesOf(s0!, false);
-        const pm = minutesOf(s0!, true);
-        if (am > nowMin) st = am;
-        else if (pm > nowMin) st = pm;
-        else {
-          st = am;
+        st = aheadToday(s0!);
+        if (st === null) {
+          st = usual(s0!);
           day = addDays(today, 1);
         }
       } else {
         st = minutesOf(s0!, false);
         if (st <= nowMin) day = addDays(today, 1);
       }
-    } else {
-      st = s0 ? minutesOf(s0, d.kind === 'tonight' || s0.h <= 6) : d.kind === 'tonight' ? 1140 : null;
-      if (d.kind === 'tomorrow') day = addDays(today, 1);
-      else if (d.kind === 'weekday') {
-        let ahead = (d.day - today.getDay() + 7) % 7;
-        if (ahead === 0 && st !== null && st <= nowMin) ahead = 7;
-        if (d.next) ahead = (ahead === 0 ? 7 : ahead) + 7;
-        day = addDays(today, ahead);
-      } else if (d.kind === 'md') {
-        day = new Date(today.getFullYear(), d.month, d.day);
-        if (day < today) day = new Date(today.getFullYear() + 1, d.month, d.day);
+    } else if (d.kind === 'today' || d.kind === 'tonight') {
+      // The user said today: keep today. A bare hour is the one still ahead (or the evening one).
+      st = s0 ? (s0.bare ? aheadToday(s0) ?? minutesOf(s0, true) : minutesOf(s0, d.kind === 'tonight')) : d.kind === 'tonight' ? 1140 : null;
+    } else if (d.kind === 'tomorrow') {
+      day = addDays(today, 1);
+      st = s0 ? (s0.bare ? usual(s0) : minutesOf(s0, false)) : null;
+    } else if (d.kind === 'weekday') {
+      let ahead = (d.day - today.getDay() + 7) % 7;
+      if (d.next) ahead = (ahead === 0 ? 7 : ahead) + 7;
+      if (ahead === 0 && s0) {
+        // Today's weekday: today if the time is still ahead, else next week.
+        const t = s0.bare ? aheadToday(s0) : minutesOf(s0, false) > nowMin ? minutesOf(s0, false) : null;
+        if (t === null) ahead = 7;
+        st = t ?? (s0.bare ? usual(s0) : minutesOf(s0, false));
+      } else {
+        st = s0 ? (s0.bare ? usual(s0) : minutesOf(s0, false)) : null;
       }
+      day = addDays(today, ahead);
+    } else if (d.kind === 'md') {
+      day = new Date(today.getFullYear(), d.month, d.day);
+      if (day < today) day = new Date(today.getFullYear() + 1, d.month, d.day);
+      st = s0 ? (s0.bare ? usual(s0) : minutesOf(s0, false)) : null;
     }
     schedule = { recur: 'once', days: [], date: iso(day), startMinute: st, durationMinutes: st === null ? null : durationOf(st) };
   }

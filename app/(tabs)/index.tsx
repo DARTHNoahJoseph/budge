@@ -5,6 +5,8 @@
 import { useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { homeSections } from '../../src/logic/board/order';
 import { describeSchedule } from '../../src/logic/board/describe';
@@ -18,7 +20,6 @@ import { RADIUS, SPACE } from '../../src/design/space';
 import type { Folder } from '../../src/data/store';
 import { S } from '../../src/strings';
 
-const PULL = 64;
 
 export default function Home() {
   const store = useStore();
@@ -33,7 +34,8 @@ export default function Home() {
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const armed = useRef(false);
-  const { initialY, onScroll: saveScroll } = useRestoredScroll('home');
+  const safeTop = useSafeAreaInsets().top;
+  const { initialY, onScroll: saveScroll, onSettle } = useRestoredScroll('home');
 
   const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId), [folders, folderSpaces, spaces, spaceId]);
   const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
@@ -96,8 +98,7 @@ export default function Home() {
         },
         onSpaces: () => router.push({ pathname: '/folder-spaces/[id]', params: { id: f.id } }),
         onDelete: () => {
-          store.deleteFolder(f.id);
-          undoToast(store, 'Deleted folder');
+          if (store.deleteFolder(f.id)) undoToast(store, S.deletedFolder);
         },
         onMove: pinnedSection ? (to) => movePin(f, to) : undefined,
       }}
@@ -107,13 +108,14 @@ export default function Home() {
   // Pull down past the threshold (a tick when you cross it) and let go: search.
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     saveScroll(e);
-    const pull = -(e.nativeEvent.contentOffset.y + e.nativeEvent.contentInset.top);
-    if (pull > PULL && !armed.current) {
+    const pull = pullDistance(e.nativeEvent.contentOffset.y, e.nativeEvent.contentInset.top, safeTop);
+    if (pull > PULL_TO_SEARCH && !armed.current) {
       armed.current = true;
       haptic('select');
-    } else if (pull < PULL * 0.5) armed.current = false;
+    } else if (pull < PULL_TO_SEARCH * 0.5) armed.current = false;
   };
-  const onRelease = () => {
+  const onRelease = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    onSettle(e);
     if (armed.current) {
       armed.current = false;
       router.push('/search');
@@ -137,6 +139,7 @@ export default function Home() {
         scrollEventThrottle={16}
         onScroll={onScroll}
         onScrollEndDrag={onRelease}
+        onMomentumScrollEnd={onSettle}
       >
         <SpaceBar spaces={spaceList} current={sections.spaceId} onChange={(id) => store.setKv('home.space', id ?? '')} />
         {empty ? (
@@ -186,8 +189,10 @@ export default function Home() {
               accessibilityLabel={S.pin}
               disabled={!picked.length}
               onPress={() => {
-                store.pinFolders(picked);
-                haptic('light');
+                if (store.pinFolders(picked)) {
+                  haptic('light');
+                  undoToast(store, S.pinnedN(picked.length));
+                }
                 endSelect();
               }}
               style={{ paddingHorizontal: SPACE.m }}
@@ -199,8 +204,10 @@ export default function Home() {
               disabled={!picked.length}
               onPress={() =>
                 chooseSpace((sid) => {
-                  store.addToSpace(picked, sid);
-                  haptic('success');
+                  if (store.addToSpace(picked, sid)) {
+                    haptic('success');
+                    undoToast(store, S.addedTo(spaces[sid]?.name ?? ''));
+                  }
                   endSelect();
                 })
               }
@@ -212,9 +219,7 @@ export default function Home() {
               accessibilityLabel={S.delete}
               disabled={!picked.length}
               onPress={() => {
-                const n = picked.length;
-                store.deleteFolders(picked);
-                undoToast(store, n === 1 ? 'Deleted folder' : `Deleted ${n} folders`);
+                if (store.deleteFolders(picked)) undoToast(store, S.deletedFolders(picked.length));
                 endSelect();
               }}
               style={{ paddingHorizontal: SPACE.m }}

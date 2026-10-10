@@ -85,27 +85,28 @@ export interface Store {
   createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
   captureFolder(input: { title: string; spaceIds: string[]; schedule: ScheduleInput | null; clearDraft?: string }): Folder | null;
   updateFolder(id: string, patch: FolderPatch): void;
-  deleteFolder(id: string): void;
+  deleteFolder(id: string): boolean;
+  /** Returns false when nothing happened (no such thing, or the write didn't hold) — show no Undo then. */
   /** Removes a folder that has nothing in it, leaving no trace in undo (Budge: blank folders don't stay). */
   discardFolder(id: string): void;
-  deleteFolders(ids: string[]): void;
+  deleteFolders(ids: string[]): boolean;
   setPinned(id: string, pinned: boolean): void;
   /** Pins several (keeping their order on top) in one undo entry. */
-  pinFolders(ids: string[]): void;
+  pinFolders(ids: string[]): boolean;
   /** Moves a pinned folder before another pinned folder (null = to the end). */
   movePin(id: string, before: string | null): void;
   addBlock(folderId: string, kind: BlockKind, after?: string): Block | null;
   updateBlock(id: string, patch: BlockPatch): void;
   moveBlock(id: string, before: string | null): void;
-  deleteBlock(id: string): void;
+  deleteBlock(id: string): boolean;
   createSpace(name: string, color: string): Space | null;
   updateSpace(id: string, patch: Partial<Pick<Space, 'name' | 'color'>>): void;
   moveSpace(id: string, before: string | null): void;
-  deleteSpace(id: string): void;
-  setFolderSpaces(folderId: string, spaceIds: string[]): void;
-  addToSpace(folderIds: string[], spaceId: string): void;
+  deleteSpace(id: string): boolean;
+  setFolderSpaces(folderId: string, spaceIds: string[]): boolean;
+  addToSpace(folderIds: string[], spaceId: string): boolean;
   /** One schedule per folder in Phase 2; null removes it. */
-  setSchedule(folderId: string, s: ScheduleInput | null): void;
+  setSchedule(folderId: string, s: ScheduleInput | null): boolean;
   setKv(key: string, value: string): void;
   setDraft(key: string, body: string): void;
   clearDraft(key: string): void;
@@ -405,12 +406,18 @@ export function createStore(
     },
 
     deleteFolder(id) {
-      if (state.folders[id]) store.mutate('Deleted folder', (tx, s) => removeFolder(tx, s, id));
+      return !!state.folders[id] && store.mutate('Deleted folder', (tx, s) => removeFolder(tx, s, id));
     },
     discardFolder(id) {
       if (!state.folders[id]) return;
+      // Every row that ever belonged to this folder: its lines and schedules now, and any that undo
+      // entries remember (a line added then deleted shows its folder in the delete's snapshot).
+      const owned = new Set<string>([`folders\u0001${id}`]);
+      const own = (table: Table, key: string) => owned.add(`${table}\u0001${key}`);
+      for (const t of ['blocks', 'schedules'] as const) tables[t].forEach((r, k) => r.folder_id === id && own(t, k));
+      for (const e of undoStack) for (const sn of e.snaps) if (sn.before?.folder_id === id) own(sn.table, sn.key);
       const mine = (sn: Snapshot) =>
-        (sn.table === 'folders' && sn.key === id) || sn.before?.folder_id === id || (sn.table === 'folder_spaces' && sn.key.startsWith(`${id}\u0000`));
+        owned.has(`${sn.table}\u0001${sn.key}`) || (sn.table === 'folder_spaces' && sn.key.startsWith(`${id}\u0000`));
       const drop = undoStack.filter((e) => e.snaps.every(mine));
       store.mutate('Discarded', (tx, st) => removeFolder(tx, st, id), {
         record: false,
@@ -420,7 +427,7 @@ export function createStore(
     },
     deleteFolders(ids) {
       const live = ids.filter((id) => state.folders[id]);
-      if (live.length) store.mutate(plural(live.length, 'folder', 'folders'), (tx, s) => live.forEach((id) => removeFolder(tx, s, id)));
+      return live.length > 0 && store.mutate(plural(live.length, 'folder', 'folders'), (tx, s) => live.forEach((id) => removeFolder(tx, s, id)));
     },
 
     setPinned(id, pinned) {
@@ -428,9 +435,9 @@ export function createStore(
     },
     pinFolders(ids) {
       const todo = ids.map((id) => state.folders[id]).filter((f) => f && f.pinOrder === null);
-      if (!todo.length) return;
+      if (!todo.length) return false;
       let top = topPin();
-      store.mutate('Pinned', (tx) => {
+      return store.mutate('Pinned', (tx) => {
         for (const f of [...todo].reverse()) {
           tx.put('folders', folderRow({ ...f, pinOrder: top }));
           top = between(null, top);
@@ -486,7 +493,10 @@ export function createStore(
     },
     deleteBlock(id) {
       const cur = state.blocks[id];
-      if (cur) store.mutate('Deleted a line', (tx) => tx.remove('blocks', { id }));
+      return !!cur && store.mutate('Deleted a line', (tx) => {
+        tx.remove('blocks', { id });
+        touch(tx, cur.folderId);
+      });
     },
 
     createSpace(name, color) {
@@ -508,8 +518,8 @@ export function createStore(
       store.mutate('Moved a space', (tx) => tx.put('spaces', spaceRow({ ...cur, position })));
     },
     deleteSpace(id) {
-      if (!state.spaces[id]) return;
-      store.mutate('Deleted space', (tx, s) => {
+      if (!state.spaces[id]) return false;
+      return store.mutate('Deleted space', (tx, s) => {
         tx.remove('spaces', { id });
         for (const [fid, sids] of Object.entries(s.folderSpaces)) {
           if (sids.includes(id)) tx.remove('folder_spaces', { folder_id: fid, space_id: id });
@@ -517,24 +527,25 @@ export function createStore(
       });
     },
     setFolderSpaces(folderId, spaceIds) {
-      if (!state.folders[folderId]) return;
+      if (!state.folders[folderId]) return false;
       const have = state.folderSpaces[folderId] ?? [];
       const want = spaceIds.filter((sid) => state.spaces[sid]);
-      store.mutate('Changed spaces', (tx) => {
+      return store.mutate('Changed spaces', (tx) => {
         for (const sid of have) if (!want.includes(sid)) tx.remove('folder_spaces', { folder_id: folderId, space_id: sid });
         for (const sid of want) if (!have.includes(sid)) tx.put('folder_spaces', { folder_id: folderId, space_id: sid });
         touch(tx, folderId);
       });
     },
     addToSpace(folderIds, spaceId) {
-      if (!state.spaces[spaceId]) return;
+      if (!state.spaces[spaceId]) return false;
       const ids = folderIds.filter((id) => state.folders[id] && !(state.folderSpaces[id] ?? []).includes(spaceId));
-      if (ids.length) store.mutate('Added to a space', (tx) => ids.forEach((id) => tx.put('folder_spaces', { folder_id: id, space_id: spaceId })));
+      return ids.length > 0 && store.mutate('Added to a space', (tx) => ids.forEach((id) => tx.put('folder_spaces', { folder_id: id, space_id: spaceId })));
     },
     setSchedule(folderId, s) {
-      if (!state.folders[folderId]) return;
+      if (!state.folders[folderId]) return false;
       const existing = Object.values(state.schedules).filter((x) => x.folderId === folderId);
-      store.mutate(s ? 'Scheduled' : 'Removed the schedule', (tx) => {
+      if (!s && !existing.length) return false;
+      return store.mutate(s ? 'Scheduled' : 'Removed the schedule', (tx) => {
         for (const x of existing) tx.remove('schedules', { id: x.id });
         if (s) tx.put('schedules', scheduleRow({ ...s, id: newId(now()), folderId }));
         touch(tx, folderId);

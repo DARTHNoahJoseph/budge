@@ -106,8 +106,7 @@ export default function FolderScreen() {
                 <Pressable
                   accessibilityLabel={S.removeSchedule}
                   onPress={() => {
-                    store.setSchedule(id, null);
-                    undoToast(store, 'Removed the schedule');
+                    if (store.setSchedule(id, null)) undoToast(store, S.removedSchedule);
                   }}
                 >
                   <Text variant="subhead" color="inkSoft">{S.removeSchedule}</Text>

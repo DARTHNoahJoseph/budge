@@ -238,3 +238,31 @@ test('a toast undoes only the action it announced', () => {
   assert.equal(s.undo(mark), 'Deleted folder');
   assert.equal(s.getState().folders[a.id].title, 'a');
 });
+
+test('discarding a folder that had lines leaves nothing undo can bring back', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const keep = s.createFolder({ title: 'keep' })!;
+  s.updateFolder(keep.id, { color: '#C9962E' });
+  const f = s.createFolder()!;
+  const b = s.addBlock(f.id, 'text')!;
+  s.updateBlock(b.id, { body: 'x' });
+  s.updateBlock(b.id, { body: '' });
+  s.deleteBlock(b.id);
+  s.discardFolder(f.id);
+  assert.equal(s.undo(), 'Edited a folder');
+  assert.equal(s.getState().folders[f.id], undefined);
+  assert.equal(Object.values(s.getState().blocks).length, 0);
+});
+
+test('actions report whether they happened', () => {
+  const real = openNodeSql(':memory:');
+  let fail = false;
+  const flaky: Sql = { ...real, transaction: (fn) => { if (fail) throw new Error('disk'); real.transaction(fn); } };
+  const s = createStore(flaky, { onError: () => {} });
+  const f = s.createFolder({ title: 'a' })!;
+  assert.equal(s.deleteFolder('nope'), false);
+  fail = true;
+  assert.equal(s.deleteFolder(f.id), false);
+  fail = false;
+  assert.equal(s.deleteFolder(f.id), true);
+});

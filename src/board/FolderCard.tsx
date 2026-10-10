@@ -69,7 +69,7 @@ export function FolderCard(props: {
     );
   }
   return (
-    <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }}>
+    <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }} asChild>
       <Link.Trigger withAppleZoom>
         <Pressable accessibilityLabel={label} accessibilityHint="Opens the folder. Hold for more.">
           <Body {...props} />

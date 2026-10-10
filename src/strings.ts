@@ -63,4 +63,10 @@ export const S = {
   spaceKept: 'Deleted space — folders stay where they are',
   understood: 'Understood',
   closeFolder: 'Close folder',
+  deletedFolder: 'Deleted folder',
+  deletedFolders: (n: number) => (n === 1 ? 'Deleted folder' : `Deleted ${n} folders`),
+  pinnedN: (n: number) => (n === 1 ? 'Pinned' : `Pinned ${n} folders`),
+  addedTo: (name: string) => `Added to ${name}`,
+  removedSchedule: 'Removed the schedule',
+  ignore: 'Ignore',
 } as const;

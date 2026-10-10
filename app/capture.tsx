@@ -8,6 +8,8 @@ import { TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { parseCapture } from '../src/logic/capture/parse';
+import { describeSchedule } from '../src/logic/board/describe';
+import { localDateKey } from '../src/logic/services/time';
 import { ParsedPreview } from '../src/capture/ParsedPreview';
 import { Chip, Pressable, Text, ToastHost, useTheme } from '../src/ui';
 import { FONTS, TYPE } from '../src/design/type';
@@ -26,6 +28,11 @@ export default function Capture() {
   const [preset, setPreset] = useState<string[]>(() => (homeSpace && store.getState().spaces[homeSpace] ? [homeSpace] : []));
   const list = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
   const parsed = useMemo(() => parseCapture(text, new Date(), list), [text, list]);
+  // Tap the date chip to ignore it: the words stay in the title and nothing is scheduled.
+  const [ignored, setIgnored] = useState<string | null>(null);
+  const said = parsed.schedule ? describeSchedule(parsed.schedule, localDateKey()) : null;
+  const ignoring = said !== null && said === ignored;
+  const schedule = ignoring ? null : parsed.schedule;
   const spaceIds = [...new Set([...preset, ...parsed.spaceIds])];
 
   // "@gy" at the end of the text → matching Spaces to tap in.
@@ -36,9 +43,9 @@ export default function Capture() {
   const save = () => {
     if (!canSave) return;
     const f = store.captureFolder({
-      title: parsed.title || text.trim(),
+      title: ignoring ? text.trim() : parsed.title || text.trim(),
       spaceIds,
-      schedule: parsed.schedule,
+      schedule,
       clearDraft: KEY,
     });
     // Only close when it held; if it didn't, the text stays and the message shows here.
@@ -84,9 +91,11 @@ export default function Capture() {
         </View>
       ) : null}
       <ParsedPreview
-        schedule={parsed.schedule}
+        schedule={schedule}
         spaces={spaceIds.map((id) => spaces[id]).filter(Boolean)}
+        removable={preset.filter((id) => !parsed.spaceIds.includes(id))}
         onRemoveSpace={(id) => setPreset((cur) => cur.filter((x) => x !== id))}
+        onIgnoreSchedule={() => setIgnored(said)}
       />
       <ToastHost />
     </View>

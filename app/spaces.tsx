@@ -32,8 +32,7 @@ export default function Spaces() {
       else if (k === 1 && i > 0) store.moveSpace(sp.id, list[i - 1].id);
       else if (k === 2 && i < list.length - 1) store.moveSpace(sp.id, list[i + 2]?.id ?? null);
       else if (k === 3) {
-        store.deleteSpace(sp.id);
-        undoToast(store, S.spaceKept);
+        if (store.deleteSpace(sp.id)) undoToast(store, S.spaceKept);
       }
     });
   }

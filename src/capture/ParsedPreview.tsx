@@ -9,7 +9,9 @@ import { Pressable, Text, useTheme } from '../ui';
 import { S } from '../strings';
 
 /** What Budge understood, as chips under the text. A pre-chosen Space can be removed. */
-export function ParsedPreview({ schedule, spaces, onRemoveSpace }: { schedule: ParsedSchedule | null; spaces: Space[]; onRemoveSpace?: (id: string) => void }) {
+export function ParsedPreview({ schedule, spaces, removable = [], onRemoveSpace, onIgnoreSchedule }: {
+  schedule: ParsedSchedule | null; spaces: Space[]; removable?: string[]; onRemoveSpace?: (id: string) => void; onIgnoreSchedule?: () => void;
+}) {
   const { p } = useTheme();
   if (!schedule && !spaces.length) return null;
   return (
@@ -17,16 +19,22 @@ export function ParsedPreview({ schedule, spaces, onRemoveSpace }: { schedule: P
       <Text variant="footnote" color="inkSoft">{S.understood.toUpperCase()}</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.s }}>
         {schedule ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.xs, backgroundColor: p.surfaceSunken, borderRadius: RADIUS.l, paddingHorizontal: SPACE.m, minHeight: 32 }}>
+          <Pressable
+            accessibilityLabel={`${describeSchedule(schedule, localDateKey())}. ${S.ignore}`}
+            accessibilityHint="Keeps your words as they are, with no date"
+            onPress={onIgnoreSchedule}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.xs, backgroundColor: p.surfaceSunken, borderRadius: RADIUS.l, paddingHorizontal: SPACE.m, minHeight: 32 }}
+          >
             <SymbolView name={schedule.recur === 'weekly' ? 'repeat' : 'calendar'} size={14} tintColor={p.accentBright} />
             <Text variant="subhead" color="accentBright">{describeSchedule(schedule, localDateKey())}</Text>
-          </View>
+            <SymbolView name="xmark.circle.fill" size={14} tintColor={p.inkFaint} />
+          </Pressable>
         ) : null}
         {spaces.map((sp) => (
           <Pressable
             key={sp.id}
-            accessibilityLabel={`Remove ${sp.name}`}
-            disabled={!onRemoveSpace}
+            accessibilityLabel={removable.includes(sp.id) ? `Remove ${sp.name}` : sp.name}
+            disabled={!removable.includes(sp.id)}
             onPress={() => onRemoveSpace?.(sp.id)}
             style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.xs, backgroundColor: p.surfaceSunken, borderRadius: RADIUS.l, paddingHorizontal: SPACE.m, minHeight: 32 }}
           >
