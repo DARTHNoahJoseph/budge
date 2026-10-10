@@ -33,7 +33,7 @@ import { CHARACTER as character } from '../design/palette';
 import { haptic } from '../design/haptics';
 import { useTheme } from '../ui/ThemeProvider';
 import { S } from '../strings';
-import { HOLD_MS, classifyOrbRelease, isDragging } from '../logic/orb/gesture';
+import { HOLD_MS, createOrbTracker } from '../logic/orb/gesture';
 import {
   DOTS,
   dotAt,
@@ -164,20 +164,17 @@ export function Orb({
   const py = useSharedValue(center.y);
   const g = useRef({
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
-    t0: 0,
-    far: 0,
+    track: createOrbTracker(),
     sx: 0,
     sy: 0,
     ox: 0,
     oy: 0,
-    moved: false,
-    carrying: false,
   });
   // Hero (loading): big in the middle. Leaving hero, it glides to its spot.
   const heroScale = useSharedValue(hero ? HERO_SCALE : 1);
   const wasHero = useRef(hero);
   useEffect(() => {
-    if (g.current.carrying) return;
+    if (g.current.track.isCarrying()) return;
     const mid = screen ? { x: screen.w / 2, y: screen.h / 2 } : center;
     const to = hero ? mid : center;
     if (wasHero.current && !hero && !calm) {
@@ -304,23 +301,20 @@ export function Orb({
         else if (n === 'up' || n === 'down' || n === 'left' || n === 'right') moveBy(n);
       }}
       onStartShouldSetResponder={() => true}
-      onResponderTerminationRequest={() => !g.current.carrying}
+      onResponderTerminationRequest={() => !g.current.track.keepTouch()}
       onResponderGrant={(e: GestureResponderEvent) => {
         const s = g.current;
-        s.t0 = Date.now();
-        s.far = 0;
         s.sx = e.nativeEvent.pageX;
         s.sy = e.nativeEvent.pageY;
         s.ox = px.value;
         s.oy = py.value;
-        s.moved = false;
-        s.carrying = false;
+        s.track.down(Date.now(), s.sx, s.sy);
         press.value = withSpring(0.92, { damping: 14, stiffness: 400 });
         clearTimeout(s.timer);
         // At the hold: lift a little and tick, so the finger knows it can let go
-        // (capture) or move (drag). Carrying starts only once it moves.
+        // (capture) or move (drag).
         s.timer = setTimeout(() => {
-          if (s.moved) return;
+          if (!s.track.hold(Date.now())) return;
           press.value = withSpring(1);
           lift.value = withSpring(1);
           haptic('select');
@@ -328,19 +322,16 @@ export function Orb({
       }}
       onResponderMove={(e: GestureResponderEvent) => {
         const s = g.current;
-        const dx = e.nativeEvent.pageX - s.sx;
-        const dy = e.nativeEvent.pageY - s.sy;
-        s.far = Math.max(s.far, Math.hypot(dx, dy));
-        const heldMs = Date.now() - s.t0;
-        if (!s.carrying && isDragging({ heldMs, movedPt: s.far })) s.carrying = true;
-        if (s.carrying) {
-          const p = clamp({ x: s.ox + dx, y: s.oy + dy });
-          px.value = p.x;
-          py.value = p.y;
-        } else if (heldMs < HOLD_MS && classifyOrbRelease({ heldMs, movedPt: s.far }) === 'cancel') {
-          s.moved = true;
+        const x = e.nativeEvent.pageX;
+        const y = e.nativeEvent.pageY;
+        const step = s.track.move(Date.now(), x, y);
+        if (step === 'cancel') {
           clearTimeout(s.timer);
           press.value = withSpring(1);
+        } else if (step === 'startDrag' || step === 'drag') {
+          const p = clamp({ x: s.ox + x - s.sx, y: s.oy + y - s.sy });
+          px.value = p.x;
+          py.value = p.y;
         }
       }}
       onResponderRelease={() => {
@@ -348,14 +339,9 @@ export function Orb({
         clearTimeout(s.timer);
         press.value = withSpring(1, { damping: 9, stiffness: 300 });
         lift.value = withSpring(0);
-        if (s.carrying) {
-          s.carrying = false;
-          onMoveEnd?.(clamp({ x: px.value, y: py.value }));
-          return;
-        }
-        if (s.moved) return;
-        const intent = classifyOrbRelease({ heldMs: Date.now() - s.t0, movedPt: s.far });
-        if (intent === 'menu') onPress?.();
+        const intent = s.track.up(Date.now());
+        if (intent === 'drag') onMoveEnd?.(clamp({ x: px.value, y: py.value }));
+        else if (intent === 'menu') onPress?.();
         else if (intent === 'capture') onCapture?.();
       }}
       onResponderTerminate={() => {
@@ -363,10 +349,8 @@ export function Orb({
         clearTimeout(s.timer);
         press.value = withSpring(1);
         lift.value = withSpring(0);
-        if (s.carrying) {
-          s.carrying = false;
-          onMoveEnd?.(clamp({ x: px.value, y: py.value }));
-        }
+        if (s.track.isCarrying()) onMoveEnd?.(clamp({ x: px.value, y: py.value }));
+        s.track.down(0, 0, 0);
       }}
     >
       {art}
