@@ -8,9 +8,12 @@ product and rules as Budge; a separate app. Founder: Noah.
 
 ## Right now
 
-**Phase 1 (Foundation) is built and reviewed** on branch `phase-1` (fresh review: 0 critical, 5 important — all fixed
-test-first). Waiting on the founder's phone check (`docs/PHONE-CHECK-P1.md`). Then: fix what it finds → merge
-to `main` → execute the Phase 2 plan (`docs/superpowers/plans/2026-10-10-budge-2-phase-2-board-and-folders.md`, written).
+- **Phase 1 (Foundation)** — built and reviewed on branch `phase-1`; waiting on the founder's phone check
+  (`docs/PHONE-CHECK-P1.md`). The dev server serves `phase-1` from `~/Documents/budge-2`.
+- **Phase 2 (Board and folders)** — built on branch `phase-2` in the worktree `~/Documents/budge-2-phase2`
+  (node_modules symlinked from the main checkout), founder said go before the Phase 1 check. Pending: its
+  full independent review (data change) and the phone check (`docs/PHONE-CHECK-P2.md`).
+- Merge order: `phase-1` → `main` after its check; then `phase-2` → `main` after its review and check.
 
 ## Where things are
 
@@ -46,6 +49,25 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
 - **Screens**: Home (thoughts land as rows), Today and Calendar (empty states), Capture (stub:
   saves on every keystroke), Settings (look: system / light / dark / true black).
 - **Tests**: 162 (`npm test`) — Budge's 112 ported unchanged + tokens, schema, store, orb rules.
+
+## What's built (Phase 2, branch `phase-2`)
+
+- **Store v2** (`src/data/store.ts`): generic rows; one action = one undo entry (snapshots of every row it
+  touched); typing coalesces within 2 s; a toast's Undo only undoes the action it announced
+  (`undoMark`/`undo(mark)`); deleting a folder takes and restores its lines, schedule and Spaces; deleting a
+  Space never deletes folders; blank folders are discarded with no undo trace. Migration 2 (pin order,
+  schedule minutes). A failed migration (or no backup) opens **read-only** with a plain message; backups
+  pruned to 3.
+- **Capture** understands dates, times, ranges, repeats and `@Space` as you type (`src/logic/capture/parse.ts`,
+  17 tests), shows what it understood as chips, and offers Spaces after `@`.
+- **Home**: Spaces bar (All · each Space · +), Pinned then everything else by last touched, cards with color
+  edge / first line / schedule / spaces; tap zooms into the folder; hold → native preview + menu (Pin, Move,
+  Spaces…, Delete); Select for bulk Pin / Spaces / Delete (one undo); pull down → search (commands, Spaces,
+  folders, text inside folders).
+- **Folder**: title, lines (text / heading / checklist, `/` menu, `# ` and `[] ` shortcuts, Return / Backspace),
+  Spaces, color, gravity (Nudge…Judge, never a score), schedule with Remove.
+- **Spaces sheet**; **reopens where you left off** (tab, open folder, Home scroll).
+- Tests: 226.
 
 ## Decisions to keep
 
