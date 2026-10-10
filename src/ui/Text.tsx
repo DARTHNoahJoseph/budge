@@ -1,17 +1,10 @@
 import { Text as RNText, type TextProps } from 'react-native';
-import { FONTS, TYPE, type TypeVariant } from '../design/type';
+import type { TypeVariant } from '../design/type';
 import type { Palette } from '../design/palette';
-import { useTheme } from './ThemeProvider';
+import { textStyle, useTheme } from './ThemeProvider';
 
-/** Dynamic Type is always on and never capped: layouts must wrap, not clip. */
+/** Dynamic Type is always on and never capped: layouts must wrap, not clip. Typeface and size from Settings → Customize. */
 export function Text({ variant = 'body', color = 'ink', style, ...rest }: TextProps & { variant?: TypeVariant; color?: keyof Palette }) {
-  const { p } = useTheme();
-  const t = TYPE[variant];
-  return (
-    <RNText
-      allowFontScaling
-      {...rest}
-      style={[{ fontFamily: FONTS[t.font], fontSize: t.size, lineHeight: t.lineHeight, color: p[color] }, style]}
-    />
-  );
+  const { p, text } = useTheme();
+  return <RNText allowFontScaling {...rest} style={[{ ...textStyle(variant, text), color: p[color] }, style]} />;
 }

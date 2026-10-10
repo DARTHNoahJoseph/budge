@@ -4,14 +4,15 @@
  * screen has drawn, the ground fades and the orb glides to its spot (Budge's
  * behaviour). Hidden while typing and on the capture sheet.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, View, useWindowDimensions } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Orb } from './Orb';
-import { OrbMenu } from './OrbMenu';
-import { defaultCenter, fromFractions, toFractions, type Point, type Screen } from '../logic/orb/geometry';
+import { OrbFan } from './OrbFan';
+import { fromFractions, toFractions, type Point, type Screen } from '../logic/orb/geometry';
+import { dockCenter } from '../logic/orb/dock';
 import { parseOrbPrefs, type OrbPrefs } from '../logic/orb/prefs';
 import { useStore, useStoreState } from '../data/StoreProvider';
 import { haptic } from '../design/haptics';
@@ -36,12 +37,18 @@ export function OrbLayer({ loading }: { loading: boolean }) {
   const { width: w, height: h } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const screen: Screen = useMemo(() => ({ w, h, insets }), [w, h, insets]);
-  const center: Point = prefs.spot ? fromFractions(prefs.spot, prefs.size, screen) : defaultCenter(prefs.size, screen);
+  // Home is bottom centre, where the tab bar was; a spot the user dragged it to wins.
+  const center: Point = prefs.spot ? fromFractions(prefs.spot, prefs.size, screen) : dockCenter(prefs.size, screen);
   const calm = useReduceMotion();
   const router = useRouter();
   const pathname = usePathname();
   const { p } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
+  // Sliding off the orb opens the fan under the finger; letting go picks the page it's on.
+  const [finger, setFinger] = useState<Point | null>(null);
+  const [release, setRelease] = useState(0);
+  const openRef = useRef(false);
+  openRef.current = menuOpen;
   const [typing, setTyping] = useState(false);
 
   useEffect(() => {
@@ -60,7 +67,7 @@ export function OrbLayer({ loading }: { loading: boolean }) {
   }, [loading, calm, cover]);
   const coverStyle = useAnimatedStyle(() => ({ opacity: cover.value }));
 
-  const hidden = !loading && (typing || pathname === '/capture');
+  const hidden = !loading && (typing || pathname === '/capture' || pathname === '/onboarding');
 
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
@@ -68,7 +75,7 @@ export function OrbLayer({ loading }: { loading: boolean }) {
         pointerEvents={loading ? 'auto' : 'none'}
         style={[{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: p.ground }, coverStyle]}
       />
-      {menuOpen && <OrbMenu orb={center} size={prefs.size} screen={screen} onClose={() => setMenuOpen(false)} />}
+      {menuOpen && <OrbFan orb={center} size={prefs.size} screen={screen} finger={finger} release={release} onClose={() => (setMenuOpen(false), setFinger(null))} />}
       {!hidden && (
         <Orb
           size={prefs.size}
@@ -79,6 +86,27 @@ export function OrbLayer({ loading }: { loading: boolean }) {
           onPress={() => {
             haptic('light');
             setMenuOpen((o) => !o);
+          }}
+          onFan={{
+            move: (x, y) => {
+              if (!openRef.current) {
+                openRef.current = true;
+                haptic('light');
+                setMenuOpen(true);
+              }
+              setFinger({ x, y });
+            },
+            end: (picked) => {
+              // The finger has lifted: nothing should glow now (the fan reads the last lit page from a ref).
+              if (picked) {
+                setRelease((n) => n + 1);
+                setFinger(null);
+              }
+              else {
+                setMenuOpen(false);
+                setFinger(null);
+              }
+            },
           }}
           onCapture={() => {
             haptic('light');

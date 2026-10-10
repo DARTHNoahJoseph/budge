@@ -54,21 +54,30 @@ test('hold and move drags', () => {
   assert.equal(t.up(400), 'drag');
 });
 
-test('a quick swipe cancels', () => {
+test('a quick slide opens the fan to choose by sliding', () => {
   const t = createOrbTracker();
   t.down(0, 100, 100);
-  assert.equal(t.move(100, 130, 100), 'cancel');
-  assert.equal(t.up(150), 'cancel');
+  assert.equal(t.move(100, 130, 100), 'fan');
+  assert.equal(t.move(140, 150, 90), 'fan');
+  assert.equal(t.up(200), 'fan');
 });
 
-test('a cancelled swipe never becomes a drag, however long it goes on', () => {
+test('a slide never becomes a drag of the orb, however long it goes on', () => {
   const t = createOrbTracker();
   t.down(0, 100, 100);
   t.move(100, 120, 100);
   assert.equal(t.hold(300), false);
-  assert.equal(t.move(350, 125, 100), 'none');
-  assert.equal(t.move(500, 200, 100), 'none');
-  assert.equal(t.up(600), 'cancel');
+  assert.equal(t.move(350, 125, 100), 'fan');
+  assert.equal(t.move(500, 200, 100), 'fan');
+  assert.equal(t.up(600), 'fan');
+  assert.equal(t.isCarrying(), false);
+});
+
+test('a sliding finger keeps the touch', () => {
+  const t = createOrbTracker();
+  t.down(0, 100, 100);
+  t.move(100, 130, 100);
+  assert.equal(t.keepTouch(), true);
 });
 
 test('once held, the touch must not be taken away', () => {

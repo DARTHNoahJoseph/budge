@@ -5,7 +5,7 @@ import { S } from '../../src/strings';
 export default function TabsLayout() {
   const { p } = useTheme();
   return (
-    <NativeTabs tintColor={p.accentBright} minimizeBehavior="onScrollDown">
+    <NativeTabs tintColor={p.accentBright} hidden>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Icon sf={{ default: 'house', selected: 'house.fill' }} />
         <NativeTabs.Trigger.Label>{S.homeTitle}</NativeTabs.Trigger.Label>

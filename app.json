@@ -29,7 +29,13 @@
           }
         }
       ],
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-notifications",
+        {
+          "color": "#1E8F76"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

@@ -4,9 +4,10 @@
  *
  * The hold and the drag are told apart by movement *after* the hold: when the
  * hold fires, the tracker re-bases on where the finger is, so a finger rolling
- * a little as it presses still captures. Before the hold, moving past
- * PRE_HOLD_SLOP on either axis cancels, and a cancel is final — a slow swipe
- * never turns into a drag. Pure: the component feeds it times and positions.
+ * a little as it presses still captures. Moving past PRE_HOLD_SLOP before the
+ * hold slides into the page fan instead: the fan opens and the finger picks a
+ * page by sliding onto it (founder, 2026-10-10). A slide never turns into a
+ * drag of the orb. Pure: the component feeds it times and positions.
  */
 
 export const HOLD_MS = 300;
@@ -15,8 +16,8 @@ export const MOVE_SLOP = 8;
 /** Movement before the hold that cancels the touch (points, per axis — as Budge). */
 export const PRE_HOLD_SLOP = 10;
 
-export type OrbIntent = 'menu' | 'capture' | 'drag' | 'cancel';
-export type OrbMove = 'none' | 'cancel' | 'startDrag' | 'drag';
+export type OrbIntent = 'menu' | 'capture' | 'drag' | 'fan';
+export type OrbMove = 'none' | 'fan' | 'startDrag' | 'drag';
 
 export interface OrbTracker {
   down(t: number, x: number, y: number): void;
@@ -31,7 +32,7 @@ export interface OrbTracker {
 
 export function createOrbTracker(): OrbTracker {
   let t0 = 0, x0 = 0, y0 = 0, hx = 0, hy = 0, lx = 0, ly = 0;
-  let held = false, cancelled = false, carrying = false;
+  let held = false, fanning = false, carrying = false;
 
   const becomeHeld = () => {
     held = true;
@@ -44,21 +45,21 @@ export function createOrbTracker(): OrbTracker {
       t0 = t;
       x0 = lx = x;
       y0 = ly = y;
-      held = cancelled = carrying = false;
+      held = fanning = carrying = false;
     },
     hold() {
-      if (!cancelled && !held) becomeHeld();
+      if (!fanning && !held) becomeHeld();
       return held;
     },
     move(t, x, y) {
       lx = x;
       ly = y;
-      if (cancelled) return 'none';
+      if (fanning) return 'fan';
       if (carrying) return 'drag';
       if (!held) {
         if (Math.abs(x - x0) > PRE_HOLD_SLOP || Math.abs(y - y0) > PRE_HOLD_SLOP) {
-          cancelled = true;
-          return 'cancel';
+          fanning = true;
+          return 'fan';
         }
         if (t - t0 >= HOLD_MS) becomeHeld();
         else return 'none';
@@ -70,12 +71,12 @@ export function createOrbTracker(): OrbTracker {
       return 'none';
     },
     up(t) {
-      if (cancelled) return 'cancel';
+      if (fanning) return 'fan';
       if (carrying) return 'drag';
       if (held || t - t0 >= HOLD_MS) return 'capture';
       return 'menu';
     },
-    keepTouch: () => held || carrying,
+    keepTouch: () => held || carrying || fanning,
     isCarrying: () => carrying,
   };
 }

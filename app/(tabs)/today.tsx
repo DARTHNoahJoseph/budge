@@ -1,10 +1,159 @@
-import { Empty, Screen } from '../../src/ui';
+/**
+ * Today — the day as one agenda. What's on, in the order it happens, with the Updates that need you and a
+ * computed word on the shape of the day. Every number is Budge's (the ported engines); every line is
+ * rule-written. When nothing's left: "That's the day."
+ */
+import { useCallback, useMemo } from 'react';
+import { View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useStore, useStoreState } from '../../src/data/StoreProvider';
+import { toEngine, profileFrom } from '../../src/logic/today/adapter';
+import { todayModel, why } from '../../src/logic/today/model';
+import type { PlannerBlock } from '../../src/logic/today/week';
+import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
+import { FanLayer } from '../../src/today/FanLayer';
+import { PointRow } from '../../src/today/PointRow';
+import { UpdateSheets } from '../../src/today/UpdateSheets';
+import { useNow } from '../../src/today/useNow';
+import { AskCard } from '../../src/touches/AskCard';
+import { Pressable, Screen, Text, undoToast, useTheme } from '../../src/ui';
+import { haptic } from '../../src/design/haptics';
+import { RADIUS, SPACE } from '../../src/design/space';
 import { S } from '../../src/strings';
+
+function TodayPage() {
+  const store = useStore();
+  const router = useRouter();
+  const { p } = useTheme();
+  const insets = useSafeAreaInsets();
+  const now = useNow();
+  const folders = useStoreState((s) => s.folders);
+  const schedules = useStoreState((s) => s.schedules);
+  const occurrences = useStoreState((s) => s.occurrences);
+  const kv = useStoreState((s) => s.kv);
+  const dismissed = useMemo(() => {
+    try {
+      return JSON.parse(kv['updates.dismissed'] ?? '[]') as string[];
+    } catch {
+      return [];
+    }
+  }, [kv]);
+  const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now), [folders, schedules, occurrences, now]);
+  const m = useMemo(() => todayModel({ engine, profile: profileFrom(kv), now, dismissed }), [engine, kv, now, dismissed]);
+  const travel = useMemo(() => Object.fromEntries(engine.goals.map((g) => [g.id, g.travelMinutes])), [engine]);
+  const goalOf = useCallback((b: PlannerBlock) => m.view.find((v) => v.id === b.id), [m.view]);
+
+  const onPick = useCallback(
+    (b: PlannerBlock, id: string) => {
+      const sb = goalOf(b);
+      if (!sb) return;
+      const at = new Date();
+      let ok = false;
+      let msg: string = S.checkedDone;
+      if (id === 'done') ok = store.checkIn(sb, 'done', at);
+      else if (id === 'missed') {
+        ok = store.checkIn(sb, 'missed', at);
+        msg = S.notToday;
+      } else if (id === 'postpone' && b.postpone) {
+        ok = store.checkIn(sb, 'postpone', at, b.postpone, m.view);
+        msg = S.movedTo(b.postpone);
+      } else if (id.startsWith('recover:')) {
+        const opt = id.slice('recover:'.length);
+        ok = store.recover(sb, opt, at, m.view);
+        msg = opt === 'tomorrow' || opt === 'this-week' ? S.movedTo(opt) : S.letGo;
+      }
+      if (ok) {
+        haptic(id === 'done' ? 'success' : 'light');
+        undoToast(store, msg);
+      }
+    },
+    [goalOf, store, m.view],
+  );
+
+  const dateLine = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+
+  return (
+    <View style={{ flex: 1 }}>
+      <Screen title={S.todayTitle}>
+        <Text variant="subhead" color="inkSoft" style={{ marginTop: -SPACE.m, marginBottom: SPACE.l }}>{dateLine}</Text>
+
+        <View style={{ backgroundColor: p.surface, borderRadius: RADIUS.l, padding: SPACE.l, gap: SPACE.xs, marginBottom: SPACE.xl }}>
+          {m.summary.facts ? <Text variant="headline">{m.summary.facts}</Text> : null}
+          <Text variant="callout" color="inkSoft">{m.summary.note}</Text>
+        </View>
+
+        <AskCard />
+
+        {m.updates.length ? (
+          <View style={{ marginBottom: SPACE.xl, gap: SPACE.s }}>
+            <Text variant="footnote" color="inkSoft">{S.updatesTitle.toUpperCase()}</Text>
+            <UpdateSheets
+              updates={m.updates}
+              onDismiss={(id) => store.setKv('updates.dismissed', JSON.stringify([...dismissed, id].slice(-200)))}
+            />
+          </View>
+        ) : null}
+
+        {m.sections.map((sec) => (
+          <View key={sec.id} style={{ marginBottom: SPACE.xl, gap: SPACE.s }}>
+            <Text variant="footnote" color="inkSoft">{S.sections[sec.id].toUpperCase()}</Text>
+            {sec.blocks.map((b) => (
+              <PointRow key={b.id} block={b} why={why(b, travel[goalOf(b)?.goalId ?? ''] ?? null)} onPick={onPick} />
+            ))}
+          </View>
+        ))}
+
+        {m.anytime.length ? (
+          <View style={{ marginBottom: SPACE.xl, gap: SPACE.s }}>
+            <Text variant="footnote" color="inkSoft">{S.anytime.toUpperCase()}</Text>
+            {m.anytime.map((a) => (
+              <Pressable
+                key={a.folderId}
+                accessibilityLabel={a.title}
+                onPress={() => router.push({ pathname: '/folder/[id]', params: { id: a.folderId } })}
+                style={{ backgroundColor: p.surface, borderRadius: RADIUS.m, paddingHorizontal: SPACE.l }}
+              >
+                <Text variant="headline">{a.title}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        {m.ended ? (
+          <View style={{ alignItems: 'center', paddingVertical: SPACE.xxxl, gap: SPACE.s }}>
+            <Text variant="title" accessibilityRole="header">{S.thatsTheDay}</Text>
+            <Text variant="callout" color="inkSoft">{S.tomorrowPeek(m.tomorrow.count, m.tomorrow.first)}</Text>
+          </View>
+        ) : null}
+      </Screen>
+
+      {m.nextUp ? (
+        <View
+          pointerEvents="none"
+          accessible
+          accessibilityLabel={`${S.nextUp}: ${m.nextUp.title}, ${m.nextUp.time}${m.nextUp.leaveBy ? `, leave by ${m.nextUp.leaveBy}` : ''}`}
+          style={{
+            position: 'absolute', left: SPACE.l, right: SPACE.l, bottom: insets.bottom + ORB_DEFAULT + SPACE.s,
+            backgroundColor: p.ink, borderRadius: RADIUS.l, paddingHorizontal: SPACE.l, paddingVertical: SPACE.s,
+            flexDirection: 'row', alignItems: 'center', gap: SPACE.s,
+          }}
+        >
+          <Text variant="footnote" style={{ color: p.ground, opacity: 0.7 }}>{S.nextUp.toUpperCase()}</Text>
+          <Text variant="subhead" numberOfLines={1} style={{ color: p.ground, flex: 1 }}>
+            {m.nextUp.title} · {m.nextUp.time}
+            {m.nextUp.leaveBy ? ` · leave ${m.nextUp.leaveBy}` : ''}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 export default function Today() {
   return (
-    <Screen title={S.todayTitle}>
-      <Empty title={S.todayEmptyTitle} body={S.todayEmptyBody} />
-    </Screen>
+    <FanLayer>
+      <TodayPage />
+    </FanLayer>
   );
 }

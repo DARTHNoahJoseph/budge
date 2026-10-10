@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openNodeSql } from './sqlNode';
 import { LATEST, migrate, needsBackup, userVersion } from './schema';
 
-const TABLES = ['spaces', 'folders', 'folder_spaces', 'blocks', 'schedules', 'checkins', 'drafts', 'kv', 'undo'];
+const TABLES = ['spaces', 'folders', 'folder_spaces', 'blocks', 'schedules', 'occurrences', 'drafts', 'kv', 'undo'];
 
 test('a fresh database migrates to LATEST', () => {
   const db = openNodeSql(':memory:');

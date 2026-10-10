@@ -1,0 +1,102 @@
+/**
+ * A folder on the board: color edge, title, first line, when it's scheduled,
+ * its Spaces. Tap zooms into it; hold for a live preview and its menu (native).
+ * In select mode it's a plain toggle.
+ */
+import { memo } from 'react';
+import { View } from 'react-native';
+import { Link } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import type { Folder, Space } from '../data/store';
+import { RADIUS, SPACE } from '../design/space';
+import { Pressable, Text, useTheme } from '../ui';
+import { S } from '../strings';
+
+export type CardActions = {
+  onPin: () => void;
+  onDone: () => void;
+  onSpaces: () => void;
+  onDelete: () => void;
+  onMove?: (to: 'top' | 'up' | 'down') => void;
+};
+
+function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
+  folder: Folder; firstLine: string | null; when: string | null; spaces: Space[]; selectMode: boolean; selected: boolean;
+}) {
+  const { p } = useTheme();
+  return (
+    <View
+      style={{
+        flexDirection: 'row', backgroundColor: p.surface, borderRadius: RADIUS.m, overflow: 'hidden',
+        borderWidth: selected ? 2 : 0, borderColor: p.accentBright,
+      }}
+    >
+      <View style={{ width: 4, backgroundColor: folder.color ?? 'transparent' }} />
+      <View style={{ flex: 1, paddingHorizontal: SPACE.l, paddingVertical: SPACE.m, gap: 2 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
+          {folder.pinned ? <SymbolView name="pin.fill" size={13} tintColor={p.inkFaint} /> : null}
+          <Text variant="headline" numberOfLines={2} style={{ flex: 1 }}>{folder.title || S.untitled}</Text>
+          {selectMode ? (
+            <SymbolView name={selected ? 'checkmark.circle.fill' : 'circle'} size={22} tintColor={selected ? p.accentBright : p.inkFaint} />
+          ) : null}
+        </View>
+        {firstLine ? <Text variant="subhead" color="inkSoft" numberOfLines={2}>{firstLine}</Text> : null}
+        {when || spaces.length ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s, marginTop: 2 }}>
+            {when ? <Text variant="footnote" color="accentBright">{when}</Text> : null}
+            {spaces.map((sp) => (
+              <View key={sp.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: sp.color }} />
+                <Text variant="footnote" color="inkFaint">{sp.name}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+type CardProps = {
+  folder: Folder; firstLine: string | null; when: string | null; spaces: Space[];
+  selectMode: boolean; selected: boolean; onToggle: () => void; actions: CardActions;
+};
+
+/** Re-renders only when what it shows changes (handlers close over the same folder). */
+export const FolderCard = memo(function FolderCard(props: CardProps) {
+  const { folder, selectMode, onToggle, actions } = props;
+  const label = [folder.title || S.untitled, props.when, props.firstLine].filter(Boolean).join(', ');
+  if (selectMode) {
+    return (
+      <Pressable accessibilityLabel={label} accessibilityState={{ selected: props.selected }} haptic="select" onPress={onToggle}>
+        <Body {...props} />
+      </Pressable>
+    );
+  }
+  return (
+    <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }} asChild>
+      <Link.Trigger withAppleZoom>
+        <Pressable accessibilityLabel={label} accessibilityHint="Opens the folder. Hold for more.">
+          <Body {...props} />
+        </Pressable>
+      </Link.Trigger>
+      <Link.Preview />
+      <Link.Menu>
+        <Link.MenuAction title={folder.pinned ? S.unpin : S.pin} icon={folder.pinned ? 'pin.slash' : 'pin'} onPress={actions.onPin} />
+        {folder.pinned && actions.onMove ? (
+          <Link.Menu title={S.moveTop} icon="arrow.up.and.down" displayInline>
+            <Link.MenuAction title={S.moveTop} icon="arrow.up.to.line" onPress={() => actions.onMove!('top')} />
+            <Link.MenuAction title={S.moveUp} icon="arrow.up" onPress={() => actions.onMove!('up')} />
+            <Link.MenuAction title={S.moveDown} icon="arrow.down" onPress={() => actions.onMove!('down')} />
+          </Link.Menu>
+        ) : null}
+        <Link.MenuAction title={S.spacesAction} icon="square.grid.2x2" onPress={actions.onSpaces} />
+        <Link.MenuAction title={folder.completedAt === null ? S.markDone : S.notDoneYet} icon={folder.completedAt === null ? 'checkmark.circle' : 'arrow.uturn.backward'} onPress={actions.onDone} />
+        <Link.MenuAction title={S.delete} icon="trash" destructive onPress={actions.onDelete} />
+      </Link.Menu>
+    </Link>
+  );
+}, (a, b) =>
+  a.folder === b.folder && a.firstLine === b.firstLine && a.when === b.when && a.selectMode === b.selectMode &&
+  a.selected === b.selected && a.spaces.length === b.spaces.length && a.spaces.every((s, i) => s === b.spaces[i]) &&
+  !!a.actions.onMove === !!b.actions.onMove);

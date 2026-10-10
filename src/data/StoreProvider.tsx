@@ -1,7 +1,8 @@
-import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { openExpoSql } from './sqlExpo';
 import { createStore, type State, type Store } from './store';
-import { toast } from '../ui/Toast';
+import { memoSelect } from './memo';
+import { toast } from '../ui/toastBus';
 import { S } from '../strings';
 
 const StoreContext = createContext<Store | null>(null);
@@ -15,8 +16,18 @@ function saveFailed() {
   toast(S.saveFailed);
 }
 
+function open(): Store {
+  const { sql, safe } = openExpoSql();
+  let readOnly = false;
+  // No backup, no migration: an unsafe database opens read-only as it is.
+  const db = safe ? sql : { ...sql, transaction: () => { throw new Error('read-only: no backup'); } };
+  const store = createStore(db, { onError: saveFailed, onReadOnly: () => (readOnly = true) });
+  if (readOnly || store.isReadOnly()) setTimeout(() => toast(S.readOnly), 1600);
+  return store;
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [store] = useState(() => createStore(openExpoSql(), { onError: saveFailed }));
+  const [store] = useState(open);
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
 }
 
@@ -26,7 +37,18 @@ export function useStore(): Store {
   return s;
 }
 
-export function useStoreState<T>(select: (s: State) => T): T {
+/**
+ * Reads part of the state. A selector that builds a new array/object must pass
+ * isEqual (e.g. shallowEqual) — otherwise every change re-renders forever.
+ */
+export function useStoreState<T>(select: (s: State) => T, isEqual?: (a: T, b: T) => boolean): T {
   const store = useStore();
-  return useSyncExternalStore(store.subscribe, () => select(store.getState()));
+  // The memo must outlive renders (a fresh one each render would loop); it reads the latest selector through a ref.
+  const latest = useRef(select);
+  latest.current = select;
+  const sel = useMemo(
+    () => (isEqual ? memoSelect((st: State) => latest.current(st), isEqual) : (st: State) => latest.current(st)),
+    [isEqual],
+  );
+  return useSyncExternalStore(store.subscribe, () => sel(store.getState()));
 }
