@@ -3,6 +3,7 @@
  * Budge knows; your data; what's new. Searchable. Nothing leaves the phone.
  */
 import { useEffect, useState } from 'react';
+import { useRouter } from 'expo-router';
 import { Alert, Linking, TextInput, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { SymbolView } from 'expo-symbols';
@@ -43,6 +44,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export default function Settings() {
   const store = useStore();
+  const router = useRouter();
   const { p } = useTheme();
   const [q, setQ] = useState('');
   const kv = useStoreState((s) => s.kv);
@@ -296,8 +298,9 @@ export default function Settings() {
 
         {show("what's new whats new update version") ? (
           <Group title={`What's new · ${WHATS_NEW.version}`}>
+            <ActionRow first label="Show the introduction again" onPress={() => router.push('/onboarding')} />
             {WHATS_NEW.lines.map((l, i) => (
-              <Row key={i} first={i === 0}>
+              <Row key={i}>
                 <Text variant="callout">{l}</Text>
               </Row>
             ))}
