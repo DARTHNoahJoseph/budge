@@ -1,0 +1,62 @@
+/**
+ * Budge 2 — database schema (spec §4.3). Migration n is MIGRATIONS[n - 1];
+ * PRAGMA user_version records how far a database has come. Never edit a
+ * shipped migration — add the next one.
+ */
+import type { Sql } from './sql';
+
+export const MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE spaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, position REAL NOT NULL);
+  CREATE TABLE folders (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', color TEXT, symbol TEXT, gravity INTEGER,
+    pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, touched_at INTEGER NOT NULL,
+    completed_at INTEGER, deleted_at INTEGER
+  );
+  CREATE TABLE folder_spaces (folder_id TEXT NOT NULL, space_id TEXT NOT NULL, PRIMARY KEY (folder_id, space_id));
+  CREATE TABLE blocks (
+    id TEXT PRIMARY KEY, folder_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('text', 'heading', 'check', 'schedule')),
+    body TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0, position REAL NOT NULL
+  );
+  CREATE TABLE schedules (
+    id TEXT PRIMARY KEY, folder_id TEXT NOT NULL,
+    recur TEXT NOT NULL CHECK (recur IN ('once', 'daily', 'weekly')),
+    days TEXT, date TEXT, start TEXT, "end" TEXT, travel_minutes INTEGER, travel_source TEXT
+  );
+  CREATE TABLE checkins (
+    id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL, date TEXT NOT NULL,
+    choice TEXT NOT NULL CHECK (choice IN ('done', 'not_today', 'tomorrow', 'later_week')), at INTEGER NOT NULL
+  );
+  CREATE TABLE drafts (key TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at INTEGER NOT NULL);
+  CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE undo (seq INTEGER PRIMARY KEY AUTOINCREMENT, op TEXT NOT NULL);
+  CREATE INDEX folders_live ON folders (deleted_at, touched_at);
+  CREATE INDEX blocks_folder ON blocks (folder_id, position);
+  CREATE INDEX schedules_folder ON schedules (folder_id);
+  CREATE INDEX checkins_schedule ON checkins (schedule_id, date);
+  `,
+];
+
+export const LATEST = MIGRATIONS.length;
+
+export function userVersion(db: Sql): number {
+  return db.get<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
+}
+
+/** Runs every pending migration, each in its own transaction. */
+export function migrate(db: Sql): { from: number; to: number } {
+  const from = userVersion(db);
+  for (let v = from + 1; v <= LATEST; v++) {
+    db.transaction(() => {
+      db.exec(MIGRATIONS[v - 1]);
+      db.exec(`PRAGMA user_version = ${v}`);
+    });
+  }
+  return { from, to: Math.max(from, LATEST) };
+}
+
+/** An older, non-empty database is copied aside before it's migrated. */
+export function needsBackup(current: number): boolean {
+  return current > 0 && current < LATEST;
+}
