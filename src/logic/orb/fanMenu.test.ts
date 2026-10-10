@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FAN_ITEM, fanMenuRadius, placeOrbFan } from './fanMenu';
+import { FAN_ITEM, fanMenuRadius, pageUnder, placeOrbFan } from './fanMenu';
 
 const PHONE = { w: 390, h: 844, insets: { top: 59, right: 0, bottom: 34, left: 0 } };
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -53,4 +53,11 @@ test('near a side edge, every page stays fully on screen', () => {
 test('the radius clears the orb and grows with the number of pages', () => {
   assert.ok(fanMenuRadius(80, 5) >= 40 + FAN_ITEM / 2 + 8);
   assert.ok(fanMenuRadius(80, 7) > fanMenuRadius(80, 5));
+});
+
+test('the page under a sliding finger is the nearest one within reach', () => {
+  const spots = [{ x: 100, y: 100 }, { x: 200, y: 50 }, { x: 300, y: 100 }];
+  assert.equal(pageUnder({ x: 205, y: 60 }, spots), 1);
+  assert.equal(pageUnder({ x: 120, y: 110 }, spots), 0);
+  assert.equal(pageUnder({ x: 200, y: 300 }, spots), -1);
 });

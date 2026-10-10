@@ -59,6 +59,8 @@ export interface OrbProps {
   onPress?: () => void;
   /** Hold and let go without moving. */
   onCapture?: () => void;
+  /** A slide off the orb: the page fan follows the finger (page coordinates); end(picked) on release, end(false) if interrupted. */
+  onFan?: { move: (x: number, y: number) => void; end: (release: boolean) => void };
   onMoveEnd?: (c: Point) => void;
   screen?: Screen;
   /** false: just the orb (the Settings preview) — no touch, no positioning. */
@@ -121,6 +123,7 @@ export function Orb({
   calm,
   onPress,
   onCapture,
+  onFan,
   onMoveEnd,
   screen,
   interactive = true,
@@ -325,9 +328,10 @@ export function Orb({
         const x = e.nativeEvent.pageX;
         const y = e.nativeEvent.pageY;
         const step = s.track.move(Date.now(), x, y);
-        if (step === 'cancel') {
+        if (step === 'fan') {
           clearTimeout(s.timer);
           press.value = withSpring(1);
+          onFan?.move(x, y);
         } else if (step === 'startDrag' || step === 'drag') {
           const p = clamp({ x: s.ox + x - s.sx, y: s.oy + y - s.sy });
           px.value = p.x;
@@ -343,6 +347,7 @@ export function Orb({
         if (intent === 'drag') onMoveEnd?.(clamp({ x: px.value, y: py.value }));
         else if (intent === 'menu') onPress?.();
         else if (intent === 'capture') onCapture?.();
+        else if (intent === 'fan') onFan?.end(true);
       }}
       onResponderTerminate={() => {
         const s = g.current;
@@ -350,6 +355,7 @@ export function Orb({
         press.value = withSpring(1);
         lift.value = withSpring(0);
         if (s.track.isCarrying()) onMoveEnd?.(clamp({ x: px.value, y: py.value }));
+        onFan?.end(false);
         s.track.down(0, 0, 0);
       }}
     >

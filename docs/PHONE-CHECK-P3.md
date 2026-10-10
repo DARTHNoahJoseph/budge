@@ -1,6 +1,6 @@
 # Budge 2 — Phase 3 phone check (Today and calendars)
 
-**First: the orb.** Tap it → Home, Spaces, Today, Calendar and Settings fan out around it, evenly from 9 to 3 o'clock. Tap one to go there; tap anywhere else and they tuck back. Tap **Spaces** → the ring changes to All, each of your Spaces (in its color) and + New; tap one → Home shows that Space. Drag the orb to the top half and tap → the fan opens downward.
+**First: the orb.** Tap it → Home, Spaces, Today, Calendar and Settings fan out (9 to 3 o'clock) as plain icons — no circles; your current page is the filled teal one. Touch an icon → a soft glow behind it; tap → go there. Or slide straight off the orb toward a page: the fan opens as you move, the page under your finger glows with a tick, let go → you're there (let go anywhere else → nothing). Tap **Spaces** → All, your Spaces, + New. Hold the orb still and let go → capture; hold then move → the orb moves.
 
 Phase 1 and 2 checks still apply. Go top to bottom; note anything off (screen + what happened).
 

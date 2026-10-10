@@ -115,6 +115,13 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
 - Haptics only `select / light / medium / success / warning`; motion only `snappy / calm`.
 - Copy lives in `src/strings.ts`.
 
+## Founder direction to keep (2026-10-10)
+
+- **The orb's fan**: icons and names only, no circles; a soft orb-style glow behind an icon only while it's being
+  touched; tap *or* slide off the orb onto a page; a tight icon-to-name gap.
+- **Opening slides → an introduction to Budge**: the founder likes them and wants them to grow into a real
+  introduction — how ideas (folders) work, how Spaces work, and more. Its own piece of work (spec first).
+
 ## Next, in order
 
 1. Founder's phone check of Phase 1 → fixes → merge `phase-1` to `main`.

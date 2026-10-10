@@ -40,3 +40,17 @@ export function placeOrbFan(c: Point, orbSize: number, s: Screen, count: number)
   const dy = minY < top ? top - minY : maxY > bottom ? bottom - maxY : 0;
   return pts.map((p) => ({ x: p.x + dx, y: p.y + dy }));
 }
+
+/** Which page a sliding finger is on: the nearest within reach, or -1. */
+export function pageUnder(finger: Point, spots: Point[], reach = FAN_ITEM * 0.8): number {
+  let best = -1;
+  let bestD = reach;
+  spots.forEach((p, i) => {
+    const d = Math.hypot(finger.x - p.x, finger.y - p.y);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  });
+  return best;
+}
