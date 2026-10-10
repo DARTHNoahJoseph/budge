@@ -3,23 +3,26 @@
  * ToastHost (a sheet covers the root's); the newest mounted host shows it.
  */
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createHostStack } from '../logic/app/hostStack';
 import { RADIUS, SPACE } from '../design/space';
 import { useTheme } from './ThemeProvider';
 import { Text } from './Text';
+import { Pressable } from './Pressable';
 
-const hosts = createHostStack<(msg: string) => void>();
+type Msg = { text: string; action?: { label: string; onPress: () => void } };
+const hosts = createHostStack<(m: Msg) => void>();
 
-export function toast(msg: string): void {
-  hosts.top()?.(msg);
-  AccessibilityInfo.announceForAccessibility(msg);
+/** With an action (e.g. Undo) it stays 5 s and the action is a 44 pt button. */
+export function toast(text: string, action?: Msg['action']): void {
+  hosts.top()?.({ text, action });
+  AccessibilityInfo.announceForAccessibility(action ? `${text}. ${action.label} available.` : text);
 }
 
 export function ToastHost() {
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Msg | null>(null);
   const { p } = useTheme();
   const insets = useSafeAreaInsets();
   useEffect(() => {
@@ -27,7 +30,7 @@ export function ToastHost() {
   }, []);
   useEffect(() => {
     if (!msg) return;
-    const t = setTimeout(() => setMsg(null), 3200);
+    const t = setTimeout(() => setMsg(null), msg.action ? 5000 : 3200);
     return () => clearTimeout(t);
   }, [msg]);
   if (!msg) return null;
@@ -35,13 +38,28 @@ export function ToastHost() {
     <Animated.View
       entering={FadeIn}
       exiting={FadeOut}
-      pointerEvents="none"
+      pointerEvents={msg.action ? 'box-none' : 'none'}
       style={{
         position: 'absolute', left: SPACE.l, right: SPACE.l, bottom: insets.bottom + 72,
-        backgroundColor: p.ink, borderRadius: RADIUS.m, padding: SPACE.m,
+        backgroundColor: p.ink, borderRadius: RADIUS.m, paddingLeft: SPACE.l, paddingRight: SPACE.xs,
+        paddingVertical: msg.action ? 0 : SPACE.m, flexDirection: 'row', alignItems: 'center',
       }}
     >
-      <Text variant="subhead" style={{ color: p.ground, textAlign: 'center' }}>{msg}</Text>
+      <View style={{ flex: 1 }}>
+        <Text variant="subhead" style={{ color: p.ground, textAlign: msg.action ? 'left' : 'center' }}>{msg.text}</Text>
+      </View>
+      {msg.action ? (
+        <Pressable
+          accessibilityLabel={msg.action.label}
+          onPress={() => {
+            msg.action!.onPress();
+            setMsg(null);
+          }}
+          style={{ paddingHorizontal: SPACE.l }}
+        >
+          <Text variant="headline" style={{ color: p.accentBright }}>{msg.action.label}</Text>
+        </Pressable>
+      ) : null}
     </Animated.View>
   );
 }

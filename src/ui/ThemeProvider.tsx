@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
+import { Appearance, useColorScheme } from 'react-native';
 import * as SystemUI from 'expo-system-ui';
 import { PALETTES, type Palette, type ThemeName } from '../design/palette';
 import { useStoreState } from '../data/StoreProvider';
@@ -17,6 +17,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     SystemUI.setBackgroundColorAsync(theme.p.ground).catch(() => {});
   }, [theme]);
+  // The keyboard, native sheets and the tab bar follow an in-app choice too.
+  useEffect(() => {
+    Appearance.setColorScheme(choice === 'system' ? 'unspecified' : choice === 'light' ? 'light' : 'dark');
+  }, [choice]);
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
 }
 
