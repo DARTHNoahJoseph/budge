@@ -113,6 +113,30 @@ export default function FolderScreen() {
                 </Pressable>
               </View>
             ) : null}
+            {schedule && schedule.startMinute !== null ? (
+              <View style={{ marginTop: SPACE.s, gap: 2 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
+                  <Text variant="callout" color="inkSoft">{S.travel}</Text>
+                  <TextInput
+                    key={`travel:${schedule.id}`}
+                    defaultValue={schedule.travelMinutes === null ? '' : String(schedule.travelMinutes)}
+                    keyboardType="number-pad"
+                    returnKeyType="done"
+                    placeholder="0"
+                    placeholderTextColor={p.inkFaint}
+                    accessibilityLabel={`${S.travel}, minutes`}
+                    onEndEditing={(e) => {
+                      const t = e.nativeEvent.text.trim();
+                      const n = t === '' ? null : Number(t);
+                      if (n === null || (Number.isFinite(n) && n >= 0 && n < 600)) store.setTravel(id, n);
+                    }}
+                    style={{ minWidth: 56, minHeight: 36, fontFamily: FONTS.ui, fontSize: TYPE.callout.size, color: p.ink, backgroundColor: p.surface, borderRadius: 8, paddingHorizontal: SPACE.s, textAlign: 'right' }}
+                  />
+                  <Text variant="callout" color="inkSoft">{S.travelUnit}</Text>
+                </View>
+                <Text variant="footnote" color="inkFaint">{S.travelHelp}</Text>
+              </View>
+            ) : null}
           </View>
         </Link.AppleZoomTarget>
 

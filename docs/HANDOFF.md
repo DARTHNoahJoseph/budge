@@ -13,6 +13,9 @@ product and rules as Budge; a separate app. Founder: Noah.
   dev server (the temporary worktree is gone). Full independent
   review done (1 critical, 7 important — all fixed test-first; 12 minors listed in the ledger for later).
   Pending: the phone check (`docs/PHONE-CHECK-P2.md`).
+- **Phase 3 (Today and calendars)** — built on branch `phase-3` in the worktree `~/Documents/budge-2-phase3`
+  (node_modules symlinked, now gitignored). Pending: full independent review (data change), then the phone check
+  (`docs/PHONE-CHECK-P3.md`) after Phase 2's.
 - Merge order: `phase-1` → `main` after its check; then `phase-2` → `main` after its review and check.
 
 ## Where things are
@@ -73,6 +76,20 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
   bottom". Titles start at the top again; screens leave room at the bottom for the orb; toasts and the select
   bar sit above it.
 - Tests: 249.
+
+## What's built (Phase 3, branch `phase-3`)
+
+- **Check-ins are stored occurrences** (migration 3): Done / Not today / Tomorrow / Later this week, and a missed
+  point's recovery (Budge's `applyRecovery` — history is never rewritten; a move adds a block). One undo each;
+  deleting a folder takes its check-ins and Undo brings them back. Travel minutes per folder (user-stated).
+- **Adapter** (`src/logic/today/adapter.ts`): folders/schedules/check-ins → Budge's Goal / Schedule /
+  ScheduleBlock, so the ported engines run unchanged. Profile defaults (kv `profile.v1`, set in Phase 4).
+- **Today**: summary (facts + the shape of the day), Updates as sheets, Morning / Afternoon / Evening / Anytime,
+  the check-in fan (tap; hold-and-slide; double-tap = Done), Why for leave-by times, Next up pill, "That's the
+  day." with tomorrow's peek.
+- **Calendar**: Day (hour planner, now line, overlaps side by side, hold-and-drag to start something → capture
+  prefilled), Week (scrub the day letters), Month (dots, tap → Day); pinch between, swipe through.
+- Tests: 279.
 
 ## Decisions to keep
 
