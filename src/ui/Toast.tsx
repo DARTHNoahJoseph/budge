@@ -1,16 +1,20 @@
-/** One quiet line at the bottom for a moment. Used for the single error v1 can show (a write that didn't save). */
+/**
+ * One quiet line at the bottom for a moment. Each modal sheet mounts its own
+ * ToastHost (a sheet covers the root's); the newest mounted host shows it.
+ */
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { createHostStack } from '../logic/app/hostStack';
 import { RADIUS, SPACE } from '../design/space';
 import { useTheme } from './ThemeProvider';
 import { Text } from './Text';
 
-let show: ((msg: string) => void) | null = null;
+const hosts = createHostStack<(msg: string) => void>();
 
 export function toast(msg: string): void {
-  show?.(msg);
+  hosts.top()?.(msg);
   AccessibilityInfo.announceForAccessibility(msg);
 }
 
@@ -19,10 +23,7 @@ export function ToastHost() {
   const { p } = useTheme();
   const insets = useSafeAreaInsets();
   useEffect(() => {
-    show = setMsg;
-    return () => {
-      show = null;
-    };
+    return hosts.add(setMsg);
   }, []);
   useEffect(() => {
     if (!msg) return;

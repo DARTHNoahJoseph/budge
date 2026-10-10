@@ -2,7 +2,7 @@
 import { View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
-import { Pressable, Screen, Text, useTheme, type ThemeChoice } from '../src/ui';
+import { Pressable, Screen, Text, ToastHost, useTheme, type ThemeChoice } from '../src/ui';
 import { RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
 
@@ -13,6 +13,7 @@ export default function Settings() {
   const { p } = useTheme();
   const choice = (useStoreState((s) => s.kv['theme']) ?? 'system') as ThemeChoice;
   return (
+    <>
     <Screen title={S.settingsTitle}>
       <Text variant="footnote" color="inkSoft" style={{ marginBottom: SPACE.s }}>{S.themeTitle.toUpperCase()}</Text>
       <View style={{ backgroundColor: p.surface, borderRadius: RADIUS.m, overflow: 'hidden' }}>
@@ -34,5 +35,7 @@ export default function Settings() {
         ))}
       </View>
     </Screen>
+    <ToastHost />
+    </>
   );
 }

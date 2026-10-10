@@ -6,8 +6,17 @@ import { S } from '../strings';
 
 const StoreContext = createContext<Store | null>(null);
 
+// A failing disk would fail every keystroke; say so once every few seconds, not on every key.
+let lastError = 0;
+function saveFailed() {
+  const now = Date.now();
+  if (now - lastError < 5000) return;
+  lastError = now;
+  toast(S.saveFailed);
+}
+
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [store] = useState(() => createStore(openExpoSql(), { onError: () => toast(S.saveFailed) }));
+  const [store] = useState(() => createStore(openExpoSql(), { onError: saveFailed }));
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
 }
 

@@ -33,7 +33,8 @@ export type FolderPatch = Partial<Pick<Folder, 'title' | 'color' | 'symbol' | 'g
 export interface Store {
   getState(): State;
   subscribe(cb: () => void): () => void;
-  createFolder(input?: { title?: string; color?: string | null }): Folder;
+  /** Returns null when the write didn't hold (the screen is back to before). clearDraft clears that draft in the same write. */
+  createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
   updateFolder(id: string, patch: FolderPatch): void;
   deleteFolder(id: string): void;
   undo(): boolean;
@@ -94,7 +95,8 @@ export function createStore(db: Sql, opts: { now?: () => number; onError?: (e: E
   const notify = () => listeners.forEach((l) => l());
 
   /** Show `next` now; write; on failure put `state` back. Returns whether the write held. */
-  function commit(next: State, write: () => void, inverse: UndoOp | null): boolean {
+  /** keepOnFail: leave the new state on screen even if the write fails (drafts — the user's typing must not vanish). */
+  function commit(next: State, write: () => void, inverse: UndoOp | null, keepOnFail = false): boolean {
     const prev = state;
     state = next;
     notify();
@@ -114,8 +116,10 @@ export function createStore(db: Sql, opts: { now?: () => number; onError?: (e: E
       }
       return true;
     } catch (e) {
-      state = prev;
-      notify();
+      if (!keepOnFail) {
+        state = prev;
+        notify();
+      }
       opts.onError?.(e instanceof Error ? e : new Error(String(e)));
       return false;
     }
@@ -180,13 +184,21 @@ export function createStore(db: Sql, opts: { now?: () => number; onError?: (e: E
         id: newId(t), title: input.title ?? '', color: input.color ?? null, symbol: null, gravity: null,
         pinned: false, createdAt: t, touchedAt: t, completedAt: null,
       };
-      commit(withFolder(f), () => {
+      const draft = input.clearDraft;
+      let next = withFolder(f);
+      if (draft !== undefined && draft in next.drafts) {
+        const drafts = { ...next.drafts };
+        delete drafts[draft];
+        next = { ...next, drafts };
+      }
+      const ok = commit(next, () => {
         db.run(
           'insert into folders (id, title, color, created_at, touched_at) values (?, ?, ?, ?, ?)',
           [f.id, f.title, f.color, f.createdAt, f.touchedAt],
         );
+        if (draft !== undefined) db.run('delete from drafts where key = ?', [draft]);
       }, { t: 'delete', id: f.id });
-      return f;
+      return ok ? f : null;
     },
     updateFolder(id, patch) {
       const cur = state.folders[id];
@@ -216,12 +228,13 @@ export function createStore(db: Sql, opts: { now?: () => number; onError?: (e: E
       }, null);
     },
     setDraft(key, body) {
+      if (body === '') return this.clearDraft(key);
       commit({ ...state, drafts: { ...state.drafts, [key]: body } }, () => {
         db.run(
           'insert into drafts (key, body, updated_at) values (?, ?, ?) on conflict(key) do update set body = excluded.body, updated_at = excluded.updated_at',
           [key, body, now()],
         );
-      }, null);
+      }, null, true);
     },
     clearDraft(key) {
       if (!(key in state.drafts)) return;

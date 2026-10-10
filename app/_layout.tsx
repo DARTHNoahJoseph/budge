@@ -10,21 +10,25 @@ import { Fraunces_600SemiBold } from '@expo-google-fonts/fraunces';
 import { StoreProvider } from '../src/data/StoreProvider';
 import { ThemeProvider, ToastHost, useTheme } from '../src/ui';
 import { OrbLayer } from '../src/orb/OrbLayer';
-import { onFirstScreen } from '../src/ready';
+import { firstScreenDrawn, onFirstScreen } from '../src/logic/app/ready';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function Shell() {
   const { p, name } = useTheme();
   const [drawn, setDrawn] = useState(false);
-  useEffect(
-    () =>
-      onFirstScreen(() => {
-        setDrawn(true);
-        if (__DEV__) console.log('[b2] cold start ms', Math.round(performance.now() - coldStart));
-      }),
-    [],
-  );
+  useEffect(() => {
+    const off = onFirstScreen(() => {
+      setDrawn(true);
+      if (__DEV__) console.log('[b2] cold start ms', Math.round(performance.now() - coldStart));
+    });
+    // Whatever screen opens first (a link, a missing route), the loading orb never outstays 1.5 s.
+    const fallback = setTimeout(firstScreenDrawn, 1500);
+    return () => {
+      off();
+      clearTimeout(fallback);
+    };
+  }, []);
   return (
     <>
       <StatusBar style={name === 'light' ? 'dark' : 'light'} />

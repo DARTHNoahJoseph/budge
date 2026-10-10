@@ -3,7 +3,6 @@ import { View } from 'react-native';
 import { useStoreState } from '../../src/data/StoreProvider';
 import { Empty, Pressable, Screen, Text, useTheme } from '../../src/ui';
 import { RADIUS, SPACE } from '../../src/design/space';
-import { firstScreenDrawn } from '../../src/ready';
 import { S } from '../../src/strings';
 
 export default function Home() {
@@ -11,7 +10,7 @@ export default function Home() {
   const folders = useStoreState((s) => s.folders);
   const list = useMemo(() => Object.values(folders).sort((a, b) => b.touchedAt - a.touchedAt), [folders]);
   return (
-    <Screen title={S.homeTitle} onFirstLayout={firstScreenDrawn}>
+    <Screen title={S.homeTitle}>
       {list.length === 0 ? (
         <Empty title={S.homeEmptyTitle} body={S.homeEmptyBody} />
       ) : (
