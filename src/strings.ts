@@ -99,6 +99,9 @@ export const S = {
   // Phase 5
   markDone: 'Mark done',
   notTodayShort: 'Not today',
+  icon: 'Icon',
+  moveLine: 'Hold and drag to move this line',
+  lineTools: { text: 'Text', heading: 'Heading', check: 'Checklist', add: '+ Line', done: 'Done' },
   notDoneYet: 'Not done yet',
   markedDone: 'Marked done',
   broughtBack: 'Back on the board',

@@ -9,6 +9,8 @@ import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { shallowEqual } from '../../src/data/memo';
 import { isBlankFolder, shortcut, slashQuery } from '../../src/logic/folder/blocksInput';
+import { dropTarget } from '../../src/logic/folder/reorder';
+import { SymbolView } from 'expo-symbols';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { BlockRow } from '../../src/folder/BlockRow';
@@ -16,7 +18,7 @@ import { SlashMenu } from '../../src/folder/SlashMenu';
 import { Chip, ColorDots, Empty, GravityPicker, Pressable, Screen, Text, ToastHost, undoToast, useTextStyle, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { FONTS, TYPE } from '../../src/design/type';
-import { SPACE } from '../../src/design/space';
+import { RADIUS, SPACE } from '../../src/design/space';
 import type { BlockKind } from '../../src/data/store';
 import { S } from '../../src/strings';
 
@@ -81,6 +83,19 @@ export default function FolderScreen() {
   const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
   const refs = useRef<Record<string, TextInput | null>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
+  // Dragging a line: where each line is, which one moves, and where it would land.
+  const layouts = useRef<Record<string, { y: number; h: number }>>({});
+  const [drag, setDrag] = useState<{ id: string; dy: number } | null>(null);
+  const lastTarget = useRef(-1);
+  /** The lines as they are now (rows are memoized, so never trust an index captured at render). */
+  const target = (lineId: string, dy: number) => {
+    const ids = Object.values(store.getState().blocks)
+      .filter((x) => x.folderId === id)
+      .sort((x, y) => x.position - y.position)
+      .map((x) => x.id);
+    const from = ids.indexOf(lineId);
+    return { from, ...dropTarget(ids, ids.map((x) => layouts.current[x]?.y ?? 0), ids.map((x) => layouts.current[x]?.h ?? 40), from, dy) };
+  };
   const pendingFocus = useRef<string | null>(null);
 
   // Remember the open folder (reopened on launch); on close, a blank folder goes.
@@ -189,10 +204,27 @@ export default function FolderScreen() {
         </Link.AppleZoomTarget>
 
         <View style={{ marginTop: SPACE.l, gap: 2 }}>
+          {(() => {
+            if (!drag) return null;
+            const ids = blocks.map((x) => x.id);
+            const from = ids.indexOf(drag.id);
+            if (from < 0) return null;
+            const tops = ids.map((x) => layouts.current[x]?.y ?? 0);
+            const hs = ids.map((x) => layouts.current[x]?.h ?? 40);
+            const t = dropTarget(ids, tops, hs, from, drag.dy);
+            const others = ids.filter((x) => x !== drag.id);
+            const y = t.before ? layouts.current[t.before]?.y ?? 0 : (() => { const last = others[others.length - 1]; const l = last ? layouts.current[last] : undefined; return l ? l.y + l.h : 0; })();
+            return <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: y - 1, height: 2, borderRadius: 1, backgroundColor: p.accentBright, zIndex: 20 }} />;
+          })()}
           {blocks.map((b) => {
             const q = focusId === b.id ? slashQuery(b.body) : null;
+            const dragging = drag?.id === b.id;
             return (
-              <View key={b.id}>
+              <View
+                key={b.id}
+                onLayout={(e) => (layouts.current[b.id] = { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height })}
+                style={dragging ? { transform: [{ translateY: drag!.dy }], zIndex: 10, opacity: 0.85, backgroundColor: p.surface, borderRadius: RADIUS.s } : undefined}
+              >
                 <BlockRow
                   ref={(r) => {
                     refs.current[b.id] = r;
@@ -205,6 +237,29 @@ export default function FolderScreen() {
                     else store.updateBlock(b.id, { body });
                   }}
                   onToggle={() => store.updateBlock(b.id, { checked: !b.checked })}
+                  onDrag={{
+                    start: () => {
+                      haptic('light');
+                      lastTarget.current = target(b.id, 0).from;
+                      setDrag({ id: b.id, dy: 0 });
+                    },
+                    move: (dy) => {
+                      const t = target(b.id, dy);
+                      if (t.index !== lastTarget.current) {
+                        lastTarget.current = t.index;
+                        haptic('select');
+                      }
+                      setDrag({ id: b.id, dy });
+                    },
+                    end: (dy) => {
+                      setDrag(null);
+                      const t = target(b.id, dy);
+                      if (t.from >= 0 && t.index !== t.from) {
+                        store.moveBlock(b.id, t.before);
+                        haptic('medium');
+                      }
+                    },
+                  }}
                   onReturn={() => addAfter(b.id, b.kind === 'check' ? 'check' : 'text')}
                   onBackspaceEmpty={() => {
                     // Looked up now, not when this row last rendered (rows are memoized).
@@ -247,13 +302,59 @@ export default function FolderScreen() {
           <Chip label={`+ ${S.newSpace}`} onPress={() => router.push('/spaces')} />
         </View>
 
+        <Label>{S.icon}</Label>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs }}>
+          {[null, ...FOLDER_SYMBOLS].map((sym) => {
+            const on = folder.symbol === sym;
+            return (
+              <Pressable
+                key={sym ?? 'none'}
+                accessibilityLabel={sym ? sym.replace(/\./g, ' ') : 'No icon'}
+                accessibilityState={{ selected: on }}
+                haptic="select"
+                onPress={() => store.updateFolder(id, { symbol: sym })}
+                style={{ width: 44, alignItems: 'center', borderRadius: RADIUS.s, backgroundColor: on ? p.surfaceSunken : 'transparent' }}
+              >
+                {sym ? <SymbolView name={sym as never} size={20} tintColor={on ? p.accentBright : p.inkSoft} /> : <Text variant="footnote" color={on ? 'accentBright' : 'inkFaint'}>None</Text>}
+              </Pressable>
+            );
+          })}
+        </View>
+
         <Label>{S.color}</Label>
         <ColorDots value={folder.color} onChange={(c) => store.updateFolder(id, { color: c })} />
 
         <Label>{S.gravityTitle}</Label>
         <GravityPicker value={folder.gravity} onChange={(g) => store.updateFolder(id, { gravity: g })} />
       </Screen>
+      <InputAccessoryView nativeID="block-tools">
+        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: p.surfaceSunken, borderTopWidth: 0.5, borderColor: p.line, paddingHorizontal: SPACE.s }}>
+          {(['text', 'heading', 'check'] as const).map((k) => (
+            <Pressable
+              key={k}
+              accessibilityLabel={S.lineTools[k]}
+              haptic="select"
+              onPress={() => focusId && store.updateBlock(focusId, { kind: k })}
+              style={{ paddingHorizontal: SPACE.m }}
+            >
+              <Text variant="subhead" color="ink">{S.lineTools[k]}</Text>
+            </Pressable>
+          ))}
+          <Pressable accessibilityLabel={S.lineTools.add} haptic="light" onPress={() => addAfter(focusId ?? undefined)} style={{ paddingHorizontal: SPACE.m }}>
+            <Text variant="subhead" color="accentBright">{S.lineTools.add}</Text>
+          </Pressable>
+          <Pressable accessibilityLabel={S.lineTools.done} onPress={() => Keyboard.dismiss()} style={{ marginLeft: 'auto', paddingHorizontal: SPACE.m }}>
+            <Text variant="headline" color="accentBright">{S.lineTools.done}</Text>
+          </Pressable>
+        </View>
+      </InputAccessoryView>
       <ToastHost />
     </View>
   );
 }
+
+/** Icons a folder can wear (SF Symbols). */
+const FOLDER_SYMBOLS = [
+  'star', 'heart', 'flame', 'leaf', 'book', 'pencil', 'briefcase', 'house', 'cart', 'dumbbell',
+  'figure.run', 'fork.knife', 'cup.and.saucer', 'music.note', 'paintbrush', 'graduationcap', 'airplane', 'dollarsign.circle',
+];

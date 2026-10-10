@@ -35,6 +35,7 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
       <View style={{ flex: 1, paddingHorizontal: SPACE.l, paddingVertical: SPACE.m, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
           {folder.pinned ? <SymbolView name="pin.fill" size={13} tintColor={p.inkFaint} /> : null}
+          {folder.symbol ? <SymbolView name={folder.symbol as never} size={17} tintColor={folder.color ?? p.accentBright} /> : null}
           <Text variant="headline" numberOfLines={2} style={{ flex: 1 }}>{folder.title || S.untitled}</Text>
           {selectMode ? (
             <SymbolView name={selected ? 'checkmark.circle.fill' : 'circle'} size={22} tintColor={selected ? p.accentBright : p.inkFaint} />

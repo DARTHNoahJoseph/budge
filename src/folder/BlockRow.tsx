@@ -1,6 +1,7 @@
 import { forwardRef, memo } from 'react';
 import { TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { Block } from '../data/store';
 import { haptic } from '../design/haptics';
 import { SPACE } from '../design/space';
@@ -14,14 +15,30 @@ type Props = {
   onReturn: () => void;
   onBackspaceEmpty: () => void;
   onFocus: () => void;
+  /** Hold the handle, then drag: the screen moves the line where it's dropped. */
+  onDrag?: { start: () => void; move: (dy: number) => void; end: (dy: number) => void };
 };
 
 /** One line of a folder: text, a heading, or a checklist item. Return makes the next line. */
-export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ block, onChange, onToggle, onReturn, onBackspaceEmpty, onFocus }, ref) {
+export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ block, onChange, onToggle, onReturn, onBackspaceEmpty, onFocus, onDrag }, ref) {
   const { p } = useTheme();
   const t = useTextStyle(block.kind === 'heading' ? 'title2' : 'body');
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: SPACE.s }}>
+      {onDrag ? (
+        <GestureDetector
+          gesture={Gesture.Pan()
+            .activateAfterLongPress(200)
+            .runOnJS(true)
+            .onStart(() => onDrag.start())
+            .onUpdate((e) => onDrag.move(e.translationY))
+            .onEnd((e, ok) => onDrag.end(ok ? e.translationY : 0))}
+        >
+          <View accessibilityLabel={S.moveLine} style={{ width: 20, minHeight: 40, alignItems: 'center', justifyContent: 'center', marginLeft: -SPACE.xs }}>
+            <SymbolView name="line.3.horizontal" size={13} tintColor={p.line} />
+          </View>
+        </GestureDetector>
+      ) : null}
       {block.kind === 'check' ? (
         <Pressable
           accessibilityLabel={block.checked ? 'Checked' : 'Not checked'}
@@ -41,6 +58,7 @@ export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ bl
         value={block.body}
         multiline
         submitBehavior="submit"
+        inputAccessoryViewID="block-tools"
         onSubmitEditing={onReturn}
         onFocus={onFocus}
         onChangeText={onChange}
