@@ -2,7 +2,7 @@ import { createContext, useContext, useMemo, useRef, useState, useSyncExternalSt
 import { openExpoSql } from './sqlExpo';
 import { createStore, type State, type Store } from './store';
 import { memoSelect } from './memo';
-import { toast } from '../ui/Toast';
+import { toast } from '../ui/toastBus';
 import { S } from '../strings';
 
 const StoreContext = createContext<Store | null>(null);

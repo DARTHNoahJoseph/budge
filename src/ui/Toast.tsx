@@ -3,31 +3,24 @@
  * ToastHost (a sheet covers the root's); the newest mounted host shows it.
  */
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, View } from 'react-native';
+import { View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { createHostStack } from '../logic/app/hostStack';
+import { toastHosts, type ToastMsg as Msg } from './toastBus';
 import { ORB_DEFAULT } from '../logic/orb/geometry';
 import { RADIUS, SPACE } from '../design/space';
 import { useTheme } from './ThemeProvider';
 import { Text } from './Text';
 import { Pressable } from './Pressable';
 
-type Msg = { text: string; action?: { label: string; onPress: () => void } };
-const hosts = createHostStack<(m: Msg) => void>();
-
-/** With an action (e.g. Undo) it stays 5 s and the action is a 44 pt button. */
-export function toast(text: string, action?: Msg['action']): void {
-  hosts.top()?.({ text, action });
-  AccessibilityInfo.announceForAccessibility(action ? `${text}. ${action.label} available.` : text);
-}
+export { toast } from './toastBus';
 
 export function ToastHost() {
   const [msg, setMsg] = useState<Msg | null>(null);
   const { p } = useTheme();
   const insets = useSafeAreaInsets();
   useEffect(() => {
-    return hosts.add(setMsg);
+    return toastHosts.add(setMsg);
   }, []);
   useEffect(() => {
     if (!msg) return;

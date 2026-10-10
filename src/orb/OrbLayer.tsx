@@ -10,7 +10,7 @@ import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { Orb } from './Orb';
-import { OrbBar } from './OrbBar';
+import { OrbFan } from './OrbFan';
 import { fromFractions, toFractions, type Point, type Screen } from '../logic/orb/geometry';
 import { dockCenter } from '../logic/orb/dock';
 import { parseOrbPrefs, type OrbPrefs } from '../logic/orb/prefs';
@@ -70,7 +70,7 @@ export function OrbLayer({ loading }: { loading: boolean }) {
         pointerEvents={loading ? 'auto' : 'none'}
         style={[{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: p.ground }, coverStyle]}
       />
-      {menuOpen && <OrbBar size={prefs.size} screen={screen} onClose={() => setMenuOpen(false)} />}
+      {menuOpen && <OrbFan orb={center} size={prefs.size} screen={screen} onClose={() => setMenuOpen(false)} />}
       {!hidden && (
         <Orb
           size={prefs.size}
