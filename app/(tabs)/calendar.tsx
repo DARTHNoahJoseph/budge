@@ -2,7 +2,7 @@
  * Calendar — Day · Week · Month over the same points. Pinch out to see more (day → week → month), in to
  * see closer. Swipe left/right for the next/previous. The chosen day is shared by all three.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -16,6 +16,7 @@ import { DayView } from '../../src/calendar/DayView';
 import { WeekView } from '../../src/calendar/WeekView';
 import { MonthView } from '../../src/calendar/MonthView';
 import { useNow } from '../../src/today/useNow';
+import { retap } from '../../src/logic/app/retap';
 import { Chip, Text, undoToast } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { PAGE_MARGIN, SPACE } from '../../src/design/space';
@@ -50,6 +51,11 @@ export default function Calendar() {
 
   const setLevel = (l: Level) => l !== level && (haptic('light'), store.setKv('calendar.level', l));
   const setDay = (d: string) => store.setKv('calendar.day', d);
+  // Re-tapping Calendar in the orb's fan comes back to today (as iOS Calendar's Today does).
+  useEffect(() => retap.on('/calendar', () => {
+    if (store.getState().kv['calendar.day'] !== today) haptic('select');
+    store.setKv('calendar.day', today);
+  }), [store, today]);
   const step = (dir: 1 | -1) => {
     haptic('select');
     setDay(level === 'day' ? addDays(day, dir) : level === 'week' ? addDays(day, 7 * dir) : shiftMonth(day, dir));

@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { Pressable as RNPressable, View } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
+import { retap } from '../logic/app/retap';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { SymbolView } from 'expo-symbols';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
@@ -103,12 +104,15 @@ export function OrbFan({ orb, size, screen, onClose, finger = null, release = 0 
     haptic('select');
     onClose();
     if (path !== pathname) router.navigate(path as never);
+    else retap.emit(path);
   };
   const toSpace = (id: string | null) => {
     haptic('select');
+    const same = (id ?? null) === homeSpace;
     store.setKv('home.space', id ?? '');
     onClose();
     if (!onHome) router.navigate('/');
+    else if (same) retap.emit('/');
   };
 
   const pages: Button[] = MENU.map((m) => ({

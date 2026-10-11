@@ -1,4 +1,4 @@
-import { forwardRef, type ReactNode } from 'react';
+import { forwardRef, useEffect, useRef, type ReactNode } from 'react';
 import { ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
 import Animated, { interpolate, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, Extrapolation } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,6 +6,7 @@ import { ORB_DEFAULT, ORB_MARGIN } from '../logic/orb/geometry';
 import { PAGE_MARGIN, SPACE } from '../design/space';
 import { useTheme } from './ThemeProvider';
 import { firstScreenDrawn } from '../logic/app/ready';
+import { retap } from '../logic/app/retap';
 import { Text } from './Text';
 
 /** Room at the bottom for the orb at its home spot (bottom centre), so the last item can scroll clear of it. */
@@ -20,6 +21,8 @@ type Props = {
   right?: ReactNode;
   /** Sheets don't need room for the orb — it's hidden behind them. */
   noLane?: boolean;
+  /** This page's path: re-tapping it in the orb's fan scrolls back to the top. */
+  retapKey?: string;
   children: ReactNode;
 } & Omit<ScrollViewProps, 'children'>;
 
@@ -27,9 +30,17 @@ type Props = {
  * A page: ground color, room for the orb, an optional large title, one scroll. As the large title scrolls
  * away, a compact one fades in at the top (Apple's large-title behaviour) — pages, not sheets.
  */
-export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, right, noLane, children, onScroll, ...scroll }, ref) {
+export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, right, noLane, retapKey, children, onScroll, ...scroll }, ref) {
   const { p } = useTheme();
   const safeTop = useSafeAreaInsets().top;
+  const inner = useRef<ScrollView | null>(null);
+  const setRef = (r: ScrollView | null) => {
+    inner.current = r;
+    if (typeof ref === 'function') ref(r);
+    else if (ref) ref.current = r;
+  };
+  // At rest at the top, the offset is minus the safe area (automatic insets).
+  useEffect(() => (retapKey ? retap.on(retapKey, () => inner.current?.scrollTo({ y: -safeTop, animated: true })) : undefined), [retapKey, safeTop]);
   const y = useSharedValue(0);
   const forward = onScroll as ((e: NativeSyntheticEvent<NativeScrollEvent>) => void) | undefined;
   const handler = useAnimatedScrollHandler({
@@ -44,7 +55,7 @@ export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, rig
   return (
     <View style={{ flex: 1, backgroundColor: p.ground }}>
       <Animated.ScrollView
-        ref={ref as never}
+        ref={setRef as never}
         style={{ flex: 1, backgroundColor: p.ground }}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.xl, paddingBottom: noLane ? SPACE.xxxl * 2 : ORB_ROOM + SPACE.xxxl }}

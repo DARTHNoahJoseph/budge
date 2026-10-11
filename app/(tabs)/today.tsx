@@ -3,9 +3,10 @@
  * computed word on the shape of the day. Every number is Budge's (the ported engines); every line is
  * rule-written. When nothing's left: "That's the day."
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { newSince, withSeen } from '../../src/logic/today/newUpdates';
+import { retap } from '../../src/logic/app/retap';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -48,7 +49,6 @@ function TodayPage() {
   const m = useMemo(() => todayModel({ engine, profile: profileFrom(kv), now, dismissed }), [engine, kv, now, dismissed]);
   const travel = useMemo(() => Object.fromEntries(engine.goals.map((g) => [g.id, g.travelMinutes])), [engine]);
   // Updates that arrive while you're here: a quiet pill, never a jump in the page (X's "new posts").
-  const scrollRef = useRef<ScrollView>(null);
   const seenRaw = kv['updates.seen'];
   const seen = useMemo(() => {
     try {
@@ -73,7 +73,7 @@ function TodayPage() {
   );
   const showNew = () => {
     haptic('light');
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    retap.emit('/today');
     setAtTop(true);
   };
   const goalOf = useCallback((b: PlannerBlock) => m.view.find((v) => v.id === b.id), [m.view]);
@@ -110,8 +110,8 @@ function TodayPage() {
   return (
     <View style={{ flex: 1 }}>
       <Screen
+        retapKey="/today"
         title={S.todayTitle}
-        ref={scrollRef}
         scrollEventThrottle={16}
         onScroll={onScroll}
       >

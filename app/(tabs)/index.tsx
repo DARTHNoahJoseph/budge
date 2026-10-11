@@ -189,6 +189,7 @@ export default function Home() {
   return (
     <View style={{ flex: 1 }}>
       <Screen
+        retapKey="/"
         title={scope ? scope.name : S.homeTitle}
         right={
           empty ? null : (
