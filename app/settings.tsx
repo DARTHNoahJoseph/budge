@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { Alert, Linking, TextInput, View } from 'react-native';
+import { ActionSheetIOS, Alert, Linking, TextInput, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { SymbolView } from 'expo-symbols';
 import * as Sharing from 'expo-sharing';
@@ -30,8 +30,9 @@ import { WHATS_NEW } from '../src/settings/whatsNew';
 import { LOCK_KEY, checkOwner } from '../src/lock/LockGate';
 import { EVENTS_KEY, askForCalendar } from '../src/calendar/usePhoneEvents';
 import * as Calendar from 'expo-calendar/legacy';
+import { remindersToLines } from '../src/logic/folder/reminders';
 import { lockMethod } from '../src/logic/app/lock';
-import { Chip, Pressable, Screen, Text, ToastHost, toast, useTheme, type ThemeChoice } from '../src/ui';
+import { Chip, Pressable, Screen, Text, ToastHost, toast, undoToast, useTheme, type ThemeChoice } from '../src/ui';
 import { haptic } from '../src/design/haptics';
 import { FONTS, TYPE } from '../src/design/type';
 import { RADIUS, SPACE } from '../src/design/space';
@@ -91,6 +92,29 @@ export default function Settings() {
       store.setKv(EVENTS_KEY, 'on');
       haptic('success');
     } else toast(S.calendarDenied);
+  }
+
+  // Read a Reminders list into a folder: its open reminders as checklist lines (Undo takes it back).
+  async function importReminders() {
+    const perm = await Calendar.requestRemindersPermissionsAsync();
+    if (perm.status !== 'granted') return toast(S.reminders.denied);
+    const lists = (await Calendar.getCalendarsAsync(Calendar.EntityTypes.REMINDER)).sort((a, b) => a.title.localeCompare(b.title));
+    if (!lists.length) return toast(S.reminders.none);
+    ActionSheetIOS.showActionSheetWithOptions({ title: S.reminders.pick, options: [...lists.map((l) => l.title), S.cancel], cancelButtonIndex: lists.length }, (i) => {
+      const list = lists[i];
+      if (!list) return;
+      Calendar.getRemindersAsync([list.id], Calendar.ReminderStatus.INCOMPLETE, null, null)
+        .then((rs) => {
+          const lines = remindersToLines(rs);
+          if (!lines.length) return toast(S.reminders.empty(list.title));
+          const f = store.createFolderWith({ title: list.title, lines }, S.reminders.made);
+          if (f) {
+            haptic('success');
+            undoToast(store, S.reminders.done(list.title, lines.filter((l) => l.kind === 'check').length));
+          }
+        })
+        .catch(() => toast(S.reminders.failed));
+    });
   }
 
   const lockOn = kv[LOCK_KEY] === '1';
@@ -359,6 +383,7 @@ export default function Settings() {
             <ActionRow first label={S.settingsCopy.exportEverything} onPress={() => exportNow().catch(() => toast(S.toasts.exportFailed))} />
             <ActionRow label={S.exportMarkdown} onPress={() => exportMarkdownNow().catch(() => toast(S.toasts.exportFailed))} />
             <ActionRow label={S.settingsCopy.importABudgeExport} onPress={() => importNow().catch(() => toast(S.toasts.importFailed))} />
+            <ActionRow label={S.reminders.action} onPress={() => importReminders().catch(() => toast(S.reminders.failed))} />
             {restorable ? <ActionRow label={S.settingsCopy.restoreFromBeforeThe2} onPress={restoreNow} /> : null}
             <ActionRow danger label={S.settingsCopy.deleteEverything2} onPress={deleteNow} />
           </Group>

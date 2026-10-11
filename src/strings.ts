@@ -111,6 +111,16 @@ export const S = {
   dragCard: 'Hold and drag: up into Pinned to pin it, or onto a Space to add it there',
   dropToPin: 'Drag here to pin',
   busy: 'Busy',
+  reminders: {
+    action: 'Import a Reminders list',
+    pick: 'Which list?',
+    made: 'Imported from Reminders',
+    done: (name: string, n: number) => `${name}: ${n === 1 ? '1 reminder' : `${n} reminders`} in a new folder.`,
+    empty: (name: string) => `${name} has nothing open to bring in.`,
+    none: 'There are no Reminders lists on this phone.',
+    denied: 'Reminders access is off in iPhone Settings.',
+    failed: "Reminders couldn't be read just now. Nothing changed.",
+  },
   templates: {
     title: 'Start from a template',
     use: (name: string) => `New folder from ${name}`,

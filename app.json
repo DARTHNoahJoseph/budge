@@ -45,7 +45,8 @@
       [
         "expo-calendar",
         {
-          "calendarPermission": "Budge 2 shows your events beside your plans, read-only, only if you turn it on in Settings."
+          "calendarPermission": "Budge 2 shows your events beside your plans, read-only, only if you turn it on in Settings.",
+          "remindersPermission": "Budge 2 reads a Reminders list into a folder, only when you ask it to."
         }
       ]
     ],
