@@ -11,3 +11,6 @@
 | 7 | Pull down on Home → search, before typing | "Browse": a tile per Space with its open folders, then Today and Calendar; tap a Space → Home on that Space |
 | 8 | Set a folder with travel time to start soon; turn on a Focus | The leave-by heads-up may come through the Focus (Expo Go may not have Apple's time-sensitive permission; then it's an ordinary notification) |
 | 9 | VoiceOver: a Calendar month day, a folder card, the fan's background | Read as before (labels moved, not changed) |
+| 10 | Fold the first heading; in the second heading, type `/` → Text | The lines stay in view (the folded section opens) — an edit never hides what you could see |
+| 11 | A folded heading | No ≡ handle (unfold it to move it) |
+| 12 | Lock the phone and wait for a touch | A banner, no sound |

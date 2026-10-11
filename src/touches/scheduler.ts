@@ -13,7 +13,7 @@ Notifications.setNotificationHandler({
 });
 
 // The delivery is part of it, so touches scheduled before it existed are rescheduled with it.
-const sig = (t: Touch) => `${t.fireAt.getTime()}|${t.title}|${t.body}|${delivery(t.kind).interruptionLevel}`;
+const sig = (t: Touch) => `${t.fireAt.getTime()}|${t.title}|${t.body}|${delivery(t.kind).interruptionLevel}|silent`;
 
 export async function permission(): Promise<'granted' | 'denied' | 'undetermined'> {
   const p = await Notifications.getPermissionsAsync();
@@ -37,7 +37,7 @@ export async function reconcile(plan: Touch[]): Promise<void> {
   for (const [identifier, t] of want) {
     await Notifications.scheduleNotificationAsync({
       identifier,
-      content: { title: t.title, body: t.body, data: { sig: sig(t), kind: t.kind }, ...delivery(t.kind) },
+      content: { title: t.title, body: t.body, data: { sig: sig(t), kind: t.kind }, interruptionLevel: delivery(t.kind).interruptionLevel, sound: delivery(t.kind).sound },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: t.fireAt },
     });
   }

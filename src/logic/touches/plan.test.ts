@@ -97,7 +97,7 @@ test('the brief never comes before you wake: a late riser gets it at wake time',
   assert.equal(brief.fireAt.getHours() * 60 + brief.fireAt.getMinutes(), 8 * 60);
 });
 
-test('how each touch reaches you: a leave-by heads-up is time-sensitive (gets through Focus); the brief is ordinary; each kind is its own thread', () => {
-  assert.deepEqual(delivery('pre-departure'), { interruptionLevel: 'timeSensitive', threadIdentifier: 'b2:pre-departure' });
-  assert.deepEqual(delivery('morning-brief'), { interruptionLevel: 'active', threadIdentifier: 'b2:morning-brief' });
+test('how each touch reaches you: a leave-by heads-up is time-sensitive (gets through Focus); the brief is ordinary; never a sound', () => {
+  assert.deepEqual(delivery('pre-departure'), { interruptionLevel: 'timeSensitive', sound: false });
+  assert.deepEqual(delivery('morning-brief'), { interruptionLevel: 'active', sound: false });
 });

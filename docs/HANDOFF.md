@@ -8,12 +8,24 @@ product and rules as Budge; a separate app. Founder: Noah.
 
 ## Right now — read this first (2026-10-11)
 
-**Phases 1–5, polish 1, done-folder history, the introduction and backlogs 2–4 are all on `main`** (pushed).
-372 tests. Backlogs 2–4 (What's new 0.8.0) were built in a cloud session on 2026-10-11, so **they are not on the
+**Phases 1–5, polish 1, done-folder history, the introduction and backlogs 2–5 are all on `main`** (pushed).
+380 tests. Backlogs 2–5 (What's new 0.9.0) were built in a cloud session on 2026-10-11, so **they are not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
 `npm ci` (new module: `expo-local-authentication`), then restart the dev server (below). Run `npx expo-doctor` there
 too: the cloud session couldn't reach Expo's servers, so 2 of its 21 checks went unchecked (19 passed).
+
+Backlog 5, built (phone check: `docs/PHONE-CHECK-B5.md`; independently reviewed, Important findings fixed):
+- **Fold headings in a folder**: `src/logic/folder/fold.ts` (tested), kv `folds.v1` {folderId: headingIds}; a line
+  added or moved into a folded section unfolds it (`reveal`); any structural edit (kind change, move, delete) keeps
+  what was showing in view (`keepShown` / `toUnfold`); a folded heading has no drag handle (its section would stay behind).
+- **Touches**: a leave-by heads-up is `timeSensitive`, the brief `active`; **always silent** (`sound: false` — they
+  used to play the default sound when the app was closed). `delivery()` in `src/logic/touches/plan.ts`.
+  (expo-notifications 57 ignores `threadIdentifier`, so touches aren't threaded.)
+- **Search browse grid** (empty query): `src/logic/search/browse.ts` (tested), `app/search.tsx`.
+- **Strings**: toasts and accessibility labels moved to `S.toasts` / `S.a11y`. Still literal: Settings' section
+  titles and some onboarding copy.
+- Deferred minor: folds of a deleted folder are pruned on the next fold toggle, so undoing that delete loses its folds.
 
 Backlog 4, built (phone check: `docs/PHONE-CHECK-B4.md`; touches pins and Spaces, so independently reviewed — the
 one Important finding, a drop "back in place" moving a pin past hidden pins, is fixed with `movesPin`):

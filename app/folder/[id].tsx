@@ -10,7 +10,7 @@ import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { shallowEqual } from '../../src/data/memo';
 import { isBlankFolder, shortcut, slashQuery } from '../../src/logic/folder/blocksInput';
 import { dropTarget } from '../../src/logic/folder/reorder';
-import { foldedUnder, parseFolds, sectionOf, toggleFold as toggleFoldIn, visibleLines } from '../../src/logic/folder/fold';
+import { foldedUnder, parseFolds, sectionOf, toUnfold, toggleFold as toggleFoldIn, visibleLines } from '../../src/logic/folder/fold';
 import { SymbolView } from 'expo-symbols';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
@@ -100,6 +100,14 @@ export default function FolderScreen() {
   };
   const toggleFold = (headingId: string) =>
     writeFolds(toggleFoldIn(foldsNow(), id, headingId, linesNow().filter((x) => x.kind === 'heading').map((x) => x.id)));
+  /** Runs an edit that can change sections (a kind change, a move, a delete); whatever was showing stays showing. */
+  const keepShown = (edit: () => void) => {
+    const was = new Set(shownNow().map((x) => x.id));
+    edit();
+    const m = foldsNow();
+    const open = toUnfold(linesNow(), new Set(m[id] ?? []), was);
+    if (open.length) writeFolds({ ...m, [id]: (m[id] ?? []).filter((h) => !open.includes(h)) });
+  };
   /** A line that lands in a folded section (added, moved) unfolds it, so it never vanishes. */
   const reveal = (lineId: string) => {
     const h = sectionOf(linesNow(), lineId);
@@ -135,7 +143,9 @@ export default function FolderScreen() {
 
   useEffect(() => {
     const want = pendingFocus.current;
-    if (want && refs.current[want]) {
+    // A line that isn't shown can't take focus now — and mustn't grab it later, when its section opens.
+    if (want && !shown.some((x) => x.id === want)) pendingFocus.current = null;
+    else if (want && refs.current[want]) {
       refs.current[want]!.focus();
       pendingFocus.current = null;
     }
@@ -257,12 +267,12 @@ export default function FolderScreen() {
                   onFocus={() => setFocusId(b.id)}
                   onChange={(body) => {
                     const sc = shortcut(body);
-                    if (sc && b.kind === 'text') store.updateBlock(b.id, sc);
+                    if (sc && b.kind === 'text') keepShown(() => store.updateBlock(b.id, sc));
                     else store.updateBlock(b.id, { body });
                   }}
                   onToggle={() => store.updateBlock(b.id, { checked: !b.checked })}
                   fold={b.kind === 'heading' ? { folded: folded.has(b.id), count: foldedUnder(blocks, b.id), toggle: () => toggleFold(b.id) } : undefined}
-                  onDrag={{
+                  onDrag={b.kind === 'heading' && folded.has(b.id) ? undefined : {
                     start: () => {
                       haptic('light');
                       lastTarget.current = target(b.id, 0).from;
@@ -280,7 +290,7 @@ export default function FolderScreen() {
                       setDrag(null);
                       const t = target(b.id, dy);
                       if (t.from >= 0 && t.index !== t.from) {
-                        store.moveBlock(b.id, t.before);
+                        keepShown(() => store.moveBlock(b.id, t.before));
                         reveal(b.id);
                         haptic('medium');
                       }
@@ -291,7 +301,7 @@ export default function FolderScreen() {
                     // Looked up now, not when this row last rendered (rows are memoized).
                     const now = shownNow();
                     const prev = now[now.findIndex((x) => x.id === b.id) - 1];
-                    store.deleteBlock(b.id);
+                    keepShown(() => store.deleteBlock(b.id));
                     if (prev) pendingFocus.current = prev.id;
                   }}
                 />
@@ -299,7 +309,7 @@ export default function FolderScreen() {
                   <SlashMenu
                     query={q}
                     onPick={(kind) => {
-                      store.updateBlock(b.id, { kind, body: '' });
+                      keepShown(() => store.updateBlock(b.id, { kind, body: '' }));
                       pendingFocus.current = b.id;
                     }}
                   />
@@ -358,7 +368,7 @@ export default function FolderScreen() {
               key={k}
               accessibilityLabel={S.lineTools[k]}
               haptic="select"
-              onPress={() => focusId && store.updateBlock(focusId, { kind: k })}
+              onPress={() => focusId && keepShown(() => store.updateBlock(focusId, { kind: k }))}
               style={{ paddingHorizontal: SPACE.m }}
             >
               <Text variant="subhead" color="ink">{S.lineTools[k]}</Text>

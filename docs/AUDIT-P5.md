@@ -43,7 +43,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Apple — iOS and its own apps #23 | Photos: one continuous pinch between year, month and day | Q2 | **Built** | P3 · pinch Month ↔ Week ↔ Day |
 | Apple — iOS and its own apps #24 | Notes opens instantly with the cursor ready; no Save button | Q1 | **Built** | P2 · folder notes autosave |
 | Apple — iOS and its own apps #25 | Health explains exactly where data lives; on-device by default | Q9 | **Built** | P4 · "What Budge knows" page |
-| Apple — iOS and its own apps #26 | Notification summaries and Focus are respected | Q8 | **Built (backlog 5)** | Touches are few and computed; a leave-by heads-up is time-sensitive, the brief ordinary, each kind its own thread (time-sensitive needs the entitlement in a real build). |
+| Apple — iOS and its own apps #26 | Notification summaries and Focus are respected | Q8 | **Built (backlog 5)** | Touches are few and computed; a leave-by heads-up is time-sensitive, the brief ordinary, always silent (time-sensitive needs the entitlement in a real build). |
 | Apple — iOS and its own apps #27 | Permissions asked in context, after the reason is clear | Q7 | **Built** | P4 |
 | Apple — iOS and its own apps #28 | Settings are searchable, grouped, plain-spoken | Q3 | **Built** | P4 |
 | Apple — iOS and its own apps #29 | A consistent spacing grid and generous margins | Q3 | **Built** | P1 · spacing tokens |

@@ -62,3 +62,18 @@ export function toggleFold(m: Folds, folderId: string, headingId: string, liveHe
   else delete out[folderId];
   return out;
 }
+
+/**
+ * After an edit that changes the structure (a heading turned into text, a line or heading moved, a line deleted):
+ * the folded headings to open so every line that was showing still shows — an edit never hides what you could see.
+ */
+export function toUnfold(lines: Line[], folded: Set<string>, wasShown: Set<string>): string[] {
+  const shown = new Set(visibleLines(lines, folded).map((l) => l.id));
+  const out = new Set<string>();
+  for (const l of lines) {
+    if (!wasShown.has(l.id) || shown.has(l.id)) continue;
+    const h = sectionOf(lines, l.id);
+    if (h) out.add(h);
+  }
+  return [...out];
+}
