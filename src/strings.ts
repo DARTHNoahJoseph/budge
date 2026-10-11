@@ -103,6 +103,7 @@ export const S = {
   newUpdates: (n: number) => (n === 1 ? '1 new update' : `${n} new updates`),
   moveLine: 'Hold and drag to move this line',
   movePin: 'Hold and drag to move this pin',
+  dragPinsHint: 'Or Select, then drag ≡',
   lineTools: { text: 'Text', heading: 'Heading', check: 'Checklist', add: '+ Line', done: 'Done' },
   notDoneYet: 'Not done yet',
   markedDone: 'Marked done',

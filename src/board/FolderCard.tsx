@@ -122,7 +122,7 @@ export const FolderCard = memo(function FolderCard(props: CardProps) {
         <Link.MenuAction title={folder.pinned ? S.unpin : S.pin} icon={folder.pinned ? 'pin.slash' : 'pin'} onPress={actions.onPin} />
         {folder.pinned && actions.onMove ? (
           <Link.Menu title={S.moveTop} icon="arrow.up.and.down" displayInline>
-            <Link.MenuAction title={S.moveTop} icon="arrow.up.to.line" onPress={() => actions.onMove!('top')} />
+            <Link.MenuAction title={S.moveTop} subtitle={S.dragPinsHint} icon="arrow.up.to.line" onPress={() => actions.onMove!('top')} />
             <Link.MenuAction title={S.moveUp} icon="arrow.up" onPress={() => actions.onMove!('up')} />
             <Link.MenuAction title={S.moveDown} icon="arrow.down" onPress={() => actions.onMove!('down')} />
           </Link.Menu>

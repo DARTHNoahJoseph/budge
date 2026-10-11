@@ -21,6 +21,8 @@ export interface FanOption {
   label: string;
   /** The main choice (Done): filled when the fan is tapped open. */
   go?: boolean;
+  /** The gesture that does this without the fan (Linear's menus show their shortcut). */
+  hint?: string;
 }
 
 /** The choices a point offers right now — none when it can't be checked in. */
@@ -28,8 +30,8 @@ export function fanOptions(b: PlannerBlock): FanOption[] {
   if (!b.actionable) return [];
   if (b.status === 'pending') {
     const opts: FanOption[] = [
-      { id: 'done', label: 'Done ✓', go: true },
-      { id: 'missed', label: 'Not today' },
+      { id: 'done', label: 'Done ✓', go: true, hint: 'swipe →' },
+      { id: 'missed', label: 'Not today', hint: 'swipe ←' },
     ];
     // Only offer a move that can actually happen, named for where it goes.
     if (b.postpone)

@@ -5,10 +5,11 @@ import { RADIUS, SPACE } from '../design/space';
 import { Pressable, Text, useTheme } from '../ui';
 import { S } from '../strings';
 
-const ITEMS: { kind: BlockKind; symbol: string }[] = [
+/** Each kind, with what you can type at the start of a line instead (the menu teaches it, as Linear's do). */
+const ITEMS: { kind: BlockKind; symbol: string; typed?: string }[] = [
   { kind: 'text', symbol: 'text.alignleft' },
-  { kind: 'heading', symbol: 'textformat.size' },
-  { kind: 'check', symbol: 'checklist' },
+  { kind: 'heading', symbol: 'textformat.size', typed: '#' },
+  { kind: 'check', symbol: 'checklist', typed: '[]' },
 ];
 
 /** What "/" offers: the three kinds of line, filtered by what's typed after the slash. */
@@ -28,7 +29,8 @@ export function SlashMenu({ query, onPick }: { query: string; onPick: (k: BlockK
           style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m, paddingHorizontal: SPACE.m }}
         >
           <SymbolView name={i.symbol as never} size={18} tintColor={p.inkSoft} />
-          <Text variant="callout">{S.slash[i.kind]}</Text>
+          <Text variant="callout" style={{ flex: 1 }}>{S.slash[i.kind]}</Text>
+          {i.typed ? <Text variant="footnote" color="inkSoft" importantForAccessibility="no">{i.typed}</Text> : null}
         </Pressable>
       ))}
     </View>

@@ -27,7 +27,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Apple — iOS and its own apps #5 | Zoom transition from a card into its detail (iOS 18) | Q2 | **Built** | P2 · folder opens from its card |
 | Apple — iOS and its own apps #6 | Large titles collapse to inline as you scroll | Q3 | **Built** | Polish 1: the large title scrolls away and a compact title fades in at the top (pages, not sheets). |
 | Apple — iOS and its own apps #7 | A small haptic vocabulary: selection, light/medium impact, success, warning | Q2 | **Built** | P1 · `haptics` module with exactly these |
-| Apple — iOS and its own apps #8 | SF Symbols that match text weight; symbol effects (bounce, replace) | Q3 | **Partial** | SF Symbols everywhere; no symbol effects (bounce/replace) yet. |
+| Apple — iOS and its own apps #8 | SF Symbols that match text weight; symbol effects (bounce, replace) | Q3 | **Built (backlog 3)** | SF Symbols everywhere; a new pin, a point marked done and a Select tick bounce once (not with Reduce Motion). |
 | Apple — iOS and its own apps #9 | Dynamic Type at every size; layouts reflow instead of truncating | Q10 | **Built** | P1 · text system scales from the system setting |
 | Apple — iOS and its own apps #10 | VoiceOver labels, hints and custom actions on everything | Q10 | **Built** | P1 rule; P5 audit |
 | Apple — iOS and its own apps #11 | Reduce Motion swaps movement for crossfades | Q10 | **Built** | P1 · motion tokens read it |
@@ -48,7 +48,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Apple — iOS and its own apps #28 | Settings are searchable, grouped, plain-spoken | Q3 | **Built** | P4 |
 | Apple — iOS and its own apps #29 | A consistent spacing grid and generous margins | Q3 | **Built** | P1 · spacing tokens |
 | Apple — iOS and its own apps #30 | Type tuned per size (tracking, optical size) | Q3 | **Built** | P1 · type scale |
-| Apple — iOS and its own apps #31 | Tap the active tab (or status bar) to scroll to top | Q5 | **Gap** | The tab bar is gone (the orb replaced it); no tap-to-top yet. |
+| Apple — iOS and its own apps #31 | Tap the active tab (or status bar) to scroll to top | Q5 | **Built (backlog 3)** | Re-tap the current page in the orb's fan: Home/Today scroll to top, Calendar returns to today. |
 | Apple — iOS and its own apps #32 | The keyboard never covers what you're typing; accessory bar above it | Q4 | **Built** | Polish 1: keyboard never covers fields; a line toolbar above the keyboard (Text / Heading / Checklist / + Line / Done). |
 | Apple — iOS and its own apps #33 | The launch screen is the first frame, so launch feels instant | Q1 | **Built** | P1 · ground color + orb |
 | X / Twitter #1 | Pull-to-refresh (born in Tweetie): the action is part of the scroll | Q2 | **Built** | P2 · adapted: the pull opens search (data is local, nothing to refresh) |
@@ -61,7 +61,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | X / Twitter #8 | Threads visibly connect related posts | Q9 | **Built** | P3 · a folder shows its scheduled points as one line |
 | X / Twitter #9 | Media zooms from its thumbnail; swipe down dismisses | Q2 | **Built** | P2 · folders |
 | X / Twitter #10 | You control what you see (mute, block) | Q8 | **Built** | P4 · per-anchor touch controls |
-| X / Twitter #11 | Re-tap a tab to jump to top | Q5 | **Gap** | As Apple #31. |
+| X / Twitter #11 | Re-tap a tab to jump to top | Q5 | **Built (backlog 3)** | As Apple #31. |
 | X / Twitter #12 | Reply composer keeps the original visible above it | Q4 | **Built** | P2 · capture sheet over its context |
 | X / Twitter #13 | Search shows recents and suggestions instantly | Q1 | **Built in P5** | Search shows your recent searches when empty. |
 | X / Twitter #14 | Lists: curated sub-timelines | Q9 | **Built** | P2 · Spaces |
@@ -145,7 +145,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Linear #2 | Optimistic UI everywhere | Q1 | **Built** | P1 |
 | Linear #3 | Loads < 200 ms; view changes < 100 ms | Q1 | **Built** | P1 budgets; P5 measured |
 | Linear #4 | Command palette (⌘K) | Q5 | **Built** | P2 · search doubles as commands ("New space", "Go to Gym") |
-| Linear #5 | Menus show each action's shortcut | Q5 | **Gap** | Menus don't show their gesture yet. |
+| Linear #5 | Menus show each action's shortcut | Q5 | **Built (backlog 3)** | Today's fan shows swipe →/←; the / menu shows # and []; Move notes drag in Select. |
 | Linear #6 | One consistent context menu everywhere | Q5 | **Built** | P2 |
 | Linear #7 | Triage inbox for what arrived | Q8 | **Built** | P3 · Updates |
 | Linear #8 | Theme generated from a few colors (LCH) | Q3 | **Built** | P1 · tokens derived from the wordmark palette |
@@ -170,7 +170,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Linear #27 | Small, frequent releases | Q4 | **Built** | Process · phases |
 | Superhuman #1 | Every interaction under 100 ms (targets ~50 ms) | Q1 | **Built** | P1 budget |
 | Superhuman #2 | Onboarding is practice, not a demo | Q7 | **Built** | P4 · you make your first folder in onboarding |
-| Superhuman #3 | The command palette teaches shortcuts as you use it | Q5 | **Gap** | As Linear #5. |
+| Superhuman #3 | The command palette teaches shortcuts as you use it | Q5 | **Built (backlog 3)** | As Linear #5. |
 | Superhuman #4 | Inbox Zero: a calm image when you're done | Q8 | **Built** | P3 · "That's the day." |
 | Superhuman #5 | Split inbox | Q9 | **Built** | P2 · Spaces |
 | Superhuman #6 | Remind me / snooze | Q9 | **Built** | P3 · Not today / Tomorrow (ported) |
@@ -190,7 +190,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Airbnb #1 | Lottie: rich animation at image cost | Q2 | **Built** | P1 · Reanimated/Skia for the orb; no heavy assets |
 | Airbnb #2 | Shared-element transitions list → detail | Q2 | **Built** | P2 (with Apple #5) |
 | Airbnb #3 | One design language system, one component library | Q5 | **Built** | P1 · `src/ui/` components only |
-| Airbnb #4 | Wishlist heart animates | Q2 | **Gap** | Pinning doesn't animate. |
+| Airbnb #4 | Wishlist heart animates | Q2 | **Built (backlog 3)** | A new pin bounces in. |
 | Airbnb #5 | Moments at meaningful points (booking confirmed) | Q9 | **Partial** | The orb glides at the end of onboarding; no other arrival moment (by design: once, quiet). |
 | Airbnb #6 | Category bar with animated icons | Q3 | **Partial** | Spaces show color dots, not symbols. |
 | Airbnb #7 | Flexible-date search | Q6 | **Built** | P2 · natural language |
@@ -248,7 +248,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Spotify #2 | A persistent mini-player: what's playing, always | Q3 | **Built** | P3 · a "Next up" pill shows the next point |
 | Spotify #3 | Wrapped: a reflection people love | Q9 | **Deferred** | As Facebook #6. |
 | Spotify #4 | Daylist changes with time of day | Q9 | **Gap** | Home doesn't reorder by time of day. |
-| Spotify #5 | Colors pulled from the artwork | Q3 | **Partial** | A Space's name heads Home; its color doesn't tint the page. |
+| Spotify #5 | Colors pulled from the artwork | Q3 | **Built (backlog 3)** | A Space's name heads Home and its color washes softly into the page (contrast tested). |
 | Spotify #6 | Downloads offline | Q4 | **Built** | P1 |
 | Spotify #7 | Library filters as chips | Q9 | **Built** | P2 |
 | Spotify #8 | Swipe a row to queue | Q2 | **Built in P5** | Swipe actions on Today points. |

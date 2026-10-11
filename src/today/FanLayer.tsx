@@ -22,7 +22,8 @@ type Fan = {
 const FanContext = createContext<Fan | null>(null);
 export const useFan = () => useContext(FanContext)!;
 
-const sizeOf = (label: string) => ({ w: Math.max(88, label.length * 9 + 32), h: 40 });
+/** Room for the label, and for its gesture hint beside it (smaller type). */
+const sizeOf = (o: { label: string; hint?: string }) => ({ w: Math.max(88, o.label.length * 9 + 32 + (o.hint ? o.hint.length * 7 + SPACE.s : 0)), h: 40 });
 
 export function FanLayer({ children }: { children: ReactNode }) {
   const { p } = useTheme();
@@ -33,7 +34,7 @@ export function FanLayer({ children }: { children: ReactNode }) {
   const stateRef = useRef<Open | null>(null);
 
   const placement = useMemo(
-    () => (state ? placeFan(state.x, state.y, state.options.map((o) => sizeOf(o.label)), { w: screen.width, h: screen.height }) : null),
+    () => (state ? placeFan(state.x, state.y, state.options.map((o) => sizeOf(o)), { w: screen.width, h: screen.height }) : null),
     [state, screen.width, screen.height],
   );
   const placeRef = useRef(placement);
@@ -86,7 +87,7 @@ export function FanLayer({ children }: { children: ReactNode }) {
           <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} pointerEvents={state.held ? 'none' : 'auto'}>
             <RNPressable accessibilityLabel="Close" style={{ flex: 1 }} onPress={close} />
             {state.options.map((o, i) => {
-              const sz = sizeOf(o.label);
+              const sz = sizeOf(o);
               const it = placement.items[i];
               const on = hot === i;
               return (
@@ -113,7 +114,14 @@ export function FanLayer({ children }: { children: ReactNode }) {
                       paddingHorizontal: SPACE.m,
                     }}
                   >
-                    <Text variant="headline" color={o.go ? 'onAccent' : 'ink'} maxFontSizeMultiplier={1.3}>{o.label}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: SPACE.s }}>
+                      <Text variant="headline" color={o.go ? 'onAccent' : 'ink'} maxFontSizeMultiplier={1.3}>{o.label}</Text>
+                      {o.hint ? (
+                        <Text variant="caption" color={o.go ? 'onAccent' : 'inkSoft'} maxFontSizeMultiplier={1.3} importantForAccessibility="no">
+                          {o.hint}
+                        </Text>
+                      ) : null}
+                    </View>
                   </RNPressable>
                 </Animated.View>
               );

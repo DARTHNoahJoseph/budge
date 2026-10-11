@@ -97,3 +97,13 @@ test('a held finger picks the choice it moves toward; the middle cancels', () =>
   assert.equal(pickChoice(start, { x: 170, y: 330 }, items), 2, 'down and right: 4 o\'clock');
   assert.equal(pickChoice(start, { x: 60, y: 300 }, items), -1, 'away from all of them');
 });
+
+test('the fan shows the gesture for each choice that has one (Done: swipe right; Not today: swipe left)', () => {
+  assert.deepEqual(
+    fanOptions(pb()).map((o) => [o.id, o.hint ?? null]),
+    [['done', 'swipe →'], ['missed', 'swipe ←'], ['postpone', null]],
+  );
+  // A missed point's choices have no gesture.
+  const recovery = [{ id: 'tomorrow', label: 'x' }] as never;
+  assert.ok(fanOptions(pb({ status: 'missed', recovery })).every((o) => !o.hint));
+});

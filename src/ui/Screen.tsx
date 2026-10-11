@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
 import Animated, { interpolate, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming, Extrapolation } from 'react-native-reanimated';
 import { tintGround } from '../design/tint';
@@ -44,11 +44,14 @@ export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, rig
   const bgStyle = useAnimatedStyle(() => ({ backgroundColor: bg.value }));
   const safeTop = useSafeAreaInsets().top;
   const inner = useRef<ScrollView | null>(null);
-  const setRef = (r: ScrollView | null) => {
-    inner.current = r;
-    if (typeof ref === 'function') ref(r);
-    else if (ref) ref.current = r;
-  };
+  const setRef = useCallback(
+    (r: ScrollView | null) => {
+      inner.current = r;
+      if (typeof ref === 'function') ref(r);
+      else if (ref) ref.current = r;
+    },
+    [ref],
+  );
   // At rest at the top, the offset is minus the safe area (automatic insets).
   useEffect(() => (retapKey ? retap.on(retapKey, () => inner.current?.scrollTo({ y: -safeTop, animated: true })) : undefined), [retapKey, safeTop]);
   const y = useSharedValue(0);
