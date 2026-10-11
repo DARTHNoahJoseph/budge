@@ -21,7 +21,7 @@ export function ParsedPreview({ schedule, spaces, removable = [], onRemoveSpace,
         {schedule ? (
           <Pressable
             accessibilityLabel={`${describeSchedule(schedule, localDateKey())}. ${S.ignore}`}
-            accessibilityHint="Keeps your words as they are, with no date"
+            accessibilityHint={S.a11y.keepWordsHint}
             onPress={onIgnoreSchedule}
             style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.xs, backgroundColor: p.surfaceSunken, borderRadius: RADIUS.l, paddingHorizontal: SPACE.m, minHeight: 32 }}
           >

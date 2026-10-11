@@ -28,13 +28,14 @@ import { ask } from '../src/touches/scheduler';
 import { Chip, Pressable, Text, useTextStyle, useTheme } from '../src/ui';
 import { haptic } from '../src/design/haptics';
 import { PAGE_MARGIN, RADIUS, SPACE } from '../src/design/space';
+import { S } from '../src/strings';
 
 const ORB = 120;
 
 function Dots({ at, of }: { at: number; of: number }) {
   const { p } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', gap: 6, justifyContent: 'center' }} accessibilityLabel={`Step ${at + 1} of ${of}`}>
+    <View style={{ flexDirection: 'row', gap: 6, justifyContent: 'center' }} accessibilityLabel={S.a11y.step(at + 1, of)}>
       {Array.from({ length: of }, (_, i) => (
         <View key={i} style={{ width: i === at ? 18 : 6, height: 6, borderRadius: 3, backgroundColor: i === at ? p.ink : p.line }} />
       ))}
@@ -144,7 +145,7 @@ function CheckinLesson({ title, onDone }: { title: string; onDone: () => void })
       {status !== 'pending' ? (
         <>
           <Text>That's all Budge keeps: what happened. No scores, no streaks — and "Not today" is a decision, not a miss.</Text>
-          <Pressable accessibilityLabel="Next" onPress={onDone} style={{ alignSelf: 'flex-start' }}>
+          <Pressable accessibilityLabel={S.a11y.next} onPress={onDone} style={{ alignSelf: 'flex-start' }}>
             <Text variant="headline" color="accentBright">Next</Text>
           </Pressable>
         </>
@@ -257,7 +258,7 @@ function Intro() {
               submitBehavior="submit"
               returnKeyType="done"
               onSubmitEditing={makeIdea}
-              accessibilityLabel="Your first idea"
+              accessibilityLabel={S.a11y.firstIdea}
               style={{ ...big, color: p.ink, minHeight: 64, backgroundColor: p.surface, borderRadius: RADIUS.m, padding: SPACE.m }}
             />
             <ParsedPreview schedule={parsed.schedule} spaces={[]} />
@@ -278,7 +279,7 @@ function Intro() {
               placeholderTextColor={p.inkFaint}
               returnKeyType="done"
               onSubmitEditing={() => makeSpace(spaceName, SPACE_SUGGESTIONS[0].color)}
-              accessibilityLabel="Name a space"
+              accessibilityLabel={S.a11y.nameSpace}
               style={{ ...big, color: p.ink, minHeight: 52, backgroundColor: p.surface, borderRadius: RADIUS.m, paddingHorizontal: SPACE.m }}
             />
           </>
@@ -300,7 +301,7 @@ function Intro() {
                 <Text color="inkSoft">A short brief on mornings with something on, and a nudge before you need to leave. Nothing on the other days.</Text>
                 <View style={{ flexDirection: 'row', gap: SPACE.m }}>
                   <Pressable
-                    accessibilityLabel="Yes, please"
+                    accessibilityLabel={S.a11y.yesPlease}
                     onPress={async () => {
                       try {
                         store.setKv('touches.asked', (await ask()) ? 'granted' : 'denied');
@@ -312,7 +313,7 @@ function Intro() {
                   >
                     <Text variant="headline" color="accentBright">Yes, please</Text>
                   </Pressable>
-                  <Pressable accessibilityLabel="Not now" onPress={() => store.setKv('touches.asked', 'later')} style={{ paddingHorizontal: SPACE.m }}>
+                  <Pressable accessibilityLabel={S.a11y.notNow} onPress={() => store.setKv('touches.asked', 'later')} style={{ paddingHorizontal: SPACE.m }}>
                     <Text variant="headline" color="inkSoft">Not now</Text>
                   </Pressable>
                 </View>

@@ -64,7 +64,7 @@ export default function Spaces() {
                 accessibilityLabel={`${S.spaceName}, ${sp.name}`}
                 style={input}
               />
-              <Pressable accessibilityLabel={`More for ${sp.name}`} onPress={() => more(i)} style={{ width: 44, alignItems: 'center' }}>
+              <Pressable accessibilityLabel={S.a11y.moreFor(sp.name)} onPress={() => more(i)} style={{ width: 44, alignItems: 'center' }}>
                 <SymbolView name="ellipsis.circle" size={20} tintColor={p.inkSoft} />
               </Pressable>
             </View>

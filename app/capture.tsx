@@ -87,7 +87,7 @@ export default function Capture() {
         placeholder={S.capturePlaceholder}
         placeholderTextColor={p.inkFaint}
         accessibilityLabel={S.captureTitle}
-        accessibilityHint="Add a day or time like tomorrow 5pm, or @ and a space"
+        accessibilityHint={S.a11y.captureHint}
         style={{ ...bodyStyle, color: p.ink, minHeight: 96 }}
       />
       {suggestions.length ? (

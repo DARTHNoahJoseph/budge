@@ -43,7 +43,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Apple — iOS and its own apps #23 | Photos: one continuous pinch between year, month and day | Q2 | **Built** | P3 · pinch Month ↔ Week ↔ Day |
 | Apple — iOS and its own apps #24 | Notes opens instantly with the cursor ready; no Save button | Q1 | **Built** | P2 · folder notes autosave |
 | Apple — iOS and its own apps #25 | Health explains exactly where data lives; on-device by default | Q9 | **Built** | P4 · "What Budge knows" page |
-| Apple — iOS and its own apps #26 | Notification summaries and Focus are respected | Q8 | **Partial** | Touches are few and computed; iOS interruption levels not set yet. |
+| Apple — iOS and its own apps #26 | Notification summaries and Focus are respected | Q8 | **Built (backlog 5)** | Touches are few and computed; a leave-by heads-up is time-sensitive, the brief ordinary, each kind its own thread (time-sensitive needs the entitlement in a real build). |
 | Apple — iOS and its own apps #27 | Permissions asked in context, after the reason is clear | Q7 | **Built** | P4 |
 | Apple — iOS and its own apps #28 | Settings are searchable, grouped, plain-spoken | Q3 | **Built** | P4 |
 | Apple — iOS and its own apps #29 | A consistent spacing grid and generous margins | Q3 | **Built** | P1 · spacing tokens |
@@ -208,7 +208,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Airbnb #19 | Illustrated empty states | Q7 | **Built** | P2 |
 | Airbnb #20 | Haptics on date selection | Q2 | **Built** | P3 |
 | Airbnb #21 | Copy is short and kind | Q8 | **Built** | P1 · voice rules carried over |
-| Airbnb #22 | Strings ready for every language | Q10 | **Partial** | Most copy in strings.ts; some accessibility labels and toasts are literals. |
+| Airbnb #22 | Strings ready for every language | Q10 | **Partial** | Toasts and accessibility labels now in strings.ts (backlog 5); Settings' section titles and some onboarding copy are still literals. |
 | Airbnb #23 | Map and list stay in sync | Q5 | **Built** | P3 · Week and Day share one selection |
 | Headspace #1 | Every element serves one feeling (calm) | Q8 | **Built** | P1 · tone check on every screen |
 | Headspace #2 | Soft palette, rounded forms | Q3 | **Built** | P1 |
@@ -259,7 +259,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Spotify #13 | Long-press preview | Q5 | **Built** | P2 |
 | Spotify #14 | Bold dark aesthetic | Q10 | **Built** | P1 |
 | Spotify #15 | Podcast resume position | Q4 | **Built** | P2 |
-| Spotify #19 | Search browse grid | Q3 | **Gap** | Empty search shows recents, not a browse grid. |
+| Spotify #19 | Search browse grid | Q3 | **Built (backlog 5)** | Empty search shows recents and a browse grid: each Space (open folders), Today, Calendar. |
 | Spotify #20 | Queue reorder by drag | Q2 | **Built (backlog 4)** | Lines and pins drag to reorder; other folders drag into Pinned or onto a Space. |
 | Spotify #21 | Car-mode-style large targets when needed | Q10 | **Built** | 44 pt targets. |
 | Spotify #23 | Clear, simple structure (three tabs) | Q3 | **Built** | Changed by the founder: the orb fan replaces the tab bar. |
@@ -274,7 +274,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Notion #9 | Quick find with recents | Q1 | **Built in P5** | Recent searches. |
 | Notion #10 | Deep undo history | Q4 | **Built** | P1 · undo log |
 | Notion #11 | Empty page offers next steps | Q7 | **Built** | P2 |
-| Notion #12 | Toggles collapse sections | Q3 | **Gap** | No collapsible sections in folders. |
+| Notion #12 | Toggles collapse sections | Q3 | **Built (backlog 5)** | A heading's chevron folds the lines under it (kept per folder). |
 | Notion #13 | Block toolbar above the keyboard | Q6 | **Built** | Polish 1: the line toolbar above the keyboard. |
 | Notion #14 | Page font choice (Default / Serif / Mono) | Q9 | **Built** | P4 · typeface (ported) |
 | Notion #15 | Small text / full width | Q10 | **Built** | P4 · text size (ported) |

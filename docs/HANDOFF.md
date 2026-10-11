@@ -52,7 +52,7 @@ cover anyway).
 from outside: `curl -s -H "expo-platform: ios" https://ismysdu-darthdaddy-8082.exp.direct/` returns the manifest.
 Expo project: **@darthdaddy/budge-2** (founder opens it from Expo Go → Development servers).
 
-**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`) — he's said
+**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`, `docs/PHONE-CHECK-B5.md`) — he's said
 "looks good / move forward" throughout; nothing outstanding reported.
 
 **How we've worked (keep doing it):** founder says "go / move forward" → plan briefly → build test-first →
@@ -60,7 +60,7 @@ all four checks → fresh independent review (opus subagent) for anything touchi
 Minors to a "deferred" list in the ledger) → merge to `main` → make sure the phone gets it (bundle via the tunnel) →
 plain-words summary. Ledgers: `.superpowers/sdd/*` (git-ignored, in the main checkout).
 
-**Backlog next:** `docs/AUDIT-P5.md` — 14 Partial / 7 Gap rows left. The agreed-next list is done; pick from the remaining rows. Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
+**Backlog next:** `docs/AUDIT-P5.md` — 13 Partial / 5 Gap rows left. The agreed-next list is done; pick from the remaining rows. Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
 first: cost), Sign in with Apple, a development build (widgets, Live Activities, share extension), TestFlight (needs the
 Apple Developer account), the founder's character art, the three-month reflection (needs folder history).
 

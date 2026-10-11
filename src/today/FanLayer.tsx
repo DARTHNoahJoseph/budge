@@ -10,6 +10,7 @@ import { placeFan, pickChoice, type FanOption } from '../logic/today/fan';
 import { haptic } from '../design/haptics';
 import { RADIUS, SPACE } from '../design/space';
 import { Text, useTheme } from '../ui';
+import { S } from '../strings';
 
 type Open = { x: number; y: number; options: FanOption[]; onPick: (id: string) => void; held: boolean };
 type Fan = {
@@ -85,7 +86,7 @@ export function FanLayer({ children }: { children: ReactNode }) {
         {children}
         {state && placement ? (
           <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} pointerEvents={state.held ? 'none' : 'auto'}>
-            <RNPressable accessibilityLabel="Close" style={{ flex: 1 }} onPress={close} />
+            <RNPressable accessibilityLabel={S.a11y.close} style={{ flex: 1 }} onPress={close} />
             {state.options.map((o, i) => {
               const sz = sizeOf(o);
               const it = placement.items[i];

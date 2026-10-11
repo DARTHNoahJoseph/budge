@@ -12,6 +12,7 @@ import { haptic } from '../design/haptics';
 import { RADIUS, SPACE } from '../design/space';
 import { Pressable, Text, useTheme } from '../ui';
 import type { CalBlock } from './data';
+import { S } from '../strings';
 
 const GUTTER = 52;
 
@@ -114,7 +115,7 @@ export function DayView({
                 </View>
                 {b.resizable && onResize ? (
                   <GestureDetector gesture={edge}>
-                    <View accessibilityLabel={`Change how long ${b.title} is`} style={{ position: 'absolute', left: 0, right: 0, bottom: -6, height: 16, alignItems: 'center', justifyContent: 'center' }}>
+                    <View accessibilityLabel={S.a11y.resize(b.title)} style={{ position: 'absolute', left: 0, right: 0, bottom: -6, height: 16, alignItems: 'center', justifyContent: 'center' }}>
                       <View style={{ width: 22, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.7)' }} />
                     </View>
                   </GestureDetector>

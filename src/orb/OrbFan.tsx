@@ -169,7 +169,7 @@ export function OrbFan({ orb, size, screen, onClose, finger = null, release = 0 
 
   return (
     <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
-      <RNPressable accessibilityLabel="Close menu" style={{ flex: 1 }} onPress={tuck} />
+      <RNPressable accessibilityLabel={S.a11y.closeMenu} style={{ flex: 1 }} onPress={tuck} />
       {buttons.map((b, i) => (
         <Item key={`${ring}:${b.key}`} b={b} at={spots[i]} from={orb} progress={progress[i]} lit={i === lit} />
       ))}

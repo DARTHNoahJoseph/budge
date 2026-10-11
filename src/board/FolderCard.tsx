@@ -120,7 +120,7 @@ export const FolderCard = memo(function FolderCard(props: CardProps) {
   return (
     <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }} asChild>
       <Link.Trigger withAppleZoom>
-        <Pressable accessibilityLabel={label} accessibilityHint="Opens the folder. Hold for more.">
+        <Pressable accessibilityLabel={label} accessibilityHint={S.a11y.openFolderHint}>
           <Body {...props} />
         </Pressable>
       </Link.Trigger>

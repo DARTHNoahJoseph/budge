@@ -109,7 +109,7 @@ export default function Settings() {
       store.setKv('touches.asked', ok ? 'granted' : 'denied');
       if (ok) haptic('success');
     } catch {
-      toast("Couldn't ask for notifications just now.");
+      toast(S.toasts.askFailed);
     }
   }
 
@@ -143,7 +143,7 @@ export default function Settings() {
     try {
       parsed = JSON.parse(await new File(pick.assets[0].uri).text());
     } catch {
-      return toast("That file isn't a Budge 2 export.");
+      return toast(S.toasts.notAnExport);
     }
     const problem = checkImport(parsed);
     if (problem) return toast(problem);
@@ -152,7 +152,7 @@ export default function Settings() {
     const r = store.importAll(parsed);
     if (r.ok) {
       haptic('success');
-      toast('Imported. What was here before is kept — Your data → Restore brings it back.');
+      toast(S.toasts.imported);
     } else toast(r.reason);
   }
 
@@ -168,10 +168,10 @@ export default function Settings() {
             const r = store.importAll(JSON.parse(await latest.text()));
             if (r.ok) {
               haptic('success');
-              toast('Restored.');
+              toast(S.toasts.restored);
             } else toast(r.reason);
           } catch {
-            toast("That copy couldn't be read. Nothing was changed.");
+            toast(S.toasts.copyUnreadable);
           }
         },
       },
@@ -196,7 +196,7 @@ export default function Settings() {
                 // the data itself is gone; leftover copies are best effort
               }
               haptic('warning');
-              toast('Everything is deleted.');
+              toast(S.toasts.deletedEverything);
             }
           },
         },
@@ -212,9 +212,9 @@ export default function Settings() {
           <TextInput
             value={q}
             onChangeText={setQ}
-            placeholder="Search settings"
+            placeholder={S.a11y.searchSettings}
             placeholderTextColor={p.inkFaint}
-            accessibilityLabel="Search settings"
+            accessibilityLabel={S.a11y.searchSettings}
             style={{ flex: 1, minHeight: 44, fontFamily: FONTS.ui, fontSize: TYPE.body.size, color: p.ink }}
           />
         </View>
@@ -269,7 +269,7 @@ export default function Settings() {
                 step={4}
                 value={orb.size}
                 minimumTrackTintColor={p.accentBright}
-                accessibilityLabel="Orb size"
+                accessibilityLabel={S.a11y.orbSize}
                 onValueChange={(v) => {
                   if ((orbSize < ORB_DEFAULT) !== (v < ORB_DEFAULT) || v === ORB_DEFAULT) haptic('select');
                   setOrbSize(v);
@@ -329,9 +329,9 @@ export default function Settings() {
 
         {show('data export import delete backup') ? (
           <Group title="Your data">
-            <ActionRow first label="Export everything" onPress={() => exportNow().catch(() => toast("That export didn't work. Nothing changed."))} />
-            <ActionRow label={S.exportMarkdown} onPress={() => exportMarkdownNow().catch(() => toast("That export didn't work. Nothing changed."))} />
-            <ActionRow label="Import a Budge 2 export" onPress={() => importNow().catch(() => toast("That import didn't work. Nothing changed."))} />
+            <ActionRow first label="Export everything" onPress={() => exportNow().catch(() => toast(S.toasts.exportFailed))} />
+            <ActionRow label={S.exportMarkdown} onPress={() => exportMarkdownNow().catch(() => toast(S.toasts.exportFailed))} />
+            <ActionRow label="Import a Budge 2 export" onPress={() => importNow().catch(() => toast(S.toasts.importFailed))} />
             {restorable ? <ActionRow label="Restore from before the last import" onPress={restoreNow} /> : null}
             <ActionRow danger label="Delete everything" onPress={deleteNow} />
           </Group>

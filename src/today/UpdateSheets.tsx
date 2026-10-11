@@ -35,12 +35,12 @@ export function UpdateSheets({ updates, onDismiss }: { updates: TodayUpdate[]; o
         </Pressable>
       </View>
       <View style={{ flexDirection: 'row' }}>
-        <Pressable accessibilityLabel="Previous update" onPress={() => step(-1)} style={{ flex: 1 }}>
+        <Pressable accessibilityLabel={S.a11y.prevUpdate} onPress={() => step(-1)} style={{ flex: 1 }}>
           <Text variant="headline">{u.title}</Text>
           <Text variant="callout" color="inkSoft" style={{ marginTop: 2 }}>{u.description}</Text>
         </Pressable>
         {updates.length > 1 ? (
-          <Pressable accessibilityLabel="Next update" onPress={() => step(1)} style={{ width: 56, alignItems: 'flex-end' }}>
+          <Pressable accessibilityLabel={S.a11y.nextUpdate} onPress={() => step(1)} style={{ width: 56, alignItems: 'flex-end' }}>
             <SymbolView name="chevron.right" size={16} tintColor={p.inkFaint} />
           </Pressable>
         ) : null}

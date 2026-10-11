@@ -7,6 +7,7 @@ import { haptic } from '../design/haptics';
 import { SPACE } from '../design/space';
 import { Pressable, Text, useTheme } from '../ui';
 import type { CalBlock } from './data';
+import { S } from '../strings';
 
 const LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const ROW = 64;
@@ -61,7 +62,7 @@ export function MonthView({
                 return (
                   <Pressable
                     key={d}
-                    accessibilityLabel={`${new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}, ${(byDay[d] ?? []).length} things`}
+                    accessibilityLabel={`${new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}, ${S.a11y.things((byDay[d] ?? []).length)}`}
                     onPress={() => onPick(d)}
                     style={{ width: col, alignItems: 'center', justifyContent: 'flex-start', paddingTop: SPACE.xs }}
                   >
