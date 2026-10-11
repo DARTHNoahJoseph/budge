@@ -6,6 +6,7 @@ import { SymbolView } from 'expo-symbols';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { search, type Hit } from '../src/logic/board/search';
 import { pushRecent } from '../src/logic/search/recent';
+import { browseTiles, type Tile } from '../src/logic/search/browse';
 import { Pressable, Text, ToastHost, useTheme } from '../src/ui';
 import { haptic } from '../src/design/haptics';
 import { FONTS, TYPE } from '../src/design/type';
@@ -22,6 +23,8 @@ export default function Search() {
   const folders = useStoreState((s) => s.folders);
   const blocks = useStoreState((s) => s.blocks);
   const spaces = useStoreState((s) => s.spaces);
+  const folderSpaces = useStoreState((s) => s.folderSpaces);
+  const tiles = useMemo(() => browseTiles({ spaces, folders, folderSpaces }), [spaces, folders, folderSpaces]);
   const [q, setQ] = useState('');
   const recentRaw = useStoreState((s) => s.kv['search.recent']);
   const recent = useMemo(() => {
@@ -51,6 +54,18 @@ export default function Search() {
     }
   }
 
+  function browse(t: Tile) {
+    haptic('light');
+    if (t.kind === 'space') {
+      store.setKv('home.space', t.id);
+      router.back();
+      router.navigate('/');
+    } else {
+      router.back();
+      router.navigate(t.id === 'today' ? '/today' : '/calendar');
+    }
+  }
+
   return (
     <View style={{ flex: 1, backgroundColor: p.ground }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s, padding: PAGE_MARGIN, paddingBottom: SPACE.m }}>
@@ -64,7 +79,7 @@ export default function Search() {
             placeholderTextColor={p.inkFaint}
             returnKeyType="go"
             onSubmitEditing={() => hits[0] && open(hits[0])}
-            accessibilityLabel="Search"
+            accessibilityLabel={S.search}
             style={{ flex: 1, minHeight: 44, fontFamily: FONTS.ui, fontSize: TYPE.body.size, color: p.ink }}
           />
         </View>
@@ -78,11 +93,34 @@ export default function Search() {
           <View style={{ gap: 2 }}>
             <Text variant="footnote" color="inkSoft" style={{ marginBottom: SPACE.xs }}>{S.recentSearches.toUpperCase()}</Text>
             {recent.map((r) => (
-              <Pressable key={r} accessibilityLabel={`Search ${r}`} onPress={() => setQ(r)} style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
+              <Pressable key={r} accessibilityLabel={S.searchFor(r)} onPress={() => setQ(r)} style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
                 <SymbolView name="clock.arrow.circlepath" size={16} tintColor={p.inkFaint} />
                 <Text>{r}</Text>
               </Pressable>
             ))}
+          </View>
+        ) : null}
+        {!q.trim() ? (
+          <View style={{ gap: SPACE.xs }}>
+            <Text variant="footnote" color="inkSoft" style={{ marginBottom: SPACE.xs }}>{S.browse.toUpperCase()}</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.s }}>
+              {tiles.map((t) => (
+                <View key={`${t.kind}:${t.id}`} style={{ width: '48.5%' }}>
+                <Pressable
+                  accessibilityLabel={t.kind === 'space' ? `${t.title}, ${S.folderCount(t.count)}` : t.title}
+                  onPress={() => browse(t)}
+                  style={{
+                    minHeight: 72, backgroundColor: p.surface, borderRadius: RADIUS.m, padding: SPACE.m,
+                    justifyContent: 'space-between', borderLeftWidth: t.kind === 'space' ? 4 : 0, borderLeftColor: t.kind === 'space' ? t.color : undefined,
+                  }}
+                >
+                  {t.kind === 'page' ? <SymbolView name={t.symbol as never} size={20} tintColor={p.accentBright} /> : null}
+                  <Text variant="headline" numberOfLines={1}>{t.title}</Text>
+                  {t.kind === 'space' ? <Text variant="footnote" color="inkSoft">{S.folderCount(t.count)}</Text> : null}
+                </Pressable>
+                </View>
+              ))}
+            </View>
           </View>
         ) : null}
         {ORDER.map((kind) => {
