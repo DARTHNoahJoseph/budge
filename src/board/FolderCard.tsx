@@ -70,7 +70,7 @@ type CardProps = {
   selectMode: boolean; selected: boolean; onToggle: () => void; actions: CardActions; onDrag?: CardDrag;
 };
 
-function Handle({ onDrag, onMove }: { onDrag: CardDrag; onMove?: CardActions['onMove'] }) {
+function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActions['onMove']; onPin?: () => void }) {
   const { p } = useTheme();
   return (
     <GestureDetector
@@ -84,8 +84,13 @@ function Handle({ onDrag, onMove }: { onDrag: CardDrag; onMove?: CardActions['on
       <View
         accessible
         accessibilityLabel={onMove ? S.movePin : S.dragCard}
-        accessibilityActions={onMove ? [{ name: 'up', label: S.moveUp }, { name: 'down', label: S.moveDown }] : undefined}
-        onAccessibilityAction={(e) => onMove?.(e.nativeEvent.actionName === 'up' ? 'up' : 'down')}
+        // VoiceOver can't drag: a pin moves up or down; anything else can be pinned (Spaces are in the Select bar).
+        accessibilityActions={onMove ? [{ name: 'up', label: S.moveUp }, { name: 'down', label: S.moveDown }] : onPin ? [{ name: 'pin', label: S.pin }] : undefined}
+        onAccessibilityAction={(e) => {
+          const a = e.nativeEvent.actionName;
+          if (a === 'pin') onPin?.();
+          else onMove?.(a === 'up' ? 'up' : 'down');
+        }}
         style={{ width: 36, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' }}
       >
         <SymbolView name="line.3.horizontal" size={17} tintColor={p.inkFaint} />
@@ -108,7 +113,7 @@ export const FolderCard = memo(function FolderCard(props: CardProps) {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: -SPACE.s }}>
         {toggle}
-        <Handle onDrag={props.onDrag} onMove={actions.onMove} />
+        <Handle onDrag={props.onDrag} onMove={actions.onMove} onPin={folder.pinned ? undefined : actions.onPin} />
       </View>
     );
   }

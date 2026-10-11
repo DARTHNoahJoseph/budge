@@ -28,3 +28,13 @@ export function homeDrop(i: {
   }
   return { kind: 'none' };
 }
+
+/**
+ * Whether dropping `id` before `before` changes anything, judged among the pins shown (pins hidden by a Space, or
+ * done, sit between them in the saved order — the store alone can't tell a drop "back in place" from a move).
+ */
+export function movesPin(shown: string[], id: string, before: string | null): boolean {
+  const i = shown.indexOf(id);
+  if (i < 0) return true;
+  return (shown[i + 1] ?? null) !== before;
+}

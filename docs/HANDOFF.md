@@ -8,12 +8,20 @@ product and rules as Budge; a separate app. Founder: Noah.
 
 ## Right now — read this first (2026-10-11)
 
-**Phases 1–5, polish 1, done-folder history, the introduction, backlog 2 and backlog 3 are all on `main`** (pushed).
-365 tests. Backlogs 2 and 3 (What's new 0.7.0) were built in a cloud session on 2026-10-11, so **they are not on the
+**Phases 1–5, polish 1, done-folder history, the introduction and backlogs 2–4 are all on `main`** (pushed).
+372 tests. Backlogs 2–4 (What's new 0.8.0) were built in a cloud session on 2026-10-11, so **they are not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
 `npm ci` (new module: `expo-local-authentication`), then restart the dev server (below). Run `npx expo-doctor` there
 too: the cloud session couldn't reach Expo's servers, so 2 of its 21 checks went unchecked (19 passed).
+
+Backlog 4, built (phone check: `docs/PHONE-CHECK-B4.md`; touches pins and Spaces, so independently reviewed — the
+one Important finding, a drop "back in place" moving a pin past hidden pins, is fixed with `movesPin`):
+Home → Select → every card has ≡: drag it up into Pinned (pins it there; a dashed "Drag here to pin" box when there
+are no pins) or onto a Space chip (adds it, Undo toast). `homeDrop` / `movesPin` (`src/logic/board/homeDrop.ts`,
+tested), `store.pinAt` (tested), `app/(tabs)/index.tsx` (measures with `measureInWindow` at drag start, pins again
+at drop), `SpaceBar` chip refs + `Chip` `hot`. The founder's two questions were answered by default ("move forward"):
+no hand-set order for unpinned folders (most recent stays); Home by time of day ruled out (audit: Deferred).
 
 Backlog 3, built (phone check: `docs/PHONE-CHECK-B3.md`; UI only, no data — no independent review needed):
 
@@ -23,10 +31,6 @@ Backlog 3, built (phone check: `docs/PHONE-CHECK-B3.md`; UI only, no data — no
 | Symbol effects: a new pin bounces in, a point marked done, a Select tick — once, never on load, never with Reduce Motion | `src/ui/Sym.tsx`, `justPinned` in `src/logic/app/recent.ts` (tested), `FolderCard`, `PointRow` |
 | A Space's color washes into Home's page (8%, crossfade; true black stays black) | `src/design/tint.ts` (contrast tested on every theme × color), `Screen` `tint` |
 | Menus show their gesture: Today's fan "swipe →/←", the `/` menu `#` and `[]`, Move → "Or Select, then drag ≡" | `fanOptions` hint (tested), `src/today/FanLayer.tsx`, `src/folder/SlashMenu.tsx`, `FolderCard` |
-
-Left from the "agreed next" list, needing the founder's call: drag *unpinned* folders on Home (they sort by last
-touched — dragging needs a manual order, or drag-to-pin / drag-onto-a-Space), and Home by time of day (would fight
-"most recent").
 
 Backlog 2, built (phone check: `docs/PHONE-CHECK-B2.md`):
 
@@ -48,7 +52,7 @@ cover anyway).
 from outside: `curl -s -H "expo-platform: ios" https://ismysdu-darthdaddy-8082.exp.direct/` returns the manifest.
 Expo project: **@darthdaddy/budge-2** (founder opens it from Expo Go → Development servers).
 
-**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`) — he's said
+**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`) — he's said
 "looks good / move forward" throughout; nothing outstanding reported.
 
 **How we've worked (keep doing it):** founder says "go / move forward" → plan briefly → build test-first →
@@ -56,8 +60,7 @@ all four checks → fresh independent review (opus subagent) for anything touchi
 Minors to a "deferred" list in the ledger) → merge to `main` → make sure the phone gets it (bundle via the tunnel) →
 plain-words summary. Ledgers: `.superpowers/sdd/*` (git-ignored, in the main checkout).
 
-**Backlog next:** `docs/AUDIT-P5.md` — 14 Partial / 7 Gap rows left. Most agreed-on next: drag folders on
-Home (beyond pins) and Home by time of day — both need the founder's call (above). Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
+**Backlog next:** `docs/AUDIT-P5.md` — 14 Partial / 7 Gap rows left. The agreed-next list is done; pick from the remaining rows. Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
 first: cost), Sign in with Apple, a development build (widgets, Live Activities, share extension), TestFlight (needs the
 Apple Developer account), the founder's character art, the three-month reflection (needs folder history).
 

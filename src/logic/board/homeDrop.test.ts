@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { homeDrop } from './homeDrop';
+import { homeDrop, movesPin } from './homeDrop';
 
 // Window coordinates. Space chips in a row at y 100–136; pins a, b, c (80 tall, 8 apart) from y 200; Recent from 460.
 const chips = [
@@ -39,4 +39,14 @@ test('anywhere else: nothing (the card goes back)', () => {
   assert.deepEqual(homeDrop({ ...base, id: 'x', finger: { x: 100, y: 600 } }), { kind: 'none' });
   assert.deepEqual(homeDrop({ ...base, id: 'x', finger: { x: 20, y: 150 } }), { kind: 'none' });
   assert.deepEqual(homeDrop({ chips: [], pins: [], pinZone: null, id: 'x', finger: { x: 100, y: 200 } }), { kind: 'none' });
+});
+
+test('a pin dropped back where it was (among the pins shown) changes nothing, even with hidden pins between', () => {
+  // Shown: a, c (b is hidden by a Space, or done). Dropping a before c is where it already is.
+  assert.equal(movesPin(['a', 'c'], 'a', 'c'), false);
+  assert.equal(movesPin(['a', 'c'], 'c', null), false);
+  assert.equal(movesPin(['a', 'c'], 'c', 'a'), true);
+  assert.equal(movesPin(['a', 'c'], 'a', null), true);
+  // Not a pin yet: dropping it pins it.
+  assert.equal(movesPin(['a', 'c'], 'x', 'c'), true);
 });

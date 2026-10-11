@@ -13,7 +13,7 @@ import { completedFolders, homeSections } from '../../src/logic/board/order';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCard';
-import { homeDrop, type HomeDrop, type Rect } from '../../src/logic/board/homeDrop';
+import { homeDrop, movesPin, type HomeDrop, type Rect } from '../../src/logic/board/homeDrop';
 import { dropLineY } from '../../src/logic/folder/reorder';
 import { justPinned } from '../../src/logic/app/recent';
 import { SpaceBar } from '../../src/board/SpaceBar';
@@ -98,6 +98,7 @@ export default function Home() {
   const pinsBox = useRef<View>(null);
   const pinZoneBox = useRef<View>(null);
   const chipViews = useRef<Record<string, View | null>>({});
+  const measuring = useRef<Promise<void> | null>(null);
   const geo = useRef<{ pinsTop: number; zone: { top: number; bottom: number } | null; chips: { id: string; rect: Rect }[] } | null>(null);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; hit: HomeDrop } | null>(null);
   const lastHit = useRef('');
@@ -125,7 +126,7 @@ export default function Home() {
       haptic('light');
       geo.current = null;
       lastHit.current = '';
-      measureAll().catch(() => {});
+      measuring.current = measureAll().catch(() => {});
       setDrag({ id, dx: 0, dy: 0, hit: { kind: 'none' } });
     },
     move: (at) => {
@@ -137,9 +138,14 @@ export default function Home() {
       }
       setDrag({ id, dx: at.dx, dy: at.dy, hit });
     },
-    end: (at) => {
+    end: async (at) => {
       setDrag(null);
       if (!at) return;
+      // A quick drop can come before the first measuring is back; and the pins are measured again, in case
+      // anything above them moved while the card was held.
+      await measuring.current;
+      const pinsR = await measure(pinsBox.current);
+      if (geo.current && pinsR) geo.current.pinsTop = pinsR.y;
       const hit = hitAt(id, at);
       const s = store.getState();
       if (hit.kind === 'space') {
@@ -150,6 +156,7 @@ export default function Home() {
         } else if ((s.folderSpaces[id] ?? []).includes(hit.id)) toast(S.alreadyIn(name));
       } else if (hit.kind === 'pin') {
         const pinning = !s.folders[id]?.pinned;
+        if (!movesPin(pinsNow.current, id, hit.before)) return;
         if (pinning) justPinned.mark([id], Date.now());
         if (store.pinAt(id, hit.before)) haptic('medium');
       }
@@ -158,6 +165,8 @@ export default function Home() {
   const dropLine = (() => {
     if (drag?.hit.kind !== 'pin' || !sections.pinned.length) return null;
     const ids = pinsNow.current;
+    // Nowhere else to go (the only pin, or back where it is): no line.
+    if (!movesPin(ids, drag.id, drag.hit.before)) return null;
     const tops = ids.map((x) => layouts.current[x]?.y ?? 0);
     const hs = ids.map((x) => layouts.current[x]?.h ?? 80);
     const { before } = drag.hit;
