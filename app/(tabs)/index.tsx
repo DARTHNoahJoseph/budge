@@ -21,11 +21,16 @@ import { SpaceBar } from '../../src/board/SpaceBar';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
 import { COLORS, Empty, Pressable, Screen, Text, toast, undoToast, useTheme } from '../../src/ui';
 import { SymbolView } from 'expo-symbols';
+import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
+import { CROSSFADE_MS, SPRINGS } from '../../src/design/motion';
 import { haptic } from '../../src/design/haptics';
 import { RADIUS, SPACE } from '../../src/design/space';
 import type { Folder } from '../../src/data/store';
 import { S } from '../../src/strings';
 
+
+/** How cards make room as others come and go: the snappy spring (never overshoots). */
+const FLY = LinearTransition.springify().damping(SPRINGS.snappy.damping).stiffness(SPRINGS.snappy.stiffness);
 
 export default function Home() {
   const store = useStore();
@@ -322,25 +327,31 @@ export default function Home() {
             <Empty title={S.homeEmptyTitle} body={S.homeEmptyBody} />
           )
         ) : (
+          // Cards visibly go where they went (Things): pinned ones rise into Pinned, unpinned and done ones come down;
+          // the rest make room on the snappy spring. Nothing moves on first load or when the Space or order changes.
+          <LayoutAnimationConfig skipEntering skipExiting key={`${sections.spaceId}|${view.sort}|${view.color}`}>
           <View style={{ gap: SPACE.xl }}>
             {sections.pinned.length ? (
-              <View ref={pinZoneBox} collapsable={false} style={{ gap: SPACE.s, zIndex: drag && pinsNow.current.includes(drag.id) ? 10 : 0 }}>
+              <Animated.View layout={FLY} entering={FadeIn} ref={pinZoneBox} collapsable={false} style={{ gap: SPACE.s, zIndex: drag && pinsNow.current.includes(drag.id) ? 10 : 0 }}>
                 <Text variant="footnote" color="inkSoft">{S.pinned.toUpperCase()}</Text>
                 <View ref={pinsBox} collapsable={false} style={{ gap: SPACE.s }}>
                   {dropLine !== null ? (
                     <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: dropLine, height: 2, borderRadius: 1, backgroundColor: p.accentBright, zIndex: 20 }} />
                   ) : null}
                   {sections.pinned.map((f) => (
-                    <View
+                    <Animated.View
                       key={f.id}
+                      layout={FLY}
+                      entering={FadeInDown.springify().damping(SPRINGS.snappy.damping).stiffness(SPRINGS.snappy.stiffness)}
+                      exiting={FadeOut.duration(CROSSFADE_MS)}
                       onLayout={(e) => (layouts.current[f.id] = { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height })}
                       style={lifted(f.id)}
                     >
                       {card(f, true)}
-                    </View>
+                    </Animated.View>
                   ))}
                 </View>
-              </View>
+              </Animated.View>
             ) : null}
             {selecting && !sections.pinned.length && sections.rest.length ? (
               <View
@@ -355,17 +366,23 @@ export default function Home() {
               </View>
             ) : null}
             {sections.rest.length ? (
-              <View style={{ gap: SPACE.s }}>
+              <Animated.View layout={FLY} style={{ gap: SPACE.s }}>
                 {sections.pinned.length ? <Text variant="footnote" color="inkSoft">{S.recent.toUpperCase()}</Text> : null}
                 {sections.rest.map((f) => (
-                  <View key={f.id} style={lifted(f.id)}>
+                  <Animated.View
+                    key={f.id}
+                    layout={FLY}
+                    entering={FadeInUp.springify().damping(SPRINGS.snappy.damping).stiffness(SPRINGS.snappy.stiffness)}
+                    exiting={FadeOut.duration(CROSSFADE_MS)}
+                    style={lifted(f.id)}
+                  >
                     {card(f, false)}
-                  </View>
+                  </Animated.View>
                 ))}
-              </View>
+              </Animated.View>
             ) : null}
             {done.length ? (
-              <View style={{ gap: SPACE.s }}>
+              <Animated.View layout={FLY} entering={FadeIn} style={{ gap: SPACE.s }}>
                 <Pressable
                   accessibilityLabel={`${S.completed}, ${done.length}`}
                   accessibilityState={{ expanded: showDone }}
@@ -376,10 +393,17 @@ export default function Home() {
                   <Text variant="footnote" color="inkSoft">{S.completed.toUpperCase()} · {done.length}</Text>
                   <Text variant="footnote" color="inkFaint">{showDone ? '▾' : '▸'}</Text>
                 </Pressable>
-                {showDone ? done.map((f) => <View key={f.id} style={{ opacity: 0.6 }}>{card(f, false)}</View>) : null}
-              </View>
+                {showDone
+                  ? done.map((f) => (
+                      <Animated.View key={f.id} layout={FLY} entering={FadeInUp} exiting={FadeOut.duration(CROSSFADE_MS)} style={{ opacity: 0.6 }}>
+                        {card(f, false)}
+                      </Animated.View>
+                    ))
+                  : null}
+              </Animated.View>
             ) : null}
           </View>
+          </LayoutAnimationConfig>
         )}
       </Screen>
       {selecting ? (
