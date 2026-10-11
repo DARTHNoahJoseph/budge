@@ -10,6 +10,7 @@ import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { shallowEqual } from '../../src/data/memo';
 import { isBlankFolder, shortcut, slashQuery } from '../../src/logic/folder/blocksInput';
 import { dropTarget } from '../../src/logic/folder/reorder';
+import { foldedUnder, parseFolds, sectionOf, toggleFold as toggleFoldIn, visibleLines } from '../../src/logic/folder/fold';
 import { SymbolView } from 'expo-symbols';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
@@ -81,6 +82,29 @@ export default function FolderScreen() {
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
   const spaces = useStoreState((s) => s.spaces);
   const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
+  // Folded headings (kept per folder in kv): what's shown is the lines outside folded sections.
+  const foldsRaw = useStoreState((s) => s.kv['folds.v1']);
+  const folded = useMemo(() => new Set(parseFolds(foldsRaw)[id] ?? []), [foldsRaw, id]);
+  const shown = useMemo(() => visibleLines(blocks, folded), [blocks, folded]);
+  /** The lines now, in order, and the ones shown (rows are memoized: never trust what a row captured). */
+  const linesNow = () =>
+    Object.values(store.getState().blocks)
+      .filter((x) => x.folderId === id)
+      .sort((x, y) => x.position - y.position);
+  const foldsNow = () => parseFolds(store.getState().kv['folds.v1']);
+  const shownNow = () => visibleLines(linesNow(), new Set(foldsNow()[id] ?? []));
+  const writeFolds = (m: ReturnType<typeof parseFolds>) => {
+    // Folders that are gone take their folds with them.
+    const live = store.getState().folders;
+    store.setKv('folds.v1', JSON.stringify(Object.fromEntries(Object.entries(m).filter(([k]) => live[k]))));
+  };
+  const toggleFold = (headingId: string) =>
+    writeFolds(toggleFoldIn(foldsNow(), id, headingId, linesNow().filter((x) => x.kind === 'heading').map((x) => x.id)));
+  /** A line that lands in a folded section (added, moved) unfolds it, so it never vanishes. */
+  const reveal = (lineId: string) => {
+    const h = sectionOf(linesNow(), lineId);
+    if (h && (foldsNow()[id] ?? []).includes(h)) toggleFold(h);
+  };
   const refs = useRef<Record<string, TextInput | null>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
   // Dragging a line: where each line is, which one moves, and where it would land.
@@ -89,10 +113,7 @@ export default function FolderScreen() {
   const lastTarget = useRef(-1);
   /** The lines as they are now (rows are memoized, so never trust an index captured at render). */
   const target = (lineId: string, dy: number) => {
-    const ids = Object.values(store.getState().blocks)
-      .filter((x) => x.folderId === id)
-      .sort((x, y) => x.position - y.position)
-      .map((x) => x.id);
+    const ids = shownNow().map((x) => x.id);
     const from = ids.indexOf(lineId);
     return { from, ...dropTarget(ids, ids.map((x) => layouts.current[x]?.y ?? 0), ids.map((x) => layouts.current[x]?.h ?? 40), from, dy) };
   };
@@ -131,7 +152,10 @@ export default function FolderScreen() {
   const have = mySpaces ?? [];
   const addAfter = (after?: string, kind: BlockKind = 'text') => {
     const b = store.addBlock(id, kind, after);
-    if (b) pendingFocus.current = b.id;
+    if (b) {
+      reveal(b.id);
+      pendingFocus.current = b.id;
+    }
   };
 
   return (
@@ -206,7 +230,7 @@ export default function FolderScreen() {
         <View style={{ marginTop: SPACE.l, gap: 2 }}>
           {(() => {
             if (!drag) return null;
-            const ids = blocks.map((x) => x.id);
+            const ids = shown.map((x) => x.id);
             const from = ids.indexOf(drag.id);
             if (from < 0) return null;
             const tops = ids.map((x) => layouts.current[x]?.y ?? 0);
@@ -216,7 +240,7 @@ export default function FolderScreen() {
             const y = t.before ? layouts.current[t.before]?.y ?? 0 : (() => { const last = others[others.length - 1]; const l = last ? layouts.current[last] : undefined; return l ? l.y + l.h : 0; })();
             return <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: y - 1, height: 2, borderRadius: 1, backgroundColor: p.accentBright, zIndex: 20 }} />;
           })()}
-          {blocks.map((b) => {
+          {shown.map((b) => {
             const q = focusId === b.id ? slashQuery(b.body) : null;
             const dragging = drag?.id === b.id;
             return (
@@ -237,6 +261,7 @@ export default function FolderScreen() {
                     else store.updateBlock(b.id, { body });
                   }}
                   onToggle={() => store.updateBlock(b.id, { checked: !b.checked })}
+                  fold={b.kind === 'heading' ? { folded: folded.has(b.id), count: foldedUnder(blocks, b.id), toggle: () => toggleFold(b.id) } : undefined}
                   onDrag={{
                     start: () => {
                       haptic('light');
@@ -256,6 +281,7 @@ export default function FolderScreen() {
                       const t = target(b.id, dy);
                       if (t.from >= 0 && t.index !== t.from) {
                         store.moveBlock(b.id, t.before);
+                        reveal(b.id);
                         haptic('medium');
                       }
                     },
@@ -263,9 +289,7 @@ export default function FolderScreen() {
                   onReturn={() => addAfter(b.id, b.kind === 'check' ? 'check' : 'text')}
                   onBackspaceEmpty={() => {
                     // Looked up now, not when this row last rendered (rows are memoized).
-                    const now = Object.values(store.getState().blocks)
-                      .filter((x) => x.folderId === id)
-                      .sort((x, y) => x.position - y.position);
+                    const now = shownNow();
                     const prev = now[now.findIndex((x) => x.id === b.id) - 1];
                     store.deleteBlock(b.id);
                     if (prev) pendingFocus.current = prev.id;
@@ -283,7 +307,7 @@ export default function FolderScreen() {
               </View>
             );
           })}
-          <Pressable accessibilityLabel={S.addLine} onPress={() => addAfter(blocks[blocks.length - 1]?.id)} style={{ alignSelf: 'flex-start' }}>
+          <Pressable accessibilityLabel={S.addLine} onPress={() => addAfter(linesNow().at(-1)?.id)} style={{ alignSelf: 'flex-start' }}>
             <Text variant="callout" color="inkFaint">+ {S.addLine}</Text>
           </Pressable>
         </View>

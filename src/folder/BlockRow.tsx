@@ -5,7 +5,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import type { Block } from '../data/store';
 import { haptic } from '../design/haptics';
 import { SPACE } from '../design/space';
-import { Pressable, useTextStyle, useTheme } from '../ui';
+import { Pressable, Text, useTextStyle, useTheme } from '../ui';
 import { S } from '../strings';
 
 type Props = {
@@ -17,10 +17,12 @@ type Props = {
   onFocus: () => void;
   /** Hold the handle, then drag: the screen moves the line where it's dropped. */
   onDrag?: { start: () => void; move: (dy: number) => void; end: (dy: number) => void };
+  /** A heading: folded or not, how many lines it holds, and the toggle. */
+  fold?: { folded: boolean; count: number; toggle: () => void };
 };
 
 /** One line of a folder: text, a heading, or a checklist item. Return makes the next line. */
-export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ block, onChange, onToggle, onReturn, onBackspaceEmpty, onFocus, onDrag }, ref) {
+export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ block, onChange, onToggle, onReturn, onBackspaceEmpty, onFocus, onDrag, fold }, ref) {
   const { p } = useTheme();
   const t = useTextStyle(block.kind === 'heading' ? 'title2' : 'body');
   return (
@@ -74,6 +76,18 @@ export const BlockRow = memo(forwardRef<TextInput, Props>(function BlockRow({ bl
           ...t,
         }}
       />
+      {fold && (fold.count > 0 || fold.folded) ? (
+        <Pressable
+          accessibilityLabel={fold.folded ? S.unfold(fold.count) : S.fold}
+          accessibilityState={{ expanded: !fold.folded }}
+          haptic="select"
+          onPress={fold.toggle}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 36, minHeight: 40, justifyContent: 'flex-end' }}
+        >
+          {fold.folded ? <Text variant="footnote" color="inkFaint">{fold.count}</Text> : null}
+          <SymbolView name={fold.folded ? 'chevron.right' : 'chevron.down'} size={14} tintColor={p.inkFaint} />
+        </Pressable>
+      ) : null}
     </View>
   );
-}), (a, b) => a.block === b.block);
+}), (a, b) => a.block === b.block && a.fold?.folded === b.fold?.folded && a.fold?.count === b.fold?.count);

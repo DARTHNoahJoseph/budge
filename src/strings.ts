@@ -103,6 +103,8 @@ export const S = {
   newUpdates: (n: number) => (n === 1 ? '1 new update' : `${n} new updates`),
   moveLine: 'Hold and drag to move this line',
   movePin: 'Hold and drag to move this pin',
+  fold: 'Fold this section',
+  unfold: (n: number) => (n === 1 ? 'Unfold, 1 line' : `Unfold, ${n} lines`),
   dragPinsHint: 'Or Select, then drag ≡',
   dragCard: 'Hold and drag: up into Pinned to pin it, or onto a Space to add it there',
   dropToPin: 'Drag here to pin',
