@@ -114,7 +114,7 @@ export default function Search() {
                     justifyContent: 'space-between', borderLeftWidth: t.kind === 'space' ? 4 : 0, borderLeftColor: t.kind === 'space' ? t.color : undefined,
                   }}
                 >
-                  {t.kind === 'page' ? <SymbolView name={t.symbol as never} size={20} tintColor={p.accentBright} /> : null}
+                  {t.kind === 'page' ? <SymbolView name={t.symbol as never} size={20} tintColor={p.accentBright} /> : t.symbol ? <SymbolView name={t.symbol as never} size={20} tintColor={t.color} /> : null}
                   <Text variant="headline" numberOfLines={1}>{t.title}</Text>
                   {t.kind === 'space' ? <Text variant="footnote" color="inkSoft">{S.folderCount(t.count)}</Text> : null}
                 </Pressable>

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openNodeSql } from './sqlNode';
 import { createStore } from './store';
-import { MIGRATIONS, userVersion } from './schema';
+import { LATEST, MIGRATIONS, userVersion } from './schema';
 import type { ScheduleBlock } from '../logic/types';
 
 const tempDb = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'b2-')), 'test.db');
@@ -86,7 +86,7 @@ test('setTravel stores user-stated minutes on the schedule', () => {
   assert.equal(Object.values(s.getState().schedules)[0].travelMinutes, null);
 });
 
-test('a v2 database migrates to 3 with everything intact', () => {
+test('a v2 database migrates to the latest with everything intact', () => {
   const file = tempDb();
   const v = openNodeSql(file);
   v.exec(MIGRATIONS[0]);
@@ -96,7 +96,7 @@ test('a v2 database migrates to 3 with everything intact', () => {
   v.run("insert into schedules (id, folder_id, recur, days, start_minute, duration_minutes) values ('s', 'k', 'weekly', '1,3', 420, 60)");
   const db = openNodeSql(file);
   const s = createStore(db);
-  assert.equal(userVersion(db), 3);
+  assert.equal(userVersion(db), LATEST);
   assert.equal(s.getState().folders['k'].title, 'Kept');
   assert.deepEqual(s.getState().schedules['s'].days, [1, 3]);
   assert.deepEqual(s.getState().occurrences, {});

@@ -40,7 +40,7 @@ export interface Folder {
 
 export type BlockKind = 'text' | 'heading' | 'check';
 export interface Block { id: string; folderId: string; kind: BlockKind; body: string; checked: boolean; position: number }
-export interface Space { id: string; name: string; color: string; position: number }
+export interface Space { id: string; name: string; color: string; position: number; symbol: string | null }
 export interface ScheduleRow {
   id: string;
   folderId: string;
@@ -117,7 +117,7 @@ export interface Store {
   moveBlock(id: string, before: string | null): void;
   deleteBlock(id: string): boolean;
   createSpace(name: string, color: string): Space | null;
-  updateSpace(id: string, patch: Partial<Pick<Space, 'name' | 'color'>>): void;
+  updateSpace(id: string, patch: Partial<Pick<Space, 'name' | 'color' | 'symbol'>>): void;
   moveSpace(id: string, before: string | null): void;
   deleteSpace(id: string): boolean;
   setFolderSpaces(folderId: string, spaceIds: string[]): boolean;
@@ -177,8 +177,8 @@ const toBlock = (r: Row): Block => ({
 const blockRow = (b: Block): Row => ({
   id: b.id, folder_id: b.folderId, kind: b.kind, body: b.body, checked: b.checked ? 1 : 0, position: b.position,
 });
-const toSpace = (r: Row): Space => ({ id: String(r.id), name: String(r.name), color: String(r.color), position: Number(r.position) });
-const spaceRow = (s: Space): Row => ({ id: s.id, name: s.name, color: s.color, position: s.position });
+const toSpace = (r: Row): Space => ({ id: String(r.id), name: String(r.name), color: String(r.color), position: Number(r.position), symbol: r.symbol == null ? null : String(r.symbol) });
+const spaceRow = (s: Space): Row => ({ id: s.id, name: s.name, color: s.color, position: s.position, symbol: s.symbol });
 const toSchedule = (r: Row): ScheduleRow => ({
   id: String(r.id), folderId: String(r.folder_id), recur: r.recur === 'once' ? 'once' : 'weekly',
   days: r.days ? String(r.days).split(',').filter(Boolean).map(Number) : [],
@@ -626,7 +626,7 @@ export function createStore(
 
     createSpace(name, color) {
       const last = Object.values(state.spaces).reduce<number | null>((m, s) => (m === null || s.position > m ? s.position : m), null);
-      const sp: Space = { id: newId(now()), name, color, position: between(last, null) };
+      const sp: Space = { id: newId(now()), name, color, position: between(last, null), symbol: null };
       return store.mutate('Made a space', (tx) => tx.put('spaces', spaceRow(sp))) ? sp : null;
     },
     updateSpace(id, patch) {

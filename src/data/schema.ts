@@ -60,6 +60,11 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX occurrences_folder ON occurrences (folder_id);
   DROP TABLE checkins;
   `,
+  // 4 — A Space can have a symbol (Airbnb's category bar). Only adds a nullable column, so a version-3 export
+  // still imports as it is (transfer.ts OLDEST_IMPORT).
+  `
+  ALTER TABLE spaces ADD COLUMN symbol TEXT;
+  `,
 ];
 
 export const LATEST = MIGRATIONS.length;

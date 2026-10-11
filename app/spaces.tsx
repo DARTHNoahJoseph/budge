@@ -10,6 +10,7 @@ import { FONTS, TYPE } from '../src/design/type';
 import { RADIUS, SPACE } from '../src/design/space';
 import { ColorDots, Pressable, Sheet, Text, undoToast, useTheme } from '../src/ui';
 import { S } from '../src/strings';
+import { PICK_SYMBOLS } from '../src/design/symbols';
 
 const NEXT = [CHARACTER.budge, CHARACTER.nudge, CHARACTER.hudge, CHARACTER.mudge, CHARACTER.judge, CHARACTER.workspace];
 
@@ -26,7 +27,7 @@ export default function Spaces() {
 
   function more(i: number) {
     const sp = list[i];
-    const opts = [S.color, S.moveUp, S.moveDown, S.delete, S.cancel];
+    const opts = [S.lookTitle, S.moveUp, S.moveDown, S.delete, S.cancel];
     ActionSheetIOS.showActionSheetWithOptions({ options: opts, destructiveButtonIndex: 3, cancelButtonIndex: 4, title: sp.name }, (k) => {
       if (k === 0) setColorFor(sp.id);
       else if (k === 1 && i > 0) store.moveSpace(sp.id, list[i - 1].id);
@@ -52,8 +53,12 @@ export default function Spaces() {
         {list.map((sp, i) => (
           <View key={sp.id} style={{ borderTopWidth: i ? 0.5 : 0, borderColor: p.line, paddingHorizontal: SPACE.l }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
-              <Pressable accessibilityLabel={`${S.color} for ${sp.name}`} onPress={() => setColorFor(colorFor === sp.id ? null : sp.id)} style={{ width: 28, alignItems: 'center' }}>
-                <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: sp.color }} />
+              <Pressable accessibilityLabel={S.lookFor(sp.name)} onPress={() => setColorFor(colorFor === sp.id ? null : sp.id)} style={{ width: 28, alignItems: 'center' }}>
+                {sp.symbol ? (
+                  <SymbolView name={sp.symbol as never} size={18} tintColor={sp.color} />
+                ) : (
+                  <View style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: sp.color }} />
+                )}
               </Pressable>
               <TextInput
                 defaultValue={sp.name}
@@ -71,6 +76,23 @@ export default function Spaces() {
             {colorFor === sp.id ? (
               <View style={{ paddingBottom: SPACE.m }}>
                 <ColorDots allowNone={false} value={sp.color} onChange={(c) => c && store.updateSpace(sp.id, { color: c })} />
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs, marginTop: SPACE.s }}>
+                  {[null, ...PICK_SYMBOLS].map((sym) => {
+                    const on = sp.symbol === sym;
+                    return (
+                      <Pressable
+                        key={sym ?? 'none'}
+                        accessibilityLabel={sym ? sym.replace(/\./g, ' ') : S.noSymbol}
+                        accessibilityState={{ selected: on }}
+                        haptic="select"
+                        onPress={() => store.updateSpace(sp.id, { symbol: sym })}
+                        style={{ width: 40, alignItems: 'center', borderRadius: RADIUS.s, backgroundColor: on ? p.surfaceSunken : 'transparent' }}
+                      >
+                        {sym ? <SymbolView name={sym as never} size={18} tintColor={on ? sp.color : p.inkSoft} /> : <Text variant="footnote" color={on ? 'accentBright' : 'inkFaint'}>{S.noSymbolShort}</Text>}
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
             ) : null}
           </View>

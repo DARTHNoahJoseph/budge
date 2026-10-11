@@ -20,7 +20,7 @@ export function SpaceBar({ spaces, current, onChange, hot = null, chipRef, color
       <Chip label={S.all} selected={current === null} onPress={() => onChange(null)} />
       {spaces.map((sp) => (
         <View key={sp.id} ref={(v) => chipRef?.(sp.id, v)} collapsable={false}>
-          <Chip label={sp.name} color={sp.color} selected={current === sp.id} hot={hot === sp.id} onPress={() => onChange(sp.id)} onLongPress={() => router.push('/spaces')} />
+          <Chip label={sp.name} color={sp.color} symbol={sp.symbol} selected={current === sp.id} hot={hot === sp.id} onPress={() => onChange(sp.id)} onLongPress={() => router.push('/spaces')} />
         </View>
       ))}
       <Chip label="+" accessibilityLabel={S.newSpace} onPress={() => router.push('/spaces')} />

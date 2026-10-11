@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { openNodeSql } from './sqlNode';
 import { createStore } from './store';
 import { LATEST } from './schema';
-import { checkImport } from './transfer';
+import { OLDEST_IMPORT, checkImport } from './transfer';
 
 function filled() {
   const s = createStore(openNodeSql(':memory:'));
@@ -84,7 +84,7 @@ test('import refuses a file with tables missing (it must not wipe what is here)'
 test('import refuses other versions with a plain reason, and odd version numbers', () => {
   const s = filled();
   const file = s.exportAll();
-  const older = s.importAll({ ...file, version: LATEST - 1 });
+  const older = s.importAll({ ...file, version: OLDEST_IMPORT - 1 });
   assert.equal(older.ok, false);
   assert.match((older as { reason: string }).reason, /older Budge 2/);
   assert.equal(s.importAll({ ...file, version: LATEST - 0.5 }).ok, false);

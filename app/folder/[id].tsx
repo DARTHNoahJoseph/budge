@@ -11,6 +11,7 @@ import { shallowEqual } from '../../src/data/memo';
 import { isBlankFolder, shortcut, slashQuery } from '../../src/logic/folder/blocksInput';
 import { dropTarget } from '../../src/logic/folder/reorder';
 import { orbDone } from '../../src/logic/orb/mood';
+import { PICK_SYMBOLS } from '../../src/design/symbols';
 import { foldedUnder, parseFolds, sectionOf, toUnfold, toggleFold as toggleFoldIn, visibleLines } from '../../src/logic/folder/fold';
 import { SymbolView } from 'expo-symbols';
 import { describeSchedule } from '../../src/logic/board/describe';
@@ -340,7 +341,7 @@ export default function FolderScreen() {
 
         <Label>{S.icon}</Label>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs }}>
-          {[null, ...FOLDER_SYMBOLS].map((sym) => {
+          {[null, ...PICK_SYMBOLS].map((sym) => {
             const on = folder.symbol === sym;
             return (
               <Pressable
@@ -390,7 +391,3 @@ export default function FolderScreen() {
 }
 
 /** Icons a folder can wear (SF Symbols). */
-const FOLDER_SYMBOLS = [
-  'star', 'heart', 'flame', 'leaf', 'book', 'pencil', 'briefcase', 'house', 'cart', 'dumbbell',
-  'figure.run', 'fork.knife', 'cup.and.saucer', 'music.note', 'paintbrush', 'graduationcap', 'airplane', 'dollarsign.circle',
-];

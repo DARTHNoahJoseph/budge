@@ -126,7 +126,7 @@ export function OrbFan({ orb, size, screen, onClose, finger = null, release = 0 
   const shown = list.slice(0, list.length > MAX_SPACES + 1 ? MAX_SPACES : MAX_SPACES + 1);
   const spaceButtons: Button[] = [
     { key: 'all', label: S.all, symbol: 'square.stack', on: onHome && !homeSpace, onPress: () => toSpace(null) },
-    ...shown.map((sp) => ({ key: sp.id, label: sp.name, symbol: 'circle.fill', color: sp.color, on: onHome && homeSpace === sp.id, onPress: () => toSpace(sp.id) })),
+    ...shown.map((sp) => ({ key: sp.id, label: sp.name, symbol: sp.symbol ?? 'circle.fill', color: sp.color, on: onHome && homeSpace === sp.id, onPress: () => toSpace(sp.id) })),
     list.length > shown.length
       ? { key: 'more', label: 'More…', symbol: 'ellipsis', on: false, onPress: () => (onClose(), router.push('/spaces')) }
       : { key: 'new', label: S.newSpace, symbol: 'plus', on: false, onPress: () => (onClose(), router.push('/spaces')) },
