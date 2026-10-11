@@ -5,7 +5,7 @@ export { Empty } from './Empty';
 export { ThemeProvider, useTheme, useTextStyle, type ThemeChoice } from './ThemeProvider';
 export { ToastHost, toast } from './Toast';
 export { Chip } from './Chip';
-export { ColorDots } from './ColorDots';
+export { ColorDots, COLORS } from './ColorDots';
 export { GravityPicker } from './GravityPicker';
 export { Sheet } from './Sheet';
 export { undoToast } from './undo';

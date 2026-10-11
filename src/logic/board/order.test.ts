@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { completedFolders, homeSections } from './order';
+import { completedFolders, homeSections, parseHomeView } from './order';
 
 type F = { id: string; pinOrder: number | null; touchedAt: number; completedAt: number | null };
 const f = (id: string, touchedAt: number, pinOrder: number | null = null, completedAt: number | null = null): F => ({
@@ -45,4 +45,37 @@ test('completed folders are listed newest first, scoped like the board', () => {
   const s = state([f('a', 1, null, 10), f('b', 2, null, 30), f('c', 3)], { a: ['s'] });
   assert.deepEqual(ids(completedFolders(s, null)), ['b', 'a']);
   assert.deepEqual(ids(completedFolders(s, 's')), ['a']);
+});
+
+type G = F & { title: string; createdAt: number; color: string | null };
+const g = (id: string, title: string, touchedAt: number, createdAt: number, color: string | null = null, pinOrder: number | null = null): G => ({
+  id, title, touchedAt, createdAt, color, pinOrder, completedAt: null,
+});
+
+test('Home can be ordered by most recent (default), newest made, or A–Z; pins keep their own order', () => {
+  const st = state([g('a', 'banana', 30, 1), g('b', 'Apple', 10, 3), g('c', 'cherry', 20, 2), g('p', 'pin', 1, 1, null, 5)] as never) as never;
+  assert.deepEqual(ids(homeSections(st, null).rest), ['a', 'c', 'b']);
+  assert.deepEqual(ids(homeSections(st, null, { sort: 'created', color: null }).rest), ['b', 'c', 'a']);
+  assert.deepEqual(ids(homeSections(st, null, { sort: 'title', color: null }).rest), ['b', 'a', 'c']);
+  assert.deepEqual(ids(homeSections(st, null, { sort: 'title', color: null }).pinned), ['p']);
+});
+
+test('a color filters Home (pins, the rest and Completed), together with the Space', () => {
+  const st = state(
+    [g('a', 'a', 3, 1, '#F00'), g('b', 'b', 2, 1, '#0F0'), g('c', 'c', 1, 1, '#F00', 1), { ...g('d', 'd', 1, 1, '#F00'), completedAt: 9 }] as never,
+    { a: ['s'], c: ['s'], d: ['s'] },
+  ) as never;
+  const r = homeSections(st, null, { sort: 'recent', color: '#F00' });
+  assert.deepEqual([ids(r.pinned), ids(r.rest)], [['c'], ['a']]);
+  const both = homeSections(st, 's', { sort: 'recent', color: '#0F0' });
+  assert.deepEqual([ids(both.pinned), ids(both.rest)], [[], []]);
+  assert.deepEqual(ids(completedFolders(st, 's', '#F00')), ['d']);
+  assert.deepEqual(ids(completedFolders(st, 's', '#0F0')), []);
+});
+
+test('Home view prefs: read safely, defaults when missing or odd', () => {
+  assert.deepEqual(parseHomeView(undefined), { sort: 'recent', color: null });
+  assert.deepEqual(parseHomeView('{"sort":"title","color":"#F00"}'), { sort: 'title', color: '#F00' });
+  assert.deepEqual(parseHomeView('{"sort":"nope","color":5}'), { sort: 'recent', color: null });
+  assert.deepEqual(parseHomeView('garbage'), { sort: 'recent', color: null });
 });

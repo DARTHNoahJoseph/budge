@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
 import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
-import { completedFolders, homeSections } from '../../src/logic/board/order';
+import { completedFolders, homeSections, parseHomeView, type HomeView } from '../../src/logic/board/order';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCard';
@@ -18,7 +18,8 @@ import { dropLineY } from '../../src/logic/folder/reorder';
 import { justPinned } from '../../src/logic/app/recent';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
-import { Empty, Pressable, Screen, Text, toast, undoToast, useTheme } from '../../src/ui';
+import { COLORS, Empty, Pressable, Screen, Text, toast, undoToast, useTheme } from '../../src/ui';
+import { SymbolView } from 'expo-symbols';
 import { haptic } from '../../src/design/haptics';
 import { RADIUS, SPACE } from '../../src/design/space';
 import type { Folder } from '../../src/data/store';
@@ -43,8 +44,32 @@ export default function Home() {
   const safeTop = insets.top;
   const { initialY, onScroll: saveScroll, onSettle } = useRestoredScroll('home');
 
-  const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId), [folders, folderSpaces, spaces, spaceId]);
-  const done = useMemo(() => completedFolders({ folders, folderSpaces, spaces }, spaceId), [folders, folderSpaces, spaces, spaceId]);
+  const viewRaw = useStoreState((s) => s.kv['home.view']);
+  const view = useMemo(() => parseHomeView(viewRaw), [viewRaw]);
+  const setView = (v: HomeView) => store.setKv('home.view', JSON.stringify(v));
+  const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId, view), [folders, folderSpaces, spaces, spaceId, view]);
+  const done = useMemo(() => completedFolders({ folders, folderSpaces, spaces }, spaceId, view.color), [folders, folderSpaces, spaces, spaceId, view.color]);
+  const colorChip = view.color ? { hex: view.color, name: COLORS.find((c) => c.hex === view.color)?.name ?? S.colorFilter } : null;
+
+  function chooseView() {
+    const sorts = (['recent', 'created', 'title'] as const);
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title: S.homeView, options: [...sorts.map((k) => (k === view.sort ? `✓ ${S.sorts[k]}` : S.sorts[k])), S.colorFilter, S.cancel], cancelButtonIndex: sorts.length + 1 },
+      (i) => {
+        if (i < sorts.length) {
+          if (sorts[i] !== view.sort) haptic('select');
+          setView({ ...view, sort: sorts[i] });
+        } else if (i === sorts.length) {
+          const opts = [S.anyColor, ...COLORS.map((c) => (c.hex === view.color ? `✓ ${c.name}` : c.name)), S.cancel];
+          ActionSheetIOS.showActionSheetWithOptions({ title: S.colorFilter, options: opts, cancelButtonIndex: opts.length - 1 }, (k) => {
+            if (k === 0) setView({ ...view, color: null });
+            else if (k <= COLORS.length) setView({ ...view, color: COLORS[k - 1].hex });
+            haptic('select');
+          });
+        }
+      },
+    );
+  }
   const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
   const today = localDateKey();
   const firstLines = useMemo(() => {
@@ -235,11 +260,18 @@ export default function Home() {
         tint={scope?.color ?? null}
         title={scope ? scope.name : S.homeTitle}
         right={
-          empty ? null : (
-            <Pressable accessibilityLabel={selecting ? S.done : S.select} haptic="light" onPress={() => (selecting ? endSelect() : setSelecting(true))}>
-              <Text variant="headline" color="accentBright">{selecting ? S.done : S.select}</Text>
-            </Pressable>
-          )
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
+            {!selecting ? (
+              <Pressable accessibilityLabel={S.homeView} haptic="light" onPress={chooseView}>
+                <SymbolView name={view.sort !== 'recent' || view.color ? 'line.3.horizontal.decrease.circle.fill' : 'line.3.horizontal.decrease.circle'} size={24} tintColor={p.accentBright} />
+              </Pressable>
+            ) : null}
+            {empty ? null : (
+              <Pressable accessibilityLabel={selecting ? S.done : S.select} haptic="light" onPress={() => (selecting ? endSelect() : setSelecting(true))}>
+                <Text variant="headline" color="accentBright">{selecting ? S.done : S.select}</Text>
+              </Pressable>
+            )}
+          </View>
         }
         contentOffset={{ x: 0, y: initialY }}
         scrollEventThrottle={16}
@@ -252,13 +284,27 @@ export default function Home() {
           current={sections.spaceId}
           onChange={(id) => store.setKv('home.space', id ?? '')}
           hot={drag?.hit.kind === 'space' ? drag.hit.id : null}
+          color={colorChip}
+          onClearColor={() => setView({ ...view, color: null })}
           chipRef={(id, v) => {
             if (v) chipViews.current[id] = v;
             else delete chipViews.current[id];
           }}
         />
         {empty ? (
-          scope ? (
+          view.color ? (
+            <View>
+              <Empty title={S.colorEmpty} body={S.colorEmptyBody} />
+              <Pressable
+                accessibilityLabel={S.showAllColors}
+                haptic="light"
+                onPress={() => setView({ ...view, color: null })}
+                style={{ alignSelf: 'center', backgroundColor: p.accent, borderRadius: RADIUS.m, paddingHorizontal: SPACE.l }}
+              >
+                <Text variant="headline" color="onAccent">{S.showAllColors}</Text>
+              </Pressable>
+            </View>
+          ) : scope ? (
             <View>
               <Empty title={S.spaceEmpty(scope.name)} body={S.spaceEmptyBody} />
               <Pressable

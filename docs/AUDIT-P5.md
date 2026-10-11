@@ -86,14 +86,14 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Facebook #10 | Facebook Lite: small, works on bad networks | Q1 | **Built** | P1 · no network needed at all |
 | Facebook #11 | Automatic alt text | Q10 | **N/A** | No images. |
 | Facebook #12 | @-mention autocomplete | Q6 | **Built** | P2 · "@Gym" in capture files it into a space |
-| Facebook #13 | A subtle ring for unseen stories | Q8 | **Gap** | No quiet "unseen" dot on Updates yet. |
+| Facebook #13 | A subtle ring for unseen stories | Q8 | **Built (backlog 6)** | Updates new since Today was last opened get a teal segment and a quiet dot until you step past them. |
 | Facebook #14 | Birthday reminders at the right moment | Q8 | **Built** | P4 · anchor model |
 | Facebook #15 | Activity log: see everything you did | Q9 | **Built** | P4 · "What Budge knows" |
 | Facebook #16 | Download your information | Q9 | **Built** | P4 · Export |
 | Facebook #17 | Delete your account and data | Q9 | **Built** | P4 · Delete everything |
 | Facebook #18 | Colored backgrounds for short posts | Q3 | **Built** | P2 · folder colors |
 | Facebook #19 | App lock with Face ID (Messenger) | Q9 | **Built (backlog 2)** | Settings → Lock: Face ID on launch and after a minute away; passcode fallback. |
-| Facebook #20 | Choose "Most recent" over ranked | Q9 | **Gap** | Home sorts by last touched only. |
+| Facebook #20 | Choose "Most recent" over ranked | Q9 | **Built (backlog 6)** | Home → the view button: Most recent (default), Newest made, A–Z; pins keep their own order. |
 | Facebook #21 | Prefetching the next items before you reach them | Q1 | **Built** | P3 · tomorrow's plan computed ahead |
 | Instagram #1 | Upload starts before you tap Share | Q1 | **Built** | P2 · capture is parsed and staged while typing |
 | Instagram #2 | Likes and comments appear before the server knows | Q1 | **Built** | P1 |
@@ -152,11 +152,11 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Linear #9 | Dense but calm type | Q3 | **Built** | P1 |
 | Linear #10 | Changelog shipped with care | Q9 | **Built** | P4 · "What's new" once per update, dismissible |
 | Linear #11 | Zero-bugs policy: bugs before features | Q4 | **Built** | Process · each phase closes its bugs first |
-| Linear #12 | Notifications grouped by thing | Q8 | **Partial** | Updates come per point; not grouped by folder. |
+| Linear #12 | Notifications grouped by thing | Q8 | **Built (backlog 6)** | A folder's Updates sit together ("1 of 2 for Gym"). |
 | Linear #13 | Undo toast for every action | Q4 | **Built** | P2 |
 | Linear #14 | Markdown shortcuts in text | Q6 | **Built** | P2 · notes |
 | Linear #15 | Bulk actions | Q2 | **Built** | P2 |
-| Linear #16 | Filters as composable chips | Q9 | **Partial** | Space chips; no color chips. |
+| Linear #16 | Filters as composable chips | Q9 | **Built (backlog 6)** | A color filter composes with the Space (its own chip in the bar; tap to clear). |
 | Linear #17 | Peek with a press | Q5 | **Built** | P2 |
 | Linear #18 | Visible focus states | Q10 | **N/A** | Touch-first; VoiceOver focus is the system's. |
 | Linear #19 | Empty states teach | Q7 | **Built** | P2 |

@@ -6,7 +6,8 @@ import { Pressable } from './Pressable';
 import { useTheme } from './ThemeProvider';
 import { S } from '../strings';
 
-const COLORS: { name: string; hex: string }[] = [
+/** The wordmark's colors, by name (Spaces, folders, Home's color filter). */
+export const COLORS: { name: string; hex: string }[] = [
   { name: 'Amber', hex: CHARACTER.nudge },
   { name: 'Green', hex: CHARACTER.mudge },
   { name: 'Teal', hex: CHARACTER.budge },
