@@ -19,4 +19,6 @@ export interface Update {
   createdAt: string;
   actions: Array<{ id: string; label: string }>;
   status: 'open' | 'resolved';
+  /** The folder (goal) it's about, when it's about one — so a folder's updates sit together. */
+  about?: { id: string; title: string };
 }

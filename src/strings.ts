@@ -100,6 +100,8 @@ export const S = {
   markDone: 'Mark done',
   notTodayShort: 'Not today',
   icon: 'Icon',
+  newUpdate: 'New',
+  groupFor: (i: number, n: number, title: string) => `${i} of ${n} for ${title}`,
   newUpdates: (n: number) => (n === 1 ? '1 new update' : `${n} new updates`),
   moveLine: 'Hold and drag to move this line',
   movePin: 'Hold and drag to move this pin',

@@ -7,6 +7,8 @@ import type { UserProfile } from '../types';
 import { expandSchedules } from '../services/schedules';
 import { formatMinute, localDateKey } from '../services/time';
 import { updatesFromSchedule } from '../updates/fromSchedule';
+import { groupByFolder, type Grouped } from '../updates/group';
+import { MAX_SHEETS } from './payload';
 import { buildWeekPayload, type PlannerBlock } from './week';
 import { summarizeDay, type DaySummary } from './summary';
 import type { TodayUpdate } from './payload';
@@ -19,7 +21,8 @@ export interface TodayModel {
   sections: { id: SectionId; blocks: PlannerBlock[] }[];
   anytime: { folderId: string; title: string }[];
   nextUp: PlannerBlock | null;
-  updates: TodayUpdate[];
+  /** A folder's updates sit together ("2 for Gym"). */
+  updates: Grouped<TodayUpdate>[];
   /** Today had points and none is left: "That's the day." */
   ended: boolean;
   tomorrow: { count: number; first: string | null };
@@ -66,7 +69,7 @@ export function todayModel(input: {
       .filter((a) => a.date === today || (a.date === null && (a.days.length === 0 || a.days.includes(dow))))
       .map(({ folderId, title }) => ({ folderId, title })),
     nextUp: pending.find((b) => b.endMinute > nowMin) ?? null,
-    updates: payload.updates,
+    updates: groupByFolder(payload.allUpdates).slice(0, MAX_SHEETS),
     // A miss that still needs a decision keeps the day open.
     ended: day.blocks.length > 0 && pending.length === 0 && !day.blocks.some((b) => b.status === 'missed' && b.recovery.length > 0),
     tomorrow: { count: tomorrowPending.length, first: tomorrowPending[0] ? formatMinute(tomorrowPending[0].startMinute) : null },

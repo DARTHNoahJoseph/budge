@@ -28,10 +28,12 @@ function sheet(
   description: string,
   now: Date,
   actions: Update['actions'] = [],
+  about?: { id: string; title: string },
 ): Update {
   return {
     v: 1,
     id,
+    ...(about ? { about } : {}),
     source: { kind: 'schedule', name: 'Your schedule' },
     title,
     description,
@@ -62,6 +64,8 @@ export function updatesFromSchedule(goals: Goal[], view: ScheduleBlock[], now: D
           `Pick what happens with ${g.title}`,
           `Today's ${g.title} didn't happen. Move it, or let it go — your call.`,
           now,
+          [],
+          { id: g.id, title: g.title },
         ),
       );
     }
@@ -77,6 +81,8 @@ export function updatesFromSchedule(goals: Goal[], view: ScheduleBlock[], now: D
             `Leave by ${formatMinute(leave)} for ${g.title}`,
             `${g.title} starts at ${formatMinute(b.startMinute)}.`,
             now,
+            [],
+            { id: g.id, title: g.title },
           ),
         );
       }
@@ -97,6 +103,7 @@ export function updatesFromSchedule(goals: Goal[], view: ScheduleBlock[], now: D
         `${g.title} at ${formatMinute(first.startMinute)}.`,
         now,
         [{ id: 'dismiss', label: 'Got it' }],
+        { id: g.id, title: g.title },
       ),
     );
   }

@@ -5,10 +5,10 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
-import { newSince, withSeen } from '../../src/logic/today/newUpdates';
+import { newSince, unseenIds, withSeen } from '../../src/logic/today/newUpdates';
 import { retap } from '../../src/logic/app/retap';
 import { View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { toEngine, profileFrom } from '../../src/logic/today/adapter';
@@ -58,14 +58,34 @@ function TodayPage() {
     }
   }, [seenRaw]);
   const ids = useMemo(() => m.updates.map((u) => u.id), [m.updates]);
+  // What had been seen when you came to Today (a quiet dot marks the rest until you've stepped past them), and whether
+  // Today is the page in front — it stays mounted behind the others, and nothing is "seen" from behind.
+  const [focused, setFocused] = useState(false);
+  const [atOpen, setAtOpen] = useState<string[] | null | undefined>(undefined);
+  const [looked, setLooked] = useState<Set<string>>(() => new Set());
+  useFocusEffect(
+    useCallback(() => {
+      try {
+        const raw = store.getState().kv['updates.seen'];
+        setAtOpen(raw ? (JSON.parse(raw) as string[]) : null);
+      } catch {
+        setAtOpen(null);
+      }
+      setLooked(new Set());
+      setFocused(true);
+      return () => setFocused(false);
+    }, [store]),
+  );
+  const unseen = useMemo(() => unseenIds(atOpen ?? null, ids, looked), [atOpen, ids, looked]);
+  const lookedAt = useCallback((id: string) => setLooked((cur) => (cur.has(id) ? cur : new Set(cur).add(id))), []);
   // At the top, the Updates are in view: what's shown is seen. The pill is only for what arrives while scrolled down.
   const [atTop, setAtTop] = useState(true);
   const fresh = atTop ? 0 : newSince(seen, ids);
   useEffect(() => {
-    if (!atTop) return;
+    if (!atTop || !focused || atOpen === undefined) return;
     const next = withSeen(seen, ids);
     if (next) store.setKv('updates.seen', JSON.stringify(next));
-  }, [atTop, seen, ids, store]);
+  }, [atTop, focused, atOpen, seen, ids, store]);
   // Measured as Screen measures it: at rest at the top, y + inset + safe area is 0.
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => setAtTop(e.nativeEvent.contentOffset.y + e.nativeEvent.contentInset.top + insets.top <= TOP_SLACK),
@@ -129,6 +149,8 @@ function TodayPage() {
             <Text variant="footnote" color="inkSoft">{S.updatesTitle.toUpperCase()}</Text>
             <UpdateSheets
               updates={m.updates}
+              unseen={unseen}
+              onLooked={lookedAt}
               onDismiss={(id) => store.setKv('updates.dismissed', JSON.stringify([...dismissed, id].slice(-200)))}
             />
           </View>

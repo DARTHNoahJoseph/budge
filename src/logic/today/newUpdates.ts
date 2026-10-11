@@ -14,3 +14,10 @@ export function withSeen(seen: string[] | null, ids: string[]): string[] | null 
   if (seen && !add.length) return null;
   return [...(seen ?? []), ...add].slice(-SEEN_CAP);
 }
+
+/** The Updates to mark with a quiet dot: not seen when the page was last opened, and not looked at since. */
+export function unseenIds(seenAtOpen: string[] | null, ids: string[], looked: Set<string>): string[] {
+  if (!seenAtOpen) return [];
+  const had = new Set(seenAtOpen);
+  return ids.filter((id) => !had.has(id) && !looked.has(id));
+}

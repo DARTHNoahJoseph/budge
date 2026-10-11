@@ -3,12 +3,17 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import type { TodayUpdate } from '../logic/today/payload';
+import type { Grouped } from '../logic/updates/group';
 import { RADIUS, SPACE } from '../design/space';
 import { Pressable, Text, useTheme } from '../ui';
 import { haptic } from '../design/haptics';
 import { S } from '../strings';
 
-export function UpdateSheets({ updates, onDismiss }: { updates: TodayUpdate[]; onDismiss: (id: string) => void }) {
+export function UpdateSheets({ updates, onDismiss, unseen = [], onLooked }: {
+  updates: Grouped<TodayUpdate>[]; onDismiss: (id: string) => void;
+  /** New since Today was last opened: a teal segment and a quiet dot, until you step past it. */
+  unseen?: string[]; onLooked?: (id: string) => void;
+}) {
   const { p } = useTheme();
   const [i, setI] = useState(0);
   if (!updates.length) return null;
@@ -18,6 +23,7 @@ export function UpdateSheets({ updates, onDismiss }: { updates: TodayUpdate[]; o
     const n = Math.max(0, Math.min(updates.length - 1, at + d));
     if (n !== at) {
       haptic('select');
+      onLooked?.(u.id);
       setI(n);
     }
   };
@@ -25,12 +31,15 @@ export function UpdateSheets({ updates, onDismiss }: { updates: TodayUpdate[]; o
     <View style={{ backgroundColor: p.surface, borderRadius: RADIUS.l, padding: SPACE.l, gap: SPACE.s }} accessible={false}>
       <View style={{ flexDirection: 'row', gap: 4 }}>
         {updates.map((x, k) => (
-          <View key={x.id} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: k === at ? p.ink : p.line }} />
+          <View key={x.id} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: k === at ? p.ink : unseen.includes(x.id) ? p.accentBright : p.line }} />
         ))}
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text variant="footnote" color={u.urgency === 'today' ? 'accentBright' : 'inkSoft'}>{u.urgencyLabel.toUpperCase()}</Text>
-        <Pressable accessibilityLabel={S.dismiss} onPress={() => onDismiss(u.id)} style={{ paddingHorizontal: SPACE.xs }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.xs }}>
+          {unseen.includes(u.id) ? <View accessibilityLabel={S.newUpdate} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: p.accentBright }} /> : null}
+          <Text variant="footnote" color={u.urgency === 'today' ? 'accentBright' : 'inkSoft'}>{u.urgencyLabel.toUpperCase()}</Text>
+        </View>
+        <Pressable accessibilityLabel={S.dismiss} onPress={() => (onLooked?.(u.id), onDismiss(u.id))} style={{ paddingHorizontal: SPACE.xs }}>
           <SymbolView name="xmark" size={14} tintColor={p.inkFaint} />
         </Pressable>
       </View>
@@ -45,7 +54,7 @@ export function UpdateSheets({ updates, onDismiss }: { updates: TodayUpdate[]; o
           </Pressable>
         ) : null}
       </View>
-      <Text variant="caption" color="inkFaint">{u.source.name}</Text>
+      <Text variant="caption" color="inkFaint">{u.group ? S.groupFor(u.group.index + 1, u.group.count, u.group.title) : u.source.name}</Text>
     </View>
   );
 }
