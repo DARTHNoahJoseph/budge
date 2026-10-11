@@ -17,6 +17,7 @@ import { useShakeToUndo } from '../src/touches/useShakeToUndo';
 import { launchSteps } from '../src/logic/app/firstRun';
 import { APP_VERSION } from '../src/settings/whatsNew';
 import { useStore } from '../src/data/StoreProvider';
+import { LOCK_KEY, LockGate } from '../src/lock/LockGate';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -28,11 +29,13 @@ function Shell() {
   const pathname = usePathname();
   useTouches();
   useShakeToUndo();
+  // Locked: nothing opens over the lock (restoring the last folder, What's new) until it's unlocked.
+  const [locked, setLocked] = useState(() => store.getState().kv[LOCK_KEY] === '1');
 
   // Reopen where you left it: the last tab, then the folder that was open.
   const [restored, setRestored] = useState(false);
   useEffect(() => {
-    if (!drawn || restored) return;
+    if (!drawn || restored || locked) return;
     setRestored(true);
     const s = store.getState();
     const steps = launchSteps({
@@ -50,7 +53,7 @@ function Shell() {
     const t = restoreTarget(s.kv, (id) => !!s.folders[id]);
     if (t.tab !== '/') router.navigate(t.tab);
     if (t.folder) router.push({ pathname: '/folder/[id]', params: { id: t.folder } });
-  }, [drawn, restored, store, router]);
+  }, [drawn, restored, locked, store, router]);
   useEffect(() => {
     const tab = tabOf(pathname);
     if (restored && tab && store.getState().kv['nav.tab'] !== tab) store.setKv('nav.tab', tab);
@@ -89,6 +92,7 @@ function Shell() {
       </Stack>
       <OrbLayer loading={!drawn} />
       <ToastHost />
+      <LockGate onChange={setLocked} />
     </>
   );
 }

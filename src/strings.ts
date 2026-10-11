@@ -102,6 +102,7 @@ export const S = {
   icon: 'Icon',
   newUpdates: (n: number) => (n === 1 ? '1 new update' : `${n} new updates`),
   moveLine: 'Hold and drag to move this line',
+  movePin: 'Hold and drag to move this pin',
   lineTools: { text: 'Text', heading: 'Heading', check: 'Checklist', add: '+ Line', done: 'Done' },
   notDoneYet: 'Not done yet',
   markedDone: 'Marked done',
@@ -113,4 +114,14 @@ export const S = {
   orbTitle: 'The orb',
   resetOrb: 'Put the orb back at the bottom',
   orbHelp: 'Hold the orb and drag it anywhere. Tap it for the menu; hold and let go to catch a thought.',
+  lock: {
+    title: 'Budge 2 is locked',
+    unlock: 'Unlock',
+    prompt: 'Unlock Budge 2',
+    row: (method: string) => `Lock with ${method}`,
+    help: (method: string) => `Budge 2 asks for ${method} when it opens, and after you've been away more than a minute.`,
+    noPasscode: 'Set a passcode in iPhone Settings to lock Budge 2.',
+    turnOnPrompt: (method: string) => `Turn on ${method} for Budge 2`,
+    turnOffPrompt: (method: string) => `Turn off ${method} for Budge 2`,
+  },
 } as const;

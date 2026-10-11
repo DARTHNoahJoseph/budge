@@ -35,6 +35,12 @@
         {
           "color": "#1E8F76"
         }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Budge 2 asks for Face ID to unlock, only if you turn the lock on in Settings."
+        }
       ]
     ],
     "experiments": {

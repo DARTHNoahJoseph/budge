@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dropTarget } from './reorder';
+import { dropLineY, dropTarget } from './reorder';
 
 // Four lines, 40 pt each, stacked from y = 0.
 const tops = [0, 40, 80, 120];
@@ -26,4 +26,12 @@ test('dragging past the end puts it last', () => {
 
 test('dragging past the start puts it first', () => {
   assert.deepEqual(dropTarget(ids, tops, heights, 3, -500), { index: 0, before: 'a' });
+});
+
+test('the drop line sits at the top of the card it goes before, or under the last other card', () => {
+  assert.equal(dropLineY(ids, tops, heights, 0, 'c'), 80);
+  assert.equal(dropLineY(ids, tops, heights, 0, null), 160);
+  // Dragging the last one to the end: the line sits under the one before it.
+  assert.equal(dropLineY(ids, tops, heights, 3, null), 120);
+  assert.equal(dropLineY(['a'], [0], [40], 0, null), 0);
 });

@@ -12,7 +12,8 @@ import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { completedFolders, homeSections } from '../../src/logic/board/order';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
-import { FolderCard } from '../../src/board/FolderCard';
+import { FolderCard, type CardDrag } from '../../src/board/FolderCard';
+import { dropLineY, dropTarget } from '../../src/logic/folder/reorder';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
 import { Empty, Pressable, Screen, Text, undoToast, useTheme } from '../../src/ui';
@@ -76,14 +77,63 @@ export default function Home() {
     );
   }
 
+  // The pins as shown now — cards are memoized, so their handlers read this, never an order captured at render.
+  const pinsNow = useRef<string[]>([]);
+  pinsNow.current = sections.pinned.map((f) => f.id);
+
   function movePin(f: Folder, to: 'top' | 'up' | 'down') {
-    const pins = sections.pinned;
+    const pins = pinsNow.current.map((id) => ({ id }));
     const i = pins.findIndex((x) => x.id === f.id);
     if (to === 'top' && i > 0) store.movePin(f.id, pins[0].id);
     else if (to === 'up' && i > 0) store.movePin(f.id, pins[i - 1].id);
     else if (to === 'down' && i < pins.length - 1) store.movePin(f.id, pins[i + 2]?.id ?? null);
     haptic('light');
   }
+
+  // Dragging a pin (Select): where each pinned card is, which one moves, and where it would land.
+  const layouts = useRef<Record<string, { y: number; h: number }>>({});
+  const [drag, setDrag] = useState<{ id: string; dy: number } | null>(null);
+  const lastTarget = useRef(-1);
+  const place = (ids: string[]) => ({ tops: ids.map((x) => layouts.current[x]?.y ?? 0), hs: ids.map((x) => layouts.current[x]?.h ?? 80) });
+  const target = (id: string, dy: number) => {
+    const ids = pinsNow.current;
+    const from = ids.indexOf(id);
+    const { tops, hs } = place(ids);
+    return { from, ...dropTarget(ids, tops, hs, from, dy) };
+  };
+  const dragOf = (id: string): CardDrag => ({
+    start: () => {
+      haptic('light');
+      lastTarget.current = target(id, 0).from;
+      setDrag({ id, dy: 0 });
+    },
+    move: (dy) => {
+      const t = target(id, dy);
+      if (t.index !== lastTarget.current) {
+        lastTarget.current = t.index;
+        haptic('select');
+      }
+      setDrag({ id, dy });
+    },
+    end: (dy) => {
+      setDrag(null);
+      const t = target(id, dy);
+      if (t.from >= 0 && t.index !== t.from) {
+        store.movePin(id, t.before);
+        haptic('medium');
+      }
+    },
+  });
+  const dropLine = (() => {
+    if (!drag) return null;
+    const ids = pinsNow.current;
+    const from = ids.indexOf(drag.id);
+    if (from < 0) return null;
+    const { tops, hs } = place(ids);
+    const { before } = dropTarget(ids, tops, hs, from, drag.dy);
+    // In the middle of the gap between cards.
+    return dropLineY(ids, tops, hs, from, before) + (before === null ? 1 : -1) * (SPACE.s / 2) - 1;
+  })();
 
   const card = (f: Folder, pinnedSection: boolean) => (
     <FolderCard
@@ -113,6 +163,7 @@ export default function Home() {
         },
         onMove: pinnedSection ? (to) => movePin(f, to) : undefined,
       }}
+      onDrag={pinnedSection && selecting && sections.pinned.length > 1 ? dragOf(f.id) : undefined}
     />
   );
 
@@ -174,7 +225,20 @@ export default function Home() {
             {sections.pinned.length ? (
               <View style={{ gap: SPACE.s }}>
                 <Text variant="footnote" color="inkSoft">{S.pinned.toUpperCase()}</Text>
-                {sections.pinned.map((f) => card(f, true))}
+                <View style={{ gap: SPACE.s }}>
+                  {dropLine !== null ? (
+                    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: dropLine, height: 2, borderRadius: 1, backgroundColor: p.accentBright, zIndex: 20 }} />
+                  ) : null}
+                  {sections.pinned.map((f) => (
+                    <View
+                      key={f.id}
+                      onLayout={(e) => (layouts.current[f.id] = { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height })}
+                      style={drag?.id === f.id ? { transform: [{ translateY: drag.dy }], zIndex: 10, opacity: 0.85 } : undefined}
+                    >
+                      {card(f, true)}
+                    </View>
+                  ))}
+                </View>
               </View>
             ) : null}
             {sections.rest.length ? (

@@ -9,6 +9,7 @@ import Slider from '@react-native-community/slider';
 import { SymbolView } from 'expo-symbols';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { File } from 'expo-file-system';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { ORB_KEY } from '../src/orb/OrbLayer';
@@ -26,6 +27,8 @@ import { toMarkdown } from '../src/logic/export/markdown';
 import { localDateKey } from '../src/logic/services/time';
 import { ActionRow, Group, Row, StepperRow, SwitchRow } from '../src/settings/parts';
 import { WHATS_NEW } from '../src/settings/whatsNew';
+import { LOCK_KEY, checkOwner } from '../src/lock/LockGate';
+import { lockMethod } from '../src/logic/app/lock';
 import { Chip, Pressable, Screen, Text, ToastHost, toast, useTheme, type ThemeChoice } from '../src/ui';
 import { haptic } from '../src/design/haptics';
 import { FONTS, TYPE } from '../src/design/type';
@@ -72,6 +75,32 @@ export default function Settings() {
     }
   }, [kv]);
   const touchesOn = kv['touches.asked'] === 'granted' && perm === 'granted';
+
+  const lockOn = kv[LOCK_KEY] === '1';
+  const [method, setMethod] = useState<'Face ID' | 'Touch ID' | 'passcode'>('Face ID');
+  const [canLock, setCanLock] = useState(true);
+  useEffect(() => {
+    LocalAuthentication.supportedAuthenticationTypesAsync()
+      .then((t) => setMethod(lockMethod({ face: t.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION), finger: t.includes(LocalAuthentication.AuthenticationType.FINGERPRINT) })))
+      .catch(() => {});
+    LocalAuthentication.getEnrolledLevelAsync()
+      .then((l) => setCanLock(l !== LocalAuthentication.SecurityLevel.NONE))
+      .catch(() => setCanLock(false));
+  }, []);
+
+  async function setLock(on: boolean) {
+    if (on) {
+      // Only turn on a lock the phone has just shown it can open.
+      try {
+        const r = await LocalAuthentication.authenticateAsync({ promptMessage: S.lock.turnOnPrompt(method), cancelLabel: S.cancel });
+        if (!r.success) return;
+      } catch {
+        return toast(S.lock.noPasscode);
+      }
+      store.setKv(LOCK_KEY, '1');
+      haptic('success');
+    } else if (await checkOwner(S.lock.turnOffPrompt(method))) store.setKv(LOCK_KEY, '0');
+  }
 
   async function turnOnTouches() {
     if (perm === 'denied') return Linking.openSettings();
@@ -283,6 +312,18 @@ export default function Settings() {
                 {plural(nF, 'folder')}, {plural(nB, 'line')}, {plural(nS, 'space')}, {plural(nSc, 'schedule')}, {plural(nO, 'check-in')}, and your settings.
               </Text>
             </Row>
+          </Group>
+        ) : null}
+
+        {show('lock face id touch passcode privacy unlock') ? (
+          <Group title="Lock" help={canLock || lockOn ? S.lock.help(method) : S.lock.noPasscode}>
+            {canLock || lockOn ? (
+              <SwitchRow first label={S.lock.row(method)} value={lockOn} onChange={(v) => setLock(v).catch(() => {})} />
+            ) : (
+              <Row first>
+                <Text color="inkSoft">{S.lock.row(method)}</Text>
+              </Row>
+            )}
           </Group>
         ) : null}
 

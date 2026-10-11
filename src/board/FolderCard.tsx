@@ -6,6 +6,7 @@
 import { memo } from 'react';
 import { View } from 'react-native';
 import { Link } from 'expo-router';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SymbolView } from 'expo-symbols';
 import type { Folder, Space } from '../data/store';
 import { RADIUS, SPACE } from '../design/space';
@@ -19,6 +20,9 @@ export type CardActions = {
   onDelete: () => void;
   onMove?: (to: 'top' | 'up' | 'down') => void;
 };
+
+/** Hold the handle (Select, pinned cards), then drag: Home moves the pin where it's dropped. */
+export type CardDrag = { start: () => void; move: (dy: number) => void; end: (dy: number) => void };
 
 function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
   folder: Folder; firstLine: string | null; when: string | null; spaces: Space[]; selectMode: boolean; selected: boolean;
@@ -60,18 +64,49 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
 
 type CardProps = {
   folder: Folder; firstLine: string | null; when: string | null; spaces: Space[];
-  selectMode: boolean; selected: boolean; onToggle: () => void; actions: CardActions;
+  selectMode: boolean; selected: boolean; onToggle: () => void; actions: CardActions; onDrag?: CardDrag;
 };
+
+function Handle({ onDrag, onMove }: { onDrag: CardDrag; onMove?: CardActions['onMove'] }) {
+  const { p } = useTheme();
+  return (
+    <GestureDetector
+      gesture={Gesture.Pan()
+        .activateAfterLongPress(200)
+        .runOnJS(true)
+        .onStart(() => onDrag.start())
+        .onUpdate((e) => onDrag.move(e.translationY))
+        .onEnd((e, ok) => onDrag.end(ok ? e.translationY : 0))}
+    >
+      <View
+        accessible
+        accessibilityLabel={S.movePin}
+        accessibilityActions={onMove ? [{ name: 'up', label: S.moveUp }, { name: 'down', label: S.moveDown }] : undefined}
+        onAccessibilityAction={(e) => onMove?.(e.nativeEvent.actionName === 'up' ? 'up' : 'down')}
+        style={{ width: 36, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' }}
+      >
+        <SymbolView name="line.3.horizontal" size={17} tintColor={p.inkFaint} />
+      </View>
+    </GestureDetector>
+  );
+}
 
 /** Re-renders only when what it shows changes (handlers close over the same folder). */
 export const FolderCard = memo(function FolderCard(props: CardProps) {
   const { folder, selectMode, onToggle, actions } = props;
   const label = [folder.title || S.untitled, props.when, props.firstLine].filter(Boolean).join(', ');
   if (selectMode) {
-    return (
-      <Pressable accessibilityLabel={label} accessibilityState={{ selected: props.selected }} haptic="select" onPress={onToggle}>
+    const toggle = (
+      <Pressable accessibilityLabel={label} accessibilityState={{ selected: props.selected }} haptic="select" onPress={onToggle} style={props.onDrag ? { flex: 1 } : undefined}>
         <Body {...props} />
       </Pressable>
+    );
+    if (!props.onDrag) return toggle;
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: -SPACE.s }}>
+        {toggle}
+        <Handle onDrag={props.onDrag} onMove={actions.onMove} />
+      </View>
     );
   }
   return (
@@ -100,4 +135,4 @@ export const FolderCard = memo(function FolderCard(props: CardProps) {
 }, (a, b) =>
   a.folder === b.folder && a.firstLine === b.firstLine && a.when === b.when && a.selectMode === b.selectMode &&
   a.selected === b.selected && a.spaces.length === b.spaces.length && a.spaces.every((s, i) => s === b.spaces[i]) &&
-  !!a.actions.onMove === !!b.actions.onMove);
+  !!a.actions.onMove === !!b.actions.onMove && !!a.onDrag === !!b.onDrag);

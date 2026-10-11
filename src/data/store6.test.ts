@@ -24,3 +24,26 @@ test('updateSchedule refuses a folder without one, and nonsense durations', () =
   assert.equal(s.updateSchedule(f.id, { durationMinutes: 0 }), false);
   assert.equal(s.updateSchedule(f.id, { durationMinutes: 60 }), false); // nothing changes
 });
+
+test('pins: moving among the pins one Space shows keeps the others in place; one undo puts it back', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const mk = (t: string) => s.createFolder({ title: t })!;
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(mk);
+  for (const f of [d, c, b, a]) s.setPinned(f.id, true); // order: a b c d
+  const order = () =>
+    Object.values(s.getState().folders)
+      .filter((f) => f.pinned)
+      .sort((x, y) => x.pinOrder! - y.pinOrder!)
+      .map((f) => f.title)
+      .join('');
+  assert.equal(order(), 'abcd');
+  // A Space shows a, c, d: drag d before a.
+  s.movePin(d.id, a.id);
+  assert.equal(order(), 'dabc');
+  // Drag a to the end of what's shown (null): after c and d both.
+  s.movePin(a.id, null);
+  assert.equal(order(), 'dbca');
+  assert.equal(s.undoLabel(), 'Moved a pin');
+  s.undo();
+  assert.equal(order(), 'dabc');
+});
