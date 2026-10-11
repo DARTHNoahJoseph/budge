@@ -9,6 +9,8 @@ import { newSince, unseenIds, withSeen } from '../../src/logic/today/newUpdates'
 import { retap } from '../../src/logic/app/retap';
 import { localDateKey } from '../../src/logic/services/time';
 import { WeekPeek } from '../../src/today/WeekPeek';
+import { formatMinute } from '../../src/logic/services/time';
+import { usePhoneEvents } from '../../src/calendar/usePhoneEvents';
 import { blocksByDay } from '../../src/calendar/data';
 import { Tip } from '../../src/ui';
 import { orbDone } from '../../src/logic/orb/mood';
@@ -66,6 +68,7 @@ function TodayPage() {
   const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now), [folders, schedules, occurrences, now]);
   const m = useMemo(() => todayModel({ engine, profile: profileFrom(kv), now, dismissed }), [engine, kv, now, dismissed]);
   const todayKey = localDateKey(0, now);
+  const phoneEvents = usePhoneEvents(todayKey, 1);
   const peekDays = useMemo(() => blocksByDay(engine, todayKey, 7), [engine, todayKey]);
   const travel = useMemo(() => Object.fromEntries(engine.goals.map((g) => [g.id, g.travelMinutes])), [engine]);
   // Updates that arrive while you're here: a quiet pill, never a jump in the page (X's "new posts").
@@ -185,6 +188,18 @@ function TodayPage() {
               onLooked={lookedAt}
               onDismiss={(id) => store.setKv('updates.dismissed', JSON.stringify([...dismissed, id].slice(-200)))}
             />
+          </View>
+        ) : null}
+
+        {(phoneEvents[todayKey] ?? []).length ? (
+          <View style={{ marginBottom: SPACE.xl, gap: SPACE.xs }} accessible={false}>
+            <Text variant="footnote" color="inkSoft" accessibilityRole="header">{S.fromCalendar.toUpperCase()}</Text>
+            {phoneEvents[todayKey].map((e) => (
+              <View key={e.id} accessible accessibilityLabel={`${e.title}, ${e.allDay ? S.allDay : `${formatMinute(e.startMinute)} to ${formatMinute(e.endMinute % 1440)}`}`} style={{ flexDirection: 'row', gap: SPACE.m, paddingVertical: 2 }}>
+                <Text variant="subhead" color="inkFaint" style={{ width: 64 }}>{e.allDay ? S.allDay : formatMinute(e.startMinute)}</Text>
+                <Text variant="subhead" color="inkSoft" style={{ flex: 1 }} numberOfLines={1}>{e.title}</Text>
+              </View>
+            ))}
           </View>
         ) : null}
 

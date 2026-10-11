@@ -28,6 +28,8 @@ import { localDateKey } from '../src/logic/services/time';
 import { ActionRow, Group, Row, StepperRow, SwitchRow } from '../src/settings/parts';
 import { WHATS_NEW } from '../src/settings/whatsNew';
 import { LOCK_KEY, checkOwner } from '../src/lock/LockGate';
+import { EVENTS_KEY, askForCalendar } from '../src/calendar/usePhoneEvents';
+import * as Calendar from 'expo-calendar/legacy';
 import { lockMethod } from '../src/logic/app/lock';
 import { Chip, Pressable, Screen, Text, ToastHost, toast, useTheme, type ThemeChoice } from '../src/ui';
 import { haptic } from '../src/design/haptics';
@@ -75,6 +77,21 @@ export default function Settings() {
     }
   }, [kv]);
   const touchesOn = kv['touches.asked'] === 'granted' && perm === 'granted';
+
+  const calOn = kv[EVENTS_KEY] === 'on';
+  const [calPerm, setCalPerm] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
+  useEffect(() => {
+    if (calOn) Calendar.getCalendarPermissionsAsync().then((r) => setCalPerm(r.status === 'granted' ? 'granted' : r.canAskAgain ? 'undetermined' : 'denied')).catch(() => {});
+  }, [calOn, kv]);
+  async function setCalendar(on: boolean) {
+    if (!on) return store.setKv(EVENTS_KEY, 'off');
+    const r = await askForCalendar();
+    setCalPerm(r);
+    if (r === 'granted') {
+      store.setKv(EVENTS_KEY, 'on');
+      haptic('success');
+    } else toast(S.calendarDenied);
+  }
 
   const lockOn = kv[LOCK_KEY] === '1';
   const [method, setMethod] = useState<'Face ID' | 'Touch ID' | 'passcode'>(S.settingsCopy.faceId);
@@ -312,6 +329,16 @@ export default function Settings() {
                 {plural(nF, 'folder')}, {plural(nB, 'line')}, {plural(nS, 'space')}, {plural(nSc, 'schedule')}, {plural(nO, 'check-in')}, and your settings.
               </Text>
             </Row>
+          </Group>
+        ) : null}
+
+        {show(S.calendarKeywords) ? (
+          <Group title={S.fromCalendar} help={calPerm === 'denied' && calOn ? S.calendarDenied : S.showCalendarHelp}>
+            {calPerm === 'denied' && calOn ? (
+              <ActionRow first label={S.settingsCopy.openIphoneSettings} onPress={() => Linking.openSettings()} />
+            ) : (
+              <SwitchRow first label={S.showCalendar} value={calOn} onChange={(v) => setCalendar(v).catch(() => {})} />
+            )}
           </Group>
         ) : null}
 

@@ -102,15 +102,22 @@ export function DayView({
             return (
               <Pressable
                 key={o.id}
-                accessibilityLabel={`${b.title}, ${formatMinute(b.startMinute)} to ${formatMinute(b.endMinute % 1440)}`}
-                onPress={() => onOpen(b.folderId)}
+                accessibilityLabel={`${b.title}, ${formatMinute(b.startMinute)} to ${formatMinute(b.endMinute % 1440)}${b.external ? `, ${S.fromCalendar}` : ''}`}
+                disabled={b.external}
+                onPress={() => !b.external && onOpen(b.folderId)}
                 style={{
                   position: 'absolute', top: o.top, height, left: GUTTER + SPACE.s + o.column * w, width: w - 2,
                   minHeight: 0, justifyContent: 'flex-start',
                 }}
               >
-                <View style={{ flex: 1, borderRadius: RADIUS.s - 4, backgroundColor: b.color, opacity: b.done ? 0.45 : 0.9, paddingHorizontal: SPACE.s, paddingVertical: 2 }}>
-                  <Text variant="footnote" numberOfLines={height > 40 ? 2 : 1} style={{ color: '#FFFFFF' }}>{b.title}</Text>
+                <View
+                  style={
+                    b.external
+                      ? { flex: 1, borderRadius: RADIUS.s - 4, backgroundColor: p.surfaceSunken, borderLeftWidth: 3, borderLeftColor: p.inkFaint, paddingHorizontal: SPACE.s, paddingVertical: 2 }
+                      : { flex: 1, borderRadius: RADIUS.s - 4, backgroundColor: b.color, opacity: b.done ? 0.45 : 0.9, paddingHorizontal: SPACE.s, paddingVertical: 2 }
+                  }
+                >
+                  <Text variant="footnote" numberOfLines={height > 40 ? 2 : 1} style={{ color: b.external ? p.inkSoft : '#FFFFFF' }}>{b.title}</Text>
                   {resizing?.id === o.id ? <Text variant="caption" style={{ color: '#FFFFFF' }}>{formatMinute(b.startMinute)}–{formatMinute((b.startMinute + len) % 1440)}</Text> : null}
                 </View>
                 {b.resizable && onResize ? (

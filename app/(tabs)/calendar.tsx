@@ -11,12 +11,13 @@ import { toEngine } from '../../src/logic/today/adapter';
 import { nextLevel, monthGrid, weekOf, type Level } from '../../src/logic/calendar/geometry';
 import { addDays } from '../../src/logic/services/schedules';
 import { formatMinute, localDateKey } from '../../src/logic/services/time';
-import { blocksByDay } from '../../src/calendar/data';
+import { blocksByDay, eventBlocks } from '../../src/calendar/data';
 import { DayView } from '../../src/calendar/DayView';
 import { WeekView } from '../../src/calendar/WeekView';
 import { MonthView } from '../../src/calendar/MonthView';
 import { useNow } from '../../src/today/useNow';
 import { retap } from '../../src/logic/app/retap';
+import { usePhoneEvents } from '../../src/calendar/usePhoneEvents';
 import { Chip, Text, undoToast } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { PAGE_MARGIN, SPACE } from '../../src/design/space';
@@ -48,6 +49,7 @@ export default function Calendar() {
   const grid = useMemo(() => monthGrid(day), [day]);
   const week = useMemo(() => weekOf(day), [day]);
   const byDay = useMemo(() => blocksByDay(engine, grid[0][0], 42), [engine, grid]);
+  const phoneEvents = usePhoneEvents(day, 1);
 
   const setLevel = (l: Level) => l !== level && (haptic('light'), store.setKv('calendar.level', l));
   const setDay = (d: string) => store.setKv('calendar.day', d);
@@ -110,7 +112,7 @@ export default function Calendar() {
       <GestureDetector gesture={gestures}>
         <View style={{ flex: 1, paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.m }}>
           {level === 'day' ? (
-            <DayView blocks={byDay[day] ?? []} isToday={day === today} nowMinute={nowMinute} width={inner} onOpen={open} onCreate={day >= today ? create : undefined} onResize={resize} />
+            <DayView blocks={[...(byDay[day] ?? []), ...eventBlocks(phoneEvents[day] ?? [])]} isToday={day === today} nowMinute={nowMinute} width={inner} onOpen={open} onCreate={day >= today ? create : undefined} onResize={resize} />
           ) : level === 'week' ? (
             <WeekView days={week} byDay={byDay} today={today} selected={day} nowMinute={nowMinute} width={inner} onSelect={setDay} onOpen={open} />
           ) : (

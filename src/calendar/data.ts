@@ -5,7 +5,8 @@ import { isResizable } from '../logic/calendar/geometry';
 import { CHARACTER } from '../design/palette';
 
 export type CalBlock = { id: string; folderId: string; title: string; startMinute: number; endMinute: number; color: string; done: boolean; finished?: boolean;
-  /** A schedule's own regular point (not a moved one): its length can be dragged. */ resizable?: boolean };
+  /** A schedule's own regular point (not a moved one): its length can be dragged. */ resizable?: boolean;
+  /** An event from the phone's calendar: shown, never opened or changed. */ external?: boolean };
 
 export function blocksByDay(engine: ReturnType<typeof toEngine>, from: string, days: number): Record<string, CalBlock[]> {
   const titles = new Map(engine.goals.map((g) => [g.id, g.title]));
@@ -34,4 +35,11 @@ export function blocksByDay(engine: ReturnType<typeof toEngine>, from: string, d
     });
   }
   return out;
+}
+
+/** The phone's timed events as calendar blocks (read-only, drawn quietly). All-day ones stay out of the hour grid. */
+export function eventBlocks(events: { id: string; title: string; startMinute: number; endMinute: number; allDay: boolean }[]): CalBlock[] {
+  return events
+    .filter((e) => !e.allDay)
+    .map((e) => ({ id: `ev:${e.id}`, folderId: '', title: e.title, startMinute: e.startMinute, endMinute: e.endMinute, color: '', done: false, external: true }));
 }

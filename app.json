@@ -41,6 +41,12 @@
         {
           "faceIDPermission": "Budge 2 asks for Face ID to unlock, only if you turn the lock on in Settings."
         }
+      ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Budge 2 shows your events beside your plans, read-only, only if you turn it on in Settings."
+        }
       ]
     ],
     "experiments": {
