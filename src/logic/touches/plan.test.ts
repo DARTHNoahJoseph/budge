@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { toEngine, DEFAULT_PROFILE } from '../today/adapter';
-import { DEFAULT_TOUCH_PREFS, MAX_TOUCHES, parseTouchPrefs, planTouches } from './plan';
+import { DEFAULT_TOUCH_PREFS, MAX_TOUCHES, delivery, parseTouchPrefs, planTouches } from './plan';
 
 const folder = (id: string, title = id) => ({
   id, title, color: null, symbol: null, gravity: null, pinned: false, pinOrder: null, createdAt: 1, touchedAt: 1, completedAt: null,
@@ -95,4 +95,9 @@ test('the brief never comes before you wake: a late riser gets it at wake time',
   });
   const brief = t.find((x) => x.kind === 'morning-brief')!;
   assert.equal(brief.fireAt.getHours() * 60 + brief.fireAt.getMinutes(), 8 * 60);
+});
+
+test('how each touch reaches you: a leave-by heads-up is time-sensitive (gets through Focus); the brief is ordinary; each kind is its own thread', () => {
+  assert.deepEqual(delivery('pre-departure'), { interruptionLevel: 'timeSensitive', threadIdentifier: 'b2:pre-departure' });
+  assert.deepEqual(delivery('morning-brief'), { interruptionLevel: 'active', threadIdentifier: 'b2:morning-brief' });
 });

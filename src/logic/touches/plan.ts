@@ -80,3 +80,12 @@ export function planTouches(input: { engine: ReturnType<typeof toEngine>; profil
     .sort((a, b) => a.fireAt.getTime() - b.fireAt.getTime() || a.id.localeCompare(b.id))
     .slice(0, MAX_TOUCHES);
 }
+
+/**
+ * How a touch reaches you (iOS): a leave-by heads-up is time-sensitive — it matters now, so it may come through a
+ * Focus — while the brief is an ordinary notification (summaries and Focus hold it as they like). Each kind gathers
+ * in its own thread. (Time-sensitive needs Apple's entitlement in a real build; without it iOS treats it as ordinary.)
+ */
+export function delivery(kind: Touch['kind']): { interruptionLevel: 'active' | 'timeSensitive'; threadIdentifier: string } {
+  return { interruptionLevel: kind === 'pre-departure' ? 'timeSensitive' : 'active', threadIdentifier: `b2:${kind}` };
+}

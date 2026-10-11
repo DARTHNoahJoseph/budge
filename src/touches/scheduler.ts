@@ -4,7 +4,7 @@
  * permission — that happens once, in context (src/touches/AskCard.tsx). Quiet: banners, no sound, no badge.
  */
 import * as Notifications from 'expo-notifications';
-import type { Touch } from '../logic/touches/plan';
+import { delivery, type Touch } from '../logic/touches/plan';
 
 const PREFIX = 'b2:';
 
@@ -12,7 +12,8 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
 });
 
-const sig = (t: Touch) => `${t.fireAt.getTime()}|${t.title}|${t.body}`;
+// The delivery is part of it, so touches scheduled before it existed are rescheduled with it.
+const sig = (t: Touch) => `${t.fireAt.getTime()}|${t.title}|${t.body}|${delivery(t.kind).interruptionLevel}`;
 
 export async function permission(): Promise<'granted' | 'denied' | 'undetermined'> {
   const p = await Notifications.getPermissionsAsync();
@@ -36,7 +37,7 @@ export async function reconcile(plan: Touch[]): Promise<void> {
   for (const [identifier, t] of want) {
     await Notifications.scheduleNotificationAsync({
       identifier,
-      content: { title: t.title, body: t.body, data: { sig: sig(t), kind: t.kind } },
+      content: { title: t.title, body: t.body, data: { sig: sig(t), kind: t.kind }, ...delivery(t.kind) },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: t.fireAt },
     });
   }
