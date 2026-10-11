@@ -14,3 +14,4 @@
 | 10 | Fold the first heading; in the second heading, type `/` → Text | The lines stay in view (the folded section opens) — an edit never hides what you could see |
 | 11 | A folded heading | No ≡ handle (unfold it to move it) |
 | 12 | Lock the phone and wait for a touch | A banner, no sound |
+| 13 | Settings → What's new (or reopen after updating); a folder → Spaces | The title and Done sit above the text, never over it; the title stays put as you scroll |

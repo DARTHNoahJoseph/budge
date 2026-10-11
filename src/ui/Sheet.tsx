@@ -7,19 +7,28 @@ import { ToastHost } from './Toast';
 import { useTheme } from './ThemeProvider';
 import { S } from '../strings';
 
-/** A sheet's page: title + Done on one row, one scroll, its own toast host. */
+/**
+ * A sheet's page: title + Done on one row, one scroll, its own toast host. The title row is the scroll's first
+ * child, pinned (sticky): in a form sheet with detents, iOS lays the sheet's scroll view out from the top, so a
+ * title row placed above it is drawn underneath the content.
+ */
 export function Sheet({ title, onDone, children }: { title: string; onDone: () => void; children: ReactNode }) {
   const { p } = useTheme();
   return (
     <View style={{ flex: 1, backgroundColor: p.ground }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.l }}>
-        <Text variant="title2" accessibilityRole="header">{title}</Text>
-        <Pressable accessibilityLabel={S.done} haptic="light" onPress={onDone} style={{ paddingHorizontal: SPACE.s }}>
-          <Text variant="headline" color="accentBright">{S.done}</Text>
-        </Pressable>
-      </View>
-      <ScrollView contentContainerStyle={{ padding: PAGE_MARGIN, gap: SPACE.l, paddingBottom: SPACE.xxxl * 3 }} keyboardShouldPersistTaps="handled">
-        {children}
+      <ScrollView stickyHeaderIndices={[0]} contentContainerStyle={{ paddingBottom: SPACE.xxxl * 3 }} keyboardShouldPersistTaps="handled">
+        <View
+          style={{
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: p.ground,
+            paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.l, paddingBottom: SPACE.s,
+          }}
+        >
+          <Text variant="title2" accessibilityRole="header" style={{ flexShrink: 1 }}>{title}</Text>
+          <Pressable accessibilityLabel={S.done} haptic="light" onPress={onDone} style={{ paddingHorizontal: SPACE.s }}>
+            <Text variant="headline" color="accentBright">{S.done}</Text>
+          </Pressable>
+        </View>
+        <View style={{ paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.s, gap: SPACE.l }}>{children}</View>
       </ScrollView>
       <ToastHost />
     </View>
