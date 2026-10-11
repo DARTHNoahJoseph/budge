@@ -3,9 +3,9 @@
  * computed word on the shape of the day. Every number is Budge's (the ported engines); every line is
  * rule-written. When nothing's left: "That's the day."
  */
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScrollView } from 'react-native';
-import { newSince } from '../../src/logic/today/newUpdates';
+import { newSince, withSeen } from '../../src/logic/today/newUpdates';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,6 +23,9 @@ import { Pressable, Screen, Text, undoToast, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { RADIUS, SPACE } from '../../src/design/space';
 import { S } from '../../src/strings';
+
+/** How far down still counts as "at the top" (the Updates in view), in points. */
+const TOP_SLACK = 80;
 
 function TodayPage() {
   const store = useStore();
@@ -55,15 +58,18 @@ function TodayPage() {
     }
   }, [seenRaw]);
   const ids = useMemo(() => m.updates.map((u) => u.id), [m.updates]);
-  const fresh = newSince(seen, ids);
+  // At the top, the Updates are in view: what's shown is seen. The pill is only for what arrives while scrolled down.
+  const [atTop, setAtTop] = useState(true);
+  const fresh = atTop ? 0 : newSince(seen, ids);
   useEffect(() => {
-    // The first look marks everything seen; later ones only when the pill is tapped.
-    if (seen === null) store.setKv('updates.seen', JSON.stringify(ids));
-  }, [seen, ids, store]);
+    if (!atTop) return;
+    const next = withSeen(seen, ids);
+    if (next) store.setKv('updates.seen', JSON.stringify(next));
+  }, [atTop, seen, ids, store]);
   const showNew = () => {
     haptic('light');
     scrollRef.current?.scrollTo({ y: 0, animated: true });
-    store.setKv('updates.seen', JSON.stringify(ids));
+    setAtTop(true);
   };
   const goalOf = useCallback((b: PlannerBlock) => m.view.find((v) => v.id === b.id), [m.view]);
 
@@ -98,7 +104,15 @@ function TodayPage() {
 
   return (
     <View style={{ flex: 1 }}>
-      <Screen title={S.todayTitle} ref={scrollRef}>
+      <Screen
+        title={S.todayTitle}
+        ref={scrollRef}
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          const top = e.nativeEvent.contentOffset.y + e.nativeEvent.contentInset.top <= TOP_SLACK;
+          if (top !== atTop) setAtTop(top);
+        }}
+      >
         <Text variant="subhead" color="inkSoft" style={{ marginTop: -SPACE.m, marginBottom: SPACE.l }}>{dateLine}</Text>
 
         <View style={{ backgroundColor: p.surface, borderRadius: RADIUS.l, padding: SPACE.l, gap: SPACE.xs, marginBottom: SPACE.xl }}>

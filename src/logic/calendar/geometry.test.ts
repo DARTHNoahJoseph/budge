@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY_END, DAY_START, HOUR_PT, dayRange, layoutDay, minuteToY, monthGrid, nextLevel, resizedDuration, weekOf, yToMinute } from './geometry';
+import { DAY_END, DAY_START, HOUR_PT, dayRange, layoutDay, minuteToY, monthGrid, nextLevel, resizedDuration, weekOf, yToMinute, isResizable } from './geometry';
 
 test('month grid always has six weeks starting on Sunday', () => {
   const g = monthGrid('2026-10-10');
@@ -70,4 +70,30 @@ test('resizing by the bottom edge snaps to 15 minutes, never under 15', () => {
   assert.equal(resizedDuration(9 * 60, 60, HOUR_PT / 2, r), 90);
   assert.equal(resizedDuration(9 * 60, 60, -HOUR_PT * 2, r), 15);
   assert.equal(resizedDuration(9 * 60, 60, HOUR_PT * 0.2, r), 75);
+});
+
+test('resizing: a touch that doesn’t reach the next quarter changes nothing (off-quarter starts, short and late points)', () => {
+  const r = { start: 6 * 60, end: 22 * 60 };
+  // 9:10 for 60 (ends 10:10): a few points' drag keeps 60, not 65.
+  assert.equal(resizedDuration(9 * 60 + 10, 60, 2, r), 60);
+  // A 5-minute point barely touched stays 5.
+  assert.equal(resizedDuration(9 * 60, 5, 1, r), 5);
+  // 23:00 for 120 (runs past midnight) barely touched keeps its 120.
+  assert.equal(resizedDuration(23 * 60, 120, 2, r), 120);
+});
+
+test('resizing never runs past midnight, but a point already past it can keep (not grow) its length', () => {
+  const r = { start: 6 * 60, end: 22 * 60 };
+  assert.equal(resizedDuration(23 * 60, 30, HOUR_PT * 3, r), 60);
+  assert.equal(resizedDuration(23 * 60, 120, HOUR_PT, r), 120);
+  assert.equal(resizedDuration(23 * 60, 120, -HOUR_PT, r), 60);
+});
+
+test('only a schedule’s own regular point can be resized — not a moved one, a stored one, or one without a schedule', () => {
+  const stored = new Set(['s1@2026-10-12']);
+  assert.equal(isResizable({ id: 's1@2026-10-13', scheduleId: 's1', date: '2026-10-13', status: 'pending' }, stored), true);
+  assert.equal(isResizable({ id: 's1@2026-10-12', scheduleId: 's1', date: '2026-10-12', status: 'pending' }, stored), false);
+  assert.equal(isResizable({ id: 'moved-1', scheduleId: 's1', date: '2026-10-14', status: 'pending' }, stored), false);
+  assert.equal(isResizable({ id: 's1@2026-10-13', scheduleId: 's1', date: '2026-10-13', status: 'done' }, stored), false);
+  assert.equal(isResizable({ id: 'x', scheduleId: undefined, date: '2026-10-13', status: 'pending' }, stored), false);
 });

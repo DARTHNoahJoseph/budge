@@ -1,5 +1,5 @@
 /** Budge 2 — calendar geometry: month grids, weeks (Sun–Sat), the hour planner's scale, overlaps, pinch levels. Pure. */
-import { addDays, weekdayOf } from '../services/schedules';
+import { addDays, occurrenceId, weekdayOf } from '../services/schedules';
 
 export const HOUR_PT = 56;
 export const DAY_START = 6 * 60;
@@ -81,9 +81,25 @@ export function nextLevel(level: Level, pinch: 'in' | 'out'): Level {
   return LEVELS[Math.max(0, Math.min(LEVELS.length - 1, i))];
 }
 
-/** Dragging a block's bottom edge: its new length, snapped to 15 min, never under 15, never past midnight. */
-export function resizedDuration(start: number, duration: number, dy: number, r: Range): number {
-  const end = start + duration + (dy / HOUR_PT) * 60;
-  const snapped = Math.round(end / 15) * 15;
-  return Math.max(15, Math.min(Math.min(1440, Math.max(r.end, 1440)) - start, snapped - start));
+/**
+ * Dragging a block's bottom edge: its new length, snapped to 15 min, never under 15, never past midnight. Until the
+ * snapped end actually moves off the old end's quarter, nothing changes (an off-quarter, 5-minute or past-midnight
+ * point keeps its length when only touched); a point already past midnight can keep, but not grow, its length.
+ */
+export function resizedDuration(start: number, duration: number, dy: number, _r: Range): number {
+  const oldEnd = start + duration;
+  const snapped = Math.round((oldEnd + (dy / HOUR_PT) * 60) / 15) * 15;
+  if (snapped === Math.round(oldEnd / 15) * 15) return duration;
+  return Math.max(15, Math.min(Math.max(1440 - start, duration), snapped - start));
+}
+
+/**
+ * Which points can be resized: only a schedule's own regular point (generated, never stored). A moved or
+ * postponed point is its own stored row — dragging it must not change the whole schedule.
+ */
+export function isResizable(
+  b: { id: string; scheduleId?: string; date: string; status: string },
+  storedIds: Set<string>,
+): boolean {
+  return !!b.scheduleId && b.status === 'pending' && b.id === occurrenceId(b.scheduleId, b.date) && !storedIds.has(b.id);
 }

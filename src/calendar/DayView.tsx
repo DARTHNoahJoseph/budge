@@ -78,7 +78,9 @@ export function DayView({
             const w = lane / o.columns;
             const len = resizing?.id === o.id ? resizing.minutes : b.endMinute - b.startMinute;
             const height = resizing?.id === o.id ? Math.max(22, minuteToY(b.startMinute + len, range) - o.top) : o.height;
+            // Hold first (as every drag in Budge 2): a scroll or a swipe to the next day that starts on the edge never resizes.
             const edge = Gesture.Pan()
+              .activateAfterLongPress(200)
               .runOnJS(true)
               .onStart(() => {
                 lastLen.current = b.endMinute - b.startMinute;

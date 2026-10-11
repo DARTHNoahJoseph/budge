@@ -1,11 +1,14 @@
 /**
  * The optional lock (Settings → Lock with Face ID): on launch, and after more than a minute away (rules in
- * src/logic/app/lock.ts). A full-screen cover above everything, sheets included — the orb and one Unlock button.
- * While the lock is on and the app is away, the cover goes up, so coming back never flashes what's inside. Face ID is asked for as soon as the app is in front; the phone's passcode is the
+ * src/logic/app/lock.ts). A cover with the orb and one Unlock button, added straight onto the window
+ * (FullWindowOverlay), so it sits above any open sheet — a React Native Modal can't be presented while a sheet is.
+ * While the lock is on and the app goes away, the cover goes up too (best effort: iOS may take its app-switcher
+ * picture before it draws). Face ID is asked for as soon as the app is in front; the phone's passcode is the
  * fallback. A phone that can't check at all any more (no passcode) opens: the lock never shuts anyone out.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Keyboard, Modal, View } from 'react-native';
+import { AppState, Keyboard, View } from 'react-native';
+import { FullWindowOverlay } from 'react-native-screens';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useStoreState } from '../data/StoreProvider';
 import { afterFailure, lockStart, lockStep, type LockState } from '../logic/app/lock';
@@ -88,10 +91,10 @@ export function LockGate({ onChange }: { onChange?: (locked: boolean) => void })
     if (locked && !away && AppState.currentState === 'active') unlock();
   }, [locked, away, unlock]);
 
-  const visible = locked || (away && enabled);
+  if (!(locked || (away && enabled))) return null;
   return (
-    <Modal visible={visible} animationType="fade" presentationStyle="overFullScreen" transparent={false} statusBarTranslucent onRequestClose={() => {}}>
-      <View accessibilityViewIsModal style={{ flex: 1, backgroundColor: p.ground, alignItems: 'center', justifyContent: 'center', gap: SPACE.xl }}>
+    <FullWindowOverlay>
+      <View accessibilityViewIsModal style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: p.ground, alignItems: 'center', justifyContent: 'center', gap: SPACE.xl }}>
         <Orb size={88} center={{ x: 0, y: 0 }} calm={reduceMotion} interactive={false} />
         {locked ? (
           <>
@@ -102,6 +105,6 @@ export function LockGate({ onChange }: { onChange?: (locked: boolean) => void })
           </>
         ) : null}
       </View>
-    </Modal>
+    </FullWindowOverlay>
   );
 }
