@@ -8,23 +8,26 @@ product and rules as Budge; a separate app. Founder: Noah.
 
 ## Right now — read this first (2026-10-11)
 
-**Phases 1–5, polish 1, done-folder history and the new introduction are all on `main`** (`80ca8b0`, pushed),
-phone-served and working on the founder's iPhone in Expo Go. 337 tests on main.
+**Phases 1–5, polish 1, done-folder history, the introduction and backlog 2 are all on `main`** (pushed). 358 tests.
+Backlog 2 (What's new 0.6.0) was finished and reviewed in a cloud session on 2026-10-11, so **it is not on the phone
+yet**. On the Mac, in `~/Documents/budge-2`:
+`git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
+`npm ci` (new module: `expo-local-authentication`), then restart the dev server (below). Run `npx expo-doctor` there
+too: the cloud session couldn't reach Expo's servers, so 2 of its 21 checks went unchecked (19 passed).
 
-**In progress: branch `backlog-2`** in the worktree `~/Documents/budge-2-b2` (its own `node_modules`). The founder
-said "Go" on four backlog items; two and a half are built, committed as WIP, **not yet on the phone**:
+Backlog 2, built (phone check: `docs/PHONE-CHECK-B2.md`):
 
-| Item | State |
+| Item | Where |
 |---|---|
-| Resize a point in Day view (drag its bottom edge; snaps 15 min; tick per step; updates the folder's schedule in place with Undo "Now 7–8:30am") | **Built** — `store.updateSchedule` (same id, tested), `resizedDuration` (tested), `src/calendar/DayView.tsx` edge handle, handler in `app/(tabs)/calendar.tsx` |
-| "N new updates" pill on Today (X's "new posts"; tap → scroll to top, mark seen) | **Built** — `newSince` (tested), kv `updates.seen`, pill in `app/(tabs)/today.tsx` |
-| Optional Face ID lock (on launch, and after > 1 min away) | **Logic only** — `src/logic/app/lock.ts` `shouldLock` (tested); `expo-local-authentication` installed. **To do:** a `LockGate` in `app/_layout.tsx` (AppState: background → remember time; active/launch → `shouldLock` → overlay with the orb + "Unlock" → `LocalAuthentication.authenticateAsync`), and Settings → "Lock with Face ID" (check `hasHardwareAsync`/`isEnrolledAsync`, authenticate once to turn on; kv `lock.v1`). |
-| Drag pinned folders on Home to reorder | **Not started.** Plan: in Select mode, pinned cards show a ≡ handle; same pattern as folder lines (`dropTarget` in `src/logic/folder/reorder.ts` + `store.movePin(id, before)`); cards' heights via `onLayout`; read current order at call time (memoized rows). |
+| Resize a point in Day view: hold its bottom edge, drag; snaps 15 min; tick per step; Undo "Now 7–8:30am". Changes the folder's schedule (every repeat). Only a schedule's own regular point resizes — a moved/postponed one doesn't (`isResizable`) | `store.updateSchedule`, `resizedDuration` + `isResizable` (`src/logic/calendar/geometry.ts`), `src/calendar/DayView.tsx`, `app/(tabs)/calendar.tsx` |
+| "N new updates" pill on Today: only for Updates that arrive while scrolled down; at the top, what's shown counts as seen | `newSince` / `withSeen` (`src/logic/today/newUpdates.ts`), kv `updates.seen`, `app/(tabs)/today.tsx` |
+| Optional lock with Face ID (Touch ID / passcode by phone): on launch and after > 1 min away. Cover is a `FullWindowOverlay` (above open sheets — an RN Modal can't be). Passcode fallback; a phone that can no longer authenticate opens (never a lock-out). Launch restore / What's new wait for unlock; no shake-undo while locked; a link opened while locked is sent back | `src/logic/app/lock.ts` (state machine, tested), `src/lock/LockGate.tsx`, `app/_layout.tsx`, Settings → Lock (kv `lock.v1`, authenticate to turn on and off) |
+| Drag pinned folders to reorder: Home → Select → hold a pin's ≡ handle (VoiceOver: Move up/down actions) | `app/(tabs)/index.tsx`, `src/board/FolderCard.tsx`, `dropLineY` in `src/logic/folder/reorder.ts`, `store.movePin` |
 
-**To finish `backlog-2`:** build the two to-dos above → `npm test`, `npx tsc --noEmit`, `npx expo-doctor`,
-`npx expo export --platform ios` → independent review (it touches schedules = data) → fix → in `~/Documents/budge-2`:
-`git worktree remove --force ../budge-2-b2`, `git merge --ff-only backlog-2`, `npm ci` (new module), restart the dev
-server → add rows to a phone checklist → bump `APP_VERSION` in `src/settings/whatsNew.ts` with a line per item.
+Two independent reviews ran; everything Critical/Important is fixed. **Deferred minors:** the app-switcher picture
+may still show content (the cover is drawn on 'background', iOS may snapshot first); a shake-undo Alert already up
+when the app leaves stays above the cover; a link that switches *tabs* while locked isn't undone (it's under the
+cover anyway).
 
 **Dev server:** Terminal tab "Budge 2 dev server (tunnel)" in `~/Documents/budge-2` (on `main`):
 `npx expo start --tunnel --port 8082` → **`exp://ismysdu-darthdaddy-8082.exp.direct`**. `.expo/settings.json` must keep
@@ -32,7 +35,7 @@ server → add rows to a phone checklist → bump `APP_VERSION` in `src/settings
 from outside: `curl -s -H "expo-platform: ios" https://ismysdu-darthdaddy-8082.exp.direct/` returns the manifest.
 Expo project: **@darthdaddy/budge-2** (founder opens it from Expo Go → Development servers).
 
-**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`) — he's said
+**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`) — he's said
 "looks good / move forward" throughout; nothing outstanding reported.
 
 **How we've worked (keep doing it):** founder says "go / move forward" → plan briefly → build test-first →
@@ -40,9 +43,8 @@ all four checks → fresh independent review (opus subagent) for anything touchi
 Minors to a "deferred" list in the ledger) → merge to `main` → make sure the phone gets it (bundle via the tunnel) →
 plain-words summary. Ledgers: `.superpowers/sdd/*` (git-ignored, in the main checkout).
 
-**Backlog after `backlog-2`:** `docs/AUDIT-P5.md` — 19 Partial / 15 Gap rows. Most agreed-on next: drag folders on
-Home (beyond pins), symbol effects, menus that show their gesture, Home by time of day, Space color tinting its page,
-Face ID (above). Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
+**Backlog next:** `docs/AUDIT-P5.md` — 18 Partial / 13 Gap rows left. Most agreed-on next: drag folders on
+Home (beyond pins), symbol effects, menus that show their gesture, Home by time of day, Space color tinting its page. Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
 first: cost), Sign in with Apple, a development build (widgets, Live Activities, share extension), TestFlight (needs the
 Apple Developer account), the founder's character art, the three-month reflection (needs folder history).
 

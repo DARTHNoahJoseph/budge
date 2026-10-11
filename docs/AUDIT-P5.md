@@ -39,7 +39,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Apple — iOS and its own apps #17 | Pull down to search (Mail, Spotlight) | Q6 | **Built** | P2 · pull down on Home |
 | Apple — iOS and its own apps #18 | Primary actions within thumb reach at the bottom | Q10 | **Built** | P1 layout rule |
 | Apple — iOS and its own apps #21 | Reminders parses "tomorrow 5pm" as you type | Q6 | **Built** | P2 · capture parses dates and times |
-| Apple — iOS and its own apps #22 | Calendar: drag to create and resize, with haptic ticks | Q2 | **Partial** | Drag to create in Day; resizing an existing block isn't built. |
+| Apple — iOS and its own apps #22 | Calendar: drag to create and resize, with haptic ticks | Q2 | **Built (backlog 2)** | Drag to create in Day; hold a point's bottom edge to resize, a tick per 15 min. |
 | Apple — iOS and its own apps #23 | Photos: one continuous pinch between year, month and day | Q2 | **Built** | P3 · pinch Month ↔ Week ↔ Day |
 | Apple — iOS and its own apps #24 | Notes opens instantly with the cursor ready; no Save button | Q1 | **Built** | P2 · folder notes autosave |
 | Apple — iOS and its own apps #25 | Health explains exactly where data lives; on-device by default | Q9 | **Built** | P4 · "What Budge knows" page |
@@ -53,7 +53,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Apple — iOS and its own apps #33 | The launch screen is the first frame, so launch feels instant | Q1 | **Built** | P1 · ground color + orb |
 | X / Twitter #1 | Pull-to-refresh (born in Tweetie): the action is part of the scroll | Q2 | **Built** | P2 · adapted: the pull opens search (data is local, nothing to refresh) |
 | X / Twitter #2 | The timeline remembers your position across launches | Q4 | **Built** | P2 · state restoration per screen |
-| X / Twitter #3 | "New posts" pill instead of shoving content under your thumb | Q4 | **Gap** | A new Update doesn't announce itself as a pill yet. |
+| X / Twitter #3 | "New posts" pill instead of shoving content under your thumb | Q4 | **Built (backlog 2)** | An Update that arrives while you're scrolled down shows a "new updates" pill; tap → top. |
 | X / Twitter #4 | Compose from anywhere with a floating button | Q6 | **Built** | P2 · hold the orb, let go → capture |
 | X / Twitter #5 | Drafts saved automatically and recoverable | Q4 | **Built** | P2 · capture draft on every keystroke |
 | X / Twitter #6 | Like answers instantly (optimistic), animation + haptic | Q1 | **Built** | P1 · every write local and instant |
@@ -92,7 +92,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Facebook #16 | Download your information | Q9 | **Built** | P4 · Export |
 | Facebook #17 | Delete your account and data | Q9 | **Built** | P4 · Delete everything |
 | Facebook #18 | Colored backgrounds for short posts | Q3 | **Built** | P2 · folder colors |
-| Facebook #19 | App lock with Face ID (Messenger) | Q9 | **Gap** | No Face ID lock yet. |
+| Facebook #19 | App lock with Face ID (Messenger) | Q9 | **Built (backlog 2)** | Settings → Lock: Face ID on launch and after a minute away; passcode fallback. |
 | Facebook #20 | Choose "Most recent" over ranked | Q9 | **Gap** | Home sorts by last touched only. |
 | Facebook #21 | Prefetching the next items before you reach them | Q1 | **Built** | P3 · tomorrow's plan computed ahead |
 | Instagram #1 | Upload starts before you tap Share | Q1 | **Built** | P2 · capture is parsed and staged while typing |
@@ -129,7 +129,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Things 3 #8 | A check animation that feels finished, not celebrated | Q2 | **Built** | P3 · check-in Done |
 | Things 3 #9 | Swipe right to schedule, left to select | Q2 | **Built in P5** | Swipe right on a point = Done (scheduling stays in the fan). |
 | Things 3 #10 | Tap and drag down to multi-select | Q2 | **Partial** | Select mode with taps; no drag-down multi-select. |
-| Things 3 #11 | Drag-and-drop with a lift, everywhere | Q5 | **Partial** | Lines drag to reorder (polish 1); pins still move by menu. |
+| Things 3 #11 | Drag-and-drop with a lift, everywhere | Q5 | **Partial** | Lines and pins (Select) drag to reorder; other folders on Home don't drag yet. |
 | Things 3 #12 | Whitespace, bold headings, color only with meaning | Q3 | **Built** | P1 |
 | Things 3 #13 | Logbook: completed things are kept, out of the way | Q4 | **Built in P5** | Mark a folder done; Completed (collapsed) at the bottom of Home; Undo. |
 | Things 3 #14 | Deadlines flag gently, never alarm | Q8 | **Built** | P3 · Updates wording (already Budge's) |
