@@ -2,7 +2,7 @@
  * One point on Today. Tap → the fan; hold ⅓ s and slide → choose and let go; double-tap → Done (with Undo).
  * A leave-by time can say why. Done reads finished, not celebrated.
  */
-import { memo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -13,7 +13,7 @@ import { CHARACTER } from '../design/palette';
 import { SPRINGS } from '../design/motion';
 import { haptic } from '../design/haptics';
 import { RADIUS, SPACE } from '../design/space';
-import { Pressable, Text, useTheme } from '../ui';
+import { Pressable, Sym, Text, useTheme } from '../ui';
 import { useFan } from './FanLayer';
 import { S } from '../strings';
 
@@ -25,6 +25,12 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
   const [showWhy, setShowWhy] = useState(false);
   const options = fanOptions(block);
   const done = block.status === 'done';
+  // Marked done while on screen: the check bounces in once (a quiet acknowledgement, not a celebration).
+  const wasDone = useRef(done);
+  const justDone = done && !wasDone.current;
+  useEffect(() => {
+    wasDone.current = done;
+  }, [done]);
   const settled = block.status === 'missed' && !block.recovery.length;
 
   const pick = (id: string) => onPick(block, id);
@@ -101,7 +107,7 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
           }}
         >
           {done ? (
-            <SymbolView name="checkmark.circle.fill" size={20} tintColor={p.done} />
+            <Sym name="checkmark.circle.fill" size={20} tintColor={p.done} playNow={justDone} />
           ) : (
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: DOT[block.color] ?? CHARACTER.budge, marginHorizontal: 5 }} />
           )}

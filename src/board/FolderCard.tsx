@@ -10,7 +10,8 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SymbolView } from 'expo-symbols';
 import type { Folder, Space } from '../data/store';
 import { RADIUS, SPACE } from '../design/space';
-import { Pressable, Text, useTheme } from '../ui';
+import { Pressable, Sym, Text, useTheme } from '../ui';
+import { justPinned } from '../logic/app/recent';
 import { S } from '../strings';
 
 export type CardActions = {
@@ -38,11 +39,11 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
       <View style={{ width: 4, backgroundColor: folder.color ?? 'transparent' }} />
       <View style={{ flex: 1, paddingHorizontal: SPACE.l, paddingVertical: SPACE.m, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
-          {folder.pinned ? <SymbolView name="pin.fill" size={13} tintColor={p.inkFaint} /> : null}
+          {folder.pinned ? <Sym name="pin.fill" size={13} tintColor={p.inkFaint} playIf={() => justPinned.take(folder.id, Date.now())} /> : null}
           {folder.symbol ? <SymbolView name={folder.symbol as never} size={17} tintColor={folder.color ?? p.accentBright} /> : null}
           <Text variant="headline" numberOfLines={2} style={{ flex: 1 }}>{folder.title || S.untitled}</Text>
           {selectMode ? (
-            <SymbolView name={selected ? 'checkmark.circle.fill' : 'circle'} size={22} tintColor={selected ? p.accentBright : p.inkFaint} />
+            <Sym name={selected ? 'checkmark.circle.fill' : 'circle'} size={22} tintColor={selected ? p.accentBright : p.inkFaint} playOn={selected} />
           ) : null}
         </View>
         {firstLine ? <Text variant="subhead" color="inkSoft" numberOfLines={2}>{firstLine}</Text> : null}

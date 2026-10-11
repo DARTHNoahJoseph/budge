@@ -14,6 +14,7 @@ import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard, type CardDrag } from '../../src/board/FolderCard';
 import { dropLineY, dropTarget } from '../../src/logic/folder/reorder';
+import { justPinned } from '../../src/logic/app/recent';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
 import { Empty, Pressable, Screen, Text, undoToast, useTheme } from '../../src/ui';
@@ -147,6 +148,7 @@ export default function Home() {
       onToggle={() => toggle(f.id)}
       actions={{
         onPin: () => {
+          if (!f.pinned) justPinned.mark([f.id], Date.now());
           store.setPinned(f.id, !f.pinned);
           haptic('light');
         },
@@ -280,6 +282,7 @@ export default function Home() {
               accessibilityLabel={S.pin}
               disabled={!picked.length}
               onPress={() => {
+                justPinned.mark(picked, Date.now());
                 if (store.pinFolders(picked)) {
                   haptic('light');
                   undoToast(store, S.pinnedN(picked.length));
