@@ -77,7 +77,7 @@ export default function Settings() {
   const touchesOn = kv['touches.asked'] === 'granted' && perm === 'granted';
 
   const lockOn = kv[LOCK_KEY] === '1';
-  const [method, setMethod] = useState<'Face ID' | 'Touch ID' | 'passcode'>('Face ID');
+  const [method, setMethod] = useState<'Face ID' | 'Touch ID' | 'passcode'>(S.settingsCopy.faceId);
   const [canLock, setCanLock] = useState(true);
   useEffect(() => {
     LocalAuthentication.supportedAuthenticationTypesAsync()
@@ -128,7 +128,7 @@ export default function Settings() {
 
   async function exportNow() {
     const f = writeExport(store.exportAll());
-    if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { mimeType: 'application/json', dialogTitle: 'Export Budge 2' });
+    if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(f.uri, { mimeType: 'application/json', dialogTitle: S.settingsCopy.exportBudge });
   }
 
   async function exportMarkdownNow() {
@@ -159,10 +159,10 @@ export default function Settings() {
   function restoreNow() {
     const [latest] = listBeforeImport();
     if (!latest) return;
-    Alert.alert('Restore from before the last import?', 'What is here now will be replaced by the copy made before your last import.', [
+    Alert.alert(S.settingsCopy.restoreFromBeforeThe, S.settingsCopy.whatIsHereNow, [
       { text: S.cancel, style: 'cancel' },
       {
-        text: 'Restore',
+        text: S.settingsCopy.restore,
         onPress: async () => {
           try {
             const r = store.importAll(JSON.parse(await latest.text()));
@@ -180,12 +180,12 @@ export default function Settings() {
 
   function deleteNow() {
     Alert.alert(
-      'Delete everything?',
+      S.settingsCopy.deleteEverything,
       `${plural(nF, 'folder')}, ${plural(nB, 'line')}, ${plural(nS, 'space')}, ${plural(nSc, 'schedule')} and ${plural(nO, 'check-in')} will be gone from this phone, with every export and backup copy Budge made. This can't be undone. (Files you saved elsewhere, like in Files, stay there.)`,
       [
         { text: S.cancel, style: 'cancel' },
         {
-          text: 'Delete everything',
+          text: S.settingsCopy.deleteEverything2,
           style: 'destructive',
           onPress: () => {
             if (store.deleteEverything()) {
@@ -219,7 +219,7 @@ export default function Settings() {
           />
         </View>
 
-        {show('look theme dark light black') ? (
+        {show(S.settingsCopy.lookThemeDarkLight) ? (
           <Group title={S.themeTitle}>
             {CHOICES.map((c, i) => (
               <Row key={c} first={i === 0}>
@@ -234,12 +234,12 @@ export default function Settings() {
           </Group>
         ) : null}
 
-        {show('customize typeface font text size') ? (
-          <Group title="Typeface and text size" help={FACES.find((f) => f.id === text.face)?.about}>
+        {show(S.settingsCopy.customizeTypefaceFontText) ? (
+          <Group title={S.settingsCopy.typefaceAndTextSize} help={FACES.find((f) => f.id === text.face)?.about}>
             <Row first>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.s }}>
                 {FACES.map((f) => (
-                  <Chip key={f.id} label={f.id === 'budge' ? 'Budge 2' : f.label} selected={f.id === text.face} onPress={() => setJson('text.v1', { ...text, face: f.id })} />
+                  <Chip key={f.id} label={f.id === 'budge' ? S.settingsCopy.budge : f.label} selected={f.id === text.face} onPress={() => setJson('text.v1', { ...text, face: f.id })} />
                 ))}
               </View>
             </Row>
@@ -251,13 +251,13 @@ export default function Settings() {
               </View>
             </Row>
             <Row>
-              <Text variant="title2">The quick note</Text>
-              <Text color="inkSoft">This is how your folders and Today will read.</Text>
+              <Text variant="title2">{S.settingsCopy.theQuickNote}</Text>
+              <Text color="inkSoft">{S.settingsCopy.thisIsHowYour}</Text>
             </Row>
           </Group>
         ) : null}
 
-        {show('orb size bottom position') ? (
+        {show(S.settingsCopy.orbSizeBottomPosition) ? (
           <Group title={S.orbTitle} help={S.orbHelp}>
             <Row first>
               <View style={{ alignItems: 'center', height: ORB_MAX + SPACE.s, justifyContent: 'center' }}>
@@ -276,37 +276,37 @@ export default function Settings() {
                 }}
                 onSlidingComplete={(v) => setJson(ORB_KEY, { ...orb, size: v })}
               />
-              <Text variant="footnote" color="inkSoft">{orbSize <= 52 ? '¼ inch' : orbSize <= 92 ? 'About ½ inch' : orbSize <= 124 ? '¾ inch' : '1 inch'}</Text>
+              <Text variant="footnote" color="inkSoft">{orbSize <= 52 ? S.settingsCopy.inch : orbSize <= 92 ? S.settingsCopy.aboutInch : orbSize <= 124 ? S.settingsCopy.inch2 : S.settingsCopy.inch3}</Text>
             </Row>
             <ActionRow label={S.resetOrb} onPress={() => setJson(ORB_KEY, { ...orb, spot: null })} />
           </Group>
         ) : null}
 
-        {show('touches notifications brief heads-up leave') ? (
+        {show(S.settingsCopy.touchesNotificationsBriefHeads) ? (
           <Group
-            title="Touches"
+            title={S.settingsCopy.touches}
             help={
               perm === 'denied'
-                ? 'Notifications are off in iPhone Settings. Budge works fine without them.'
-                : 'Budge only speaks on days with something on. Nothing on the other days.'
+                ? S.settingsCopy.notificationsAreOffIn
+                : S.settingsCopy.budgeOnlySpeaksOn
             }
           >
-            {!touchesOn ? <ActionRow first label={perm === 'denied' ? 'Open iPhone Settings' : 'Turn on touches'} onPress={turnOnTouches} /> : null}
-            <SwitchRow first={touchesOn} label="Morning brief" value={touches.brief} onChange={(v) => setJson('touches.v1', { ...touches, brief: v })} />
-            <StepperRow label="Brief at" value={formatMinute(profile.briefMinute)} onMinus={() => shift('briefMinute', -15)} onPlus={() => shift('briefMinute', 15)} />
-            <SwitchRow label="Heads-up before leaving" value={touches.departure} onChange={(v) => setJson('touches.v1', { ...touches, departure: v })} />
+            {!touchesOn ? <ActionRow first label={perm === 'denied' ? S.settingsCopy.openIphoneSettings : S.settingsCopy.turnOnTouches} onPress={turnOnTouches} /> : null}
+            <SwitchRow first={touchesOn} label={S.settingsCopy.morningBrief} value={touches.brief} onChange={(v) => setJson('touches.v1', { ...touches, brief: v })} />
+            <StepperRow label={S.settingsCopy.briefAt} value={formatMinute(profile.briefMinute)} onMinus={() => shift('briefMinute', -15)} onPlus={() => shift('briefMinute', 15)} />
+            <SwitchRow label={S.settingsCopy.headsUpBeforeLeaving} value={touches.departure} onChange={(v) => setJson('touches.v1', { ...touches, departure: v })} />
           </Group>
         ) : null}
 
-        {show('your day wake sleep bed') ? (
-          <Group title="Your day" help="Budge never touches you before you wake or after bedtime.">
-            <StepperRow first label="Wake" value={formatMinute(profile.wakeMinute)} onMinus={() => shift('wakeMinute', -30)} onPlus={() => shift('wakeMinute', 30)} />
-            <StepperRow label="Bedtime" value={formatMinute(profile.sleepStartMinute)} onMinus={() => shift('sleepStartMinute', -30)} onPlus={() => shift('sleepStartMinute', 30)} />
+        {show(S.settingsCopy.yourDayWakeSleep) ? (
+          <Group title={S.settingsCopy.yourDay} help={S.settingsCopy.budgeNeverTouchesYou}>
+            <StepperRow first label={S.settingsCopy.wake} value={formatMinute(profile.wakeMinute)} onMinus={() => shift('wakeMinute', -30)} onPlus={() => shift('wakeMinute', 30)} />
+            <StepperRow label={S.settingsCopy.bedtime} value={formatMinute(profile.sleepStartMinute)} onMinus={() => shift('sleepStartMinute', -30)} onPlus={() => shift('sleepStartMinute', 30)} />
           </Group>
         ) : null}
 
-        {show('what budge knows privacy data stored') ? (
-          <Group title="What Budge knows" help="All of it stays on this phone. Nothing is sent anywhere — there's no account and no server.">
+        {show(S.settingsCopy.whatBudgeKnowsPrivacy) ? (
+          <Group title={S.settingsCopy.whatBudgeKnows} help={S.settingsCopy.allOfItStays}>
             <Row first>
               <Text>
                 {plural(nF, 'folder')}, {plural(nB, 'line')}, {plural(nS, 'space')}, {plural(nSc, 'schedule')}, {plural(nO, 'check-in')}, and your settings.
@@ -315,8 +315,8 @@ export default function Settings() {
           </Group>
         ) : null}
 
-        {show('lock face id touch passcode privacy unlock') ? (
-          <Group title="Lock" help={canLock || lockOn ? S.lock.help(method) : S.lock.noPasscode}>
+        {show(S.settingsCopy.lockFaceIdTouch) ? (
+          <Group title={S.settingsCopy.lock} help={canLock || lockOn ? S.lock.help(method) : S.lock.noPasscode}>
             {canLock || lockOn ? (
               <SwitchRow first label={S.lock.row(method)} value={lockOn} onChange={(v) => setLock(v).catch(() => {})} />
             ) : (
@@ -327,19 +327,19 @@ export default function Settings() {
           </Group>
         ) : null}
 
-        {show('data export import delete backup') ? (
-          <Group title="Your data">
-            <ActionRow first label="Export everything" onPress={() => exportNow().catch(() => toast(S.toasts.exportFailed))} />
+        {show(S.settingsCopy.dataExportImportDelete) ? (
+          <Group title={S.settingsCopy.yourData}>
+            <ActionRow first label={S.settingsCopy.exportEverything} onPress={() => exportNow().catch(() => toast(S.toasts.exportFailed))} />
             <ActionRow label={S.exportMarkdown} onPress={() => exportMarkdownNow().catch(() => toast(S.toasts.exportFailed))} />
-            <ActionRow label="Import a Budge 2 export" onPress={() => importNow().catch(() => toast(S.toasts.importFailed))} />
-            {restorable ? <ActionRow label="Restore from before the last import" onPress={restoreNow} /> : null}
-            <ActionRow danger label="Delete everything" onPress={deleteNow} />
+            <ActionRow label={S.settingsCopy.importABudgeExport} onPress={() => importNow().catch(() => toast(S.toasts.importFailed))} />
+            {restorable ? <ActionRow label={S.settingsCopy.restoreFromBeforeThe2} onPress={restoreNow} /> : null}
+            <ActionRow danger label={S.settingsCopy.deleteEverything2} onPress={deleteNow} />
           </Group>
         ) : null}
 
-        {show("what's new whats new update version") ? (
+        {show(S.settingsCopy.whatSNewWhats) ? (
           <Group title={`What's new · ${WHATS_NEW.version}`}>
-            <ActionRow first label="Show the introduction again" onPress={() => router.push('/onboarding')} />
+            <ActionRow first label={S.settingsCopy.showTheIntroductionAgain} onPress={() => router.push('/onboarding')} />
             {WHATS_NEW.lines.map((l, i) => (
               <Row key={i}>
                 <Text variant="callout">{l}</Text>

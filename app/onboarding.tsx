@@ -86,10 +86,10 @@ function OrbLesson({ onDone }: { onDone: () => void }) {
 
   return (
     <View style={{ gap: SPACE.m }}>
-      <Text variant="title" accessibilityRole="header">Meet the orb</Text>
-      <Text color="inkSoft">{open ? 'Your pages, around it. Now go to Today — tap it, or slide your finger onto it.' : 'It sits at the bottom of every screen. Tap it.'}</Text>
+      <Text variant="title" accessibilityRole="header">{S.introCopy.meetTheOrb}</Text>
+      <Text color="inkSoft">{open ? S.introCopy.yourPagesAroundIt : S.introCopy.itSitsAtThe}</Text>
       <GestureDetector gesture={Gesture.Exclusive(slide, tap)}>
-        <View style={{ width: box.w, height: box.h }} accessible accessibilityLabel={open ? 'The orb, with your pages around it' : 'The orb. Tap it.'}>
+        <View style={{ width: box.w, height: box.h }} accessible accessibilityLabel={open ? S.introCopy.theOrbWithYour : S.introCopy.theOrbTapIt}>
           {open
             ? MENU.map((m, i) => (
                 <Pressable
@@ -115,7 +115,7 @@ function OrbLesson({ onDone }: { onDone: () => void }) {
           </View>
         </View>
       </GestureDetector>
-      <Text variant="footnote" color="inkSoft">Hold the orb and let go anytime to catch a thought. Hold and move it to put it somewhere else.</Text>
+      <Text variant="footnote" color="inkSoft">{S.introCopy.holdTheOrbAnd}</Text>
     </View>
   );
 }
@@ -125,7 +125,7 @@ function CheckinLesson({ title, onDone }: { title: string; onDone: () => void })
   const [status, setStatus] = useState<'pending' | 'done' | 'missed'>('pending');
   const block = useMemo<PlannerBlock>(
     () => ({
-      id: 'practice', title, startMinute: 540, endMinute: 600, time: 'A practice point', leaveBy: null,
+      id: 'practice', title, startMinute: 540, endMinute: 600, time: S.introCopy.aPracticePoint, leaveBy: null,
       status, color: 'budge', actionable: true, postpone: status === 'pending' ? 'tomorrow' : null, recovery: [],
     }),
     [title, status],
@@ -139,14 +139,14 @@ function CheckinLesson({ title, onDone }: { title: string; onDone: () => void })
   );
   return (
     <View style={{ gap: SPACE.m }}>
-      <Text variant="title" accessibilityRole="header">Check in</Text>
-      <Text color="inkSoft">On Today, each thing you've planned is a point. Tap it to check in — or swipe it right for done.</Text>
+      <Text variant="title" accessibilityRole="header">{S.introCopy.checkIn}</Text>
+      <Text color="inkSoft">{S.introCopy.onTodayEachThing}</Text>
       <PointRow block={block} why={null} onPick={onPick} />
       {status !== 'pending' ? (
         <>
-          <Text>That's all Budge keeps: what happened. No scores, no streaks — and "Not today" is a decision, not a miss.</Text>
+          <Text>{S.introCopy.thatSAllBudge}</Text>
           <Pressable accessibilityLabel={S.a11y.next} onPress={onDone} style={{ alignSelf: 'flex-start' }}>
-            <Text variant="headline" color="accentBright">Next</Text>
+            <Text variant="headline" color="accentBright">{S.introCopy.next}</Text>
           </Pressable>
         </>
       ) : null}
@@ -229,8 +229,8 @@ function Intro() {
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: p.ground, paddingTop: insets.top + SPACE.l, paddingBottom: insets.bottom + SPACE.l, paddingHorizontal: PAGE_MARGIN }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <Dots at={i} of={steps.length} />
-        <Pressable accessibilityLabel={step === 'hello' ? 'Skip the introduction' : 'Skip this step'} onPress={step === 'hello' ? finish : next}>
-          <Text variant="headline" color="inkSoft">Skip</Text>
+        <Pressable accessibilityLabel={step === 'hello' ? S.introCopy.skipTheIntroduction : S.introCopy.skipThisStep} onPress={step === 'hello' ? finish : next}>
+          <Text variant="headline" color="inkSoft">{S.introCopy.skip}</Text>
         </Pressable>
       </View>
 
@@ -240,19 +240,19 @@ function Intro() {
             <View style={{ alignItems: 'center', marginBottom: SPACE.l }}>
               <Orb size={140} center={{ x: 0, y: 0 }} calm={false} interactive={false} />
             </View>
-            <Text variant="largeTitle" accessibilityRole="header">Hi. I'm Budge.</Text>
-            <Text>I keep your ideas in folders and lay your day out, so the things you mean to do get done.</Text>
-            <Text color="inkSoft">No account. Nothing leaves this phone. No streaks, no scores — and I only speak up when there's something worth saying. Let's set you up by doing it.</Text>
+            <Text variant="largeTitle" accessibilityRole="header">{S.introCopy.hiIMBudge}</Text>
+            <Text>{S.introCopy.iKeepYourIdeas}</Text>
+            <Text color="inkSoft">{S.introCopy.noAccountNothingLeaves}</Text>
           </>
         ) : step === 'idea' ? (
           <>
-            <Text variant="title" accessibilityRole="header">What's one thing on your mind?</Text>
-            <Text color="inkSoft">Each idea gets a folder. Add a time and Budge plans it — try "gym mon 7am".</Text>
+            <Text variant="title" accessibilityRole="header">{S.introCopy.whatSOneThing}</Text>
+            <Text color="inkSoft">{S.introCopy.eachIdeaGetsA}</Text>
             <TextInput
               autoFocus
               value={text}
               onChangeText={setText}
-              placeholder="e.g. gym every mon and wed 7am"
+              placeholder={S.introCopy.eGGymEvery}
               placeholderTextColor={p.inkFaint}
               multiline
               submitBehavior="submit"
@@ -265,8 +265,8 @@ function Intro() {
           </>
         ) : step === 'space' ? (
           <>
-            <Text variant="title" accessibilityRole="header">Give it a home</Text>
-            <Text color="inkSoft">Spaces are pages of their own — Work, Home, the gym. A folder can live in several. Home still shows everything.</Text>
+            <Text variant="title" accessibilityRole="header">{S.introCopy.giveItAHome}</Text>
+            <Text color="inkSoft">{S.introCopy.spacesArePagesOf}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.s }}>
               {SPACE_SUGGESTIONS.map((s) => (
                 <Chip key={s.name} label={s.name} color={s.color} onPress={() => makeSpace(s.name, s.color)} />
@@ -275,7 +275,7 @@ function Intro() {
             <TextInput
               value={spaceName}
               onChangeText={setSpaceName}
-              placeholder="Or name your own"
+              placeholder={S.introCopy.orNameYourOwn}
               placeholderTextColor={p.inkFaint}
               returnKeyType="done"
               onSubmitEditing={() => makeSpace(spaceName, SPACE_SUGGESTIONS[0].color)}
@@ -286,19 +286,19 @@ function Intro() {
         ) : step === 'orb' ? (
           <OrbLesson onDone={next} />
         ) : step === 'checkin' ? (
-          <CheckinLesson title={folderTitle || 'Your first thing'} onDone={next} />
+          <CheckinLesson title={folderTitle || S.introCopy.yourFirstThing} onDone={next} />
         ) : (
           <>
-            <Text variant="title" accessibilityRole="header">Your day</Text>
-            <Text color="inkSoft">So I never speak up before you're awake or after you're in bed.</Text>
-            <Group title="Your day">
-              <StepperRow first label="Wake" value={formatMinute(profile.wakeMinute)} onMinus={() => shift('wakeMinute', -30)} onPlus={() => shift('wakeMinute', 30)} />
-              <StepperRow label="Bedtime" value={formatMinute(profile.sleepStartMinute)} onMinus={() => shift('sleepStartMinute', -30)} onPlus={() => shift('sleepStartMinute', 30)} />
+            <Text variant="title" accessibilityRole="header">{S.introCopy.yourDay}</Text>
+            <Text color="inkSoft">{S.introCopy.soINeverSpeak}</Text>
+            <Group title={S.introCopy.yourDay}>
+              <StepperRow first label={S.introCopy.wake} value={formatMinute(profile.wakeMinute)} onMinus={() => shift('wakeMinute', -30)} onPlus={() => shift('wakeMinute', 30)} />
+              <StepperRow label={S.introCopy.bedtime} value={formatMinute(profile.sleepStartMinute)} onMinus={() => shift('sleepStartMinute', -30)} onPlus={() => shift('sleepStartMinute', 30)} />
             </Group>
             {step === 'day+touches' ? (
               <View style={{ gap: SPACE.s }}>
                 <Text variant="headline">Want a heads-up for "{folderTitle}"?</Text>
-                <Text color="inkSoft">A short brief on mornings with something on, and a nudge before you need to leave. Nothing on the other days.</Text>
+                <Text color="inkSoft">{S.introCopy.aShortBriefOn}</Text>
                 <View style={{ flexDirection: 'row', gap: SPACE.m }}>
                   <Pressable
                     accessibilityLabel={S.a11y.yesPlease}
@@ -311,10 +311,10 @@ function Intro() {
                     }}
                     style={{ backgroundColor: p.surface, borderRadius: RADIUS.m, paddingHorizontal: SPACE.l }}
                   >
-                    <Text variant="headline" color="accentBright">Yes, please</Text>
+                    <Text variant="headline" color="accentBright">{S.introCopy.yesPlease}</Text>
                   </Pressable>
                   <Pressable accessibilityLabel={S.a11y.notNow} onPress={() => store.setKv('touches.asked', 'later')} style={{ paddingHorizontal: SPACE.m }}>
-                    <Text variant="headline" color="inkSoft">Not now</Text>
+                    <Text variant="headline" color="inkSoft">{S.introCopy.notNow}</Text>
                   </Pressable>
                 </View>
               </View>
@@ -325,11 +325,11 @@ function Intro() {
 
       <View style={{ gap: SPACE.l }}>
         {step === 'hello'
-          ? primary('Start', next)
+          ? primary(S.introCopy.start, next)
           : step === 'idea'
-            ? primary('Make it', makeIdea, !text.trim())
+            ? primary(S.introCopy.makeIt, makeIdea, !text.trim())
             : step === 'day' || step === 'day+touches'
-              ? primary('Done', finish)
+              ? primary(S.introCopy.done, finish)
               : null}
       </View>
     </KeyboardAvoidingView>

@@ -208,7 +208,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Airbnb #19 | Illustrated empty states | Q7 | **Built** | P2 |
 | Airbnb #20 | Haptics on date selection | Q2 | **Built** | P3 |
 | Airbnb #21 | Copy is short and kind | Q8 | **Built** | P1 · voice rules carried over |
-| Airbnb #22 | Strings ready for every language | Q10 | **Partial** | Toasts and accessibility labels now in strings.ts (backlog 5); Settings' section titles and some onboarding copy are still literals. |
+| Airbnb #22 | Strings ready for every language | Q10 | **Built (backlog 8)** | Every user-facing line is in strings.ts (toasts, accessibility, Settings, the introduction, search keywords). |
 | Airbnb #23 | Map and list stay in sync | Q5 | **Built** | P3 · Week and Day share one selection |
 | Headspace #1 | Every element serves one feeling (calm) | Q8 | **Built** | P1 · tone check on every screen |
 | Headspace #2 | Soft palette, rounded forms | Q3 | **Built** | P1 |
