@@ -26,7 +26,7 @@ export default function Capture() {
   const text = useStoreState((s) => s.drafts[KEY] ?? '');
   // From the calendar: the day and time are already written; the thought goes after them.
   // From the calendar: the exact day and time, as a schedule of their own (the text can still override it).
-  const params = useLocalSearchParams<{ date?: string; start?: string; end?: string }>();
+  const params = useLocalSearchParams<{ date?: string; start?: string; end?: string; space?: string }>();
   const fromCalendar =
     params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date) && params.start
       ? {
@@ -36,7 +36,12 @@ export default function Capture() {
       : null;
   const spaces = useStoreState((s) => s.spaces);
   const homeSpace = useStoreState((s) => s.kv['home.space'] || null);
-  const [preset, setPreset] = useState<string[]>(() => (homeSpace && store.getState().spaces[homeSpace] ? [homeSpace] : []));
+  // The Space it's for: the one the orb was dropped on, else the one Home is showing.
+  const [preset, setPreset] = useState<string[]>(() => {
+    const s = store.getState().spaces;
+    if (params.space && s[params.space]) return [params.space];
+    return homeSpace && s[homeSpace] ? [homeSpace] : [];
+  });
   const list = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
   const parsed = useMemo(() => parseCapture(text, new Date(), list), [text, list]);
   // Tap the date chip to ignore it: the words stay in the title and nothing is scheduled.

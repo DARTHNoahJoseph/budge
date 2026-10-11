@@ -65,7 +65,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | X / Twitter #12 | Reply composer keeps the original visible above it | Q4 | **Built** | P2 · capture sheet over its context |
 | X / Twitter #13 | Search shows recents and suggestions instantly | Q1 | **Built in P5** | Search shows your recent searches when empty. |
 | X / Twitter #14 | Lists: curated sub-timelines | Q9 | **Built** | P2 · Spaces |
-| X / Twitter #15 | Pick-your-interests onboarding | Q7 | **Gap** | Onboarding doesn't ask about life areas — part of the founder's introduction rework. |
+| X / Twitter #15 | Pick-your-interests onboarding | Q7 | **Deferred** | The introduction asks for a first idea's Space (one life area); asking for several is the founder's call (he shaped the introduction). |
 | X / Twitter #16 | Haptic tick at the refresh threshold | Q2 | **Built** | P2 · at the search threshold |
 | X / Twitter #17 | "Lights out" true-black dark mode | Q10 | **Built** | P4 · OLED black option |
 | X / Twitter #18 | Alt-text prompts for images | Q10 | **N/A** | No images in Budge 2 yet. |
@@ -119,7 +119,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Instagram #22 | Images placeholder with their dominant color | Q1 | **N/A** | No images; cards draw at once. |
 | Instagram #23 | Gestures are discoverable by doing (swipe, hold) | Q5 | **Built (backlog 7)** | Gestures taught in place, once: Today's swipe, a folder's ≡ drag, holding a folder on Home (kv `tips.seen`). |
 | Instagram #24 | Accessibility: alt text, captions | Q10 | **N/A** | No images or media. |
-| Things 3 #1 | Magic Plus: drag the + to where the new item belongs | Q6 | **Partial** | Capture is one hold away anywhere; no drag-to-place +. |
+| Things 3 #1 | Magic Plus: drag the + to where the new item belongs | Q6 | **Built (backlog 8)** | Drag the orb onto a Space on Home and let go: Capture opens in that Space; the orb glides back. |
 | Things 3 #2 | Quick Entry with natural-language dates | Q6 | **Built** | P2 |
 | Things 3 #3 | "When": Today / This Evening / Someday, not just dates | Q9 | **Built** | P3 · Morning / Afternoon / Evening on Today |
 | Things 3 #4 | This Evening section | Q9 | **Built** | P3 |
@@ -128,7 +128,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Things 3 #7 | Checklists inside a to-do | Q3 | **Built** | P2 · checklist blocks |
 | Things 3 #8 | A check animation that feels finished, not celebrated | Q2 | **Built** | P3 · check-in Done |
 | Things 3 #9 | Swipe right to schedule, left to select | Q2 | **Built in P5** | Swipe right on a point = Done (scheduling stays in the fan). |
-| Things 3 #10 | Tap and drag down to multi-select | Q2 | **Partial** | Select mode with taps; no drag-down multi-select. |
+| Things 3 #10 | Tap and drag down to multi-select | Q2 | **Built (backlog 8)** | In Select, hold a card and drag up or down to select (or deselect) every card passed. |
 | Things 3 #11 | Drag-and-drop with a lift, everywhere | Q5 | **Built (backlog 4)** | Lines drag to reorder; in Select any folder drags up into Pinned (pins it there) or onto a Space (adds it). Unpinned folders keep "most recent" order by design. |
 | Things 3 #12 | Whitespace, bold headings, color only with meaning | Q3 | **Built** | P1 |
 | Things 3 #13 | Logbook: completed things are kept, out of the way | Q4 | **Built in P5** | Mark a folder done; Completed (collapsed) at the bottom of Home; Undo. |
@@ -136,7 +136,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Things 3 #15 | Flexible repeats | Q9 | **Built** | P3 · schedules (ported) |
 | Things 3 #16 | Areas → Projects: two levels, no more | Q3 | **Built** | P2 · Spaces → folders |
 | Things 3 #17 | Items visibly fly to where they went | Q2 | **Built (backlog 7)** | Home: pinned cards rise into Pinned, others come down, the rest make room (layout transitions; none on load or scope change). |
-| Things 3 #18 | Friendly, illustrated empty states | Q7 | **Partial** | Empty states are kind text, not illustrated (waits for the founder's art). |
+| Things 3 #18 | Friendly, illustrated empty states | Q7 | **Deferred** | Needs the founder's character art (Later). Empty states are kind text until then. |
 | Things 3 #19 | Undo with shake | Q4 | **Built in P5** | Shake to undo. |
 | Things 3 #20 | Semantic color: star = Today, moon = Evening | Q3 | **Built (backlog 7)** | Morning / Afternoon / Evening / Anytime each have one symbol and color (legible ≥ 3:1 on every ground). |
 | Things 3 #21 | First run is a real sample project you can delete | Q7 | **Built** | P4 · a sample folder, one tap to remove |
@@ -164,7 +164,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Linear #21 | Mobile: swipe through the inbox | Q2 | **Built in P5** | Swipe through points on Today. |
 | Linear #22 | Fully usable offline | Q4 | **Built** | P1 |
 | Linear #23 | Dark theme first-class | Q10 | **Built** | P1 |
-| Linear #24 | Performance tracked, regressions caught | Q1 | **Partial** | Cold start logged in development (214–302 ms seen on the founder's phone); no regression check. |
+| Linear #24 | Performance tracked, regressions caught | Q1 | **Built (backlog 8)** | Cold start logged in development (214–302 ms on the founder's phone); performance budgets in the tests (Home, search, Today, Calendar on 500 folders) fail on a regression. |
 | Linear #25 | Opinionated defaults; few settings | Q3 | **Built** | P4 |
 | Linear #26 | The method is written down | Q5 | **Built** | P0 · this catalogue + the spec |
 | Linear #27 | Small, frequent releases | Q4 | **Built** | Process · phases |
@@ -183,7 +183,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Superhuman #13 | Contact context in a side panel | Q9 | **Built** | P2 · a folder shows its space and schedule inline |
 | Superhuman #14 | Every key press gets visible feedback | Q2 | **Built** | P1 · every touchable has a pressed state |
 | Superhuman #16 | Natural-language reminder times | Q6 | **Built** | P2 |
-| Superhuman #17 | Calendar peek beside mail | Q3 | **Partial** | Tomorrow's peek at the end of Today; no side calendar peek. |
+| Superhuman #17 | Calendar peek beside mail | Q3 | **Built (backlog 8)** | Today opens with a week peek (seven days, a dot per point; tap → that day in Calendar), and tomorrow's peek at the end. |
 | Superhuman #18 | "What's new" introduced by the product | Q9 | **Built** | P4 |
 | Superhuman #19 | Speed is the brand: measured and published | Q1 | **Built** | P5 · numbers in the handoff |
 | Superhuman #20 | Concierge onboarding sets expectations | Q7 | **Built** | P4 · onboarding says plainly what Budge will and won't do |
@@ -191,7 +191,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Airbnb #2 | Shared-element transitions list → detail | Q2 | **Built** | P2 (with Apple #5) |
 | Airbnb #3 | One design language system, one component library | Q5 | **Built** | P1 · `src/ui/` components only |
 | Airbnb #4 | Wishlist heart animates | Q2 | **Built (backlog 3)** | A new pin bounces in. |
-| Airbnb #5 | Moments at meaningful points (booking confirmed) | Q9 | **Partial** | The orb glides at the end of onboarding; no other arrival moment (by design: once, quiet). |
+| Airbnb #5 | Moments at meaningful points (booking confirmed) | Q9 | **Deferred** | Ruling (backlog 8): one quiet arrival moment (the orb's glide) plus the orb's "done" glow; a bigger celebration would risk scoring the user — the founder's call. |
 | Airbnb #6 | Category bar with animated icons | Q3 | **Built (backlog 7)** | A Space can have a symbol (migration 4): on its chip — it bounces when chosen — in the orb's ring and search. |
 | Airbnb #7 | Flexible-date search | Q6 | **Built** | P2 · natural language |
 | Airbnb #8 | Total price shown up front | Q9 | **Built** | P3 · computed facts up front ("Leave by 3:20") |
@@ -204,7 +204,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Airbnb #15 | Consistent radii and soft shadows | Q3 | **Built** | P1 tokens |
 | Airbnb #16 | Shimmer placeholders | Q1 | **Built** | As Facebook #1. |
 | Airbnb #17 | Draggable bottom sheets | Q2 | **Built** | P2 |
-| Airbnb #18 | Search collapses to a pill as you scroll | Q3 | **Gap** | No collapsing search pill (search is pull-down / the fan). |
+| Airbnb #18 | Search collapses to a pill as you scroll | Q3 | **Built (backlog 8)** | Once Home's title scrolls away, a Search pill sits in the compact bar. |
 | Airbnb #19 | Illustrated empty states | Q7 | **Built** | P2 |
 | Airbnb #20 | Haptics on date selection | Q2 | **Built** | P3 |
 | Airbnb #21 | Copy is short and kind | Q8 | **Built** | P1 · voice rules carried over |

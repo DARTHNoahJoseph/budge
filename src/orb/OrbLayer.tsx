@@ -20,6 +20,7 @@ import { useReduceMotion } from '../design/useMotion';
 import { CROSSFADE_MS } from '../design/motion';
 import { useTheme } from '../ui/ThemeProvider';
 import { orbDone } from '../logic/orb/mood';
+import { orbTargets } from '../logic/orb/targets';
 
 export const ORB_KEY = 'orb.v1';
 
@@ -63,6 +64,7 @@ export function OrbLayer({ loading }: { loading: boolean }) {
 
   // Something marked done, anywhere: the orb answers, once.
   const [cheer, setCheer] = useState(0);
+  const [sendHome, setSendHome] = useState(0);
   useEffect(() => orbDone.on(() => setCheer((n) => n + 1)), []);
 
   // The plain ground behind the loading orb fades out once the first screen is up.
@@ -119,9 +121,21 @@ export function OrbLayer({ loading }: { loading: boolean }) {
             setMenuOpen(false);
             router.push('/capture');
           }}
+          sendHome={sendHome}
           onMoveEnd={(c) => {
-            haptic('medium');
-            store.setKv(ORB_KEY, JSON.stringify({ ...prefs, spot: toFractions(c, screen) }));
+            // Dropped on a place that takes it (a Space on Home: catch a thought there) — or it just moves.
+            orbTargets
+              .drop(c)
+              .then((taken) => {
+                if (taken) {
+                  haptic('success');
+                  setSendHome((n) => n + 1);
+                } else {
+                  haptic('medium');
+                  store.setKv(ORB_KEY, JSON.stringify({ ...prefs, spot: toFractions(c, screen) }));
+                }
+              })
+              .catch(() => {});
           }}
         />
       )}

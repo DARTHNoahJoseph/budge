@@ -31,6 +31,7 @@ import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 // (Milker, which is personal-use only).
 import { useFonts, Rubik_900Black } from '@expo-google-fonts/rubik';
 import { CHARACTER as character } from '../design/palette';
+import { SPRINGS } from '../design/motion';
 import { haptic } from '../design/haptics';
 import { useTheme } from '../ui/ThemeProvider';
 import { S } from '../strings';
@@ -66,6 +67,8 @@ export interface OrbProps {
   screen?: Screen;
   /** false: just the orb (the Settings preview) — no touch, no positioning. */
   interactive?: boolean;
+  /** Bumped to glide the orb back to `center` (after it was dropped on a place that took it). */
+  sendHome?: number;
   /** Bumped when something is marked done: a warm glow and quickened dots, once (the glow only, when calm). */
   cheer?: number;
   /** The loading screen: big in the middle of the screen. When it turns off,
@@ -132,6 +135,7 @@ export function Orb({
   interactive = true,
   hero = false,
   cheer,
+  sendHome,
 }: OrbProps) {
   const [fontsLoaded] = useFonts({ Rubik_900Black });
   const palette = useTheme().p;
@@ -206,6 +210,19 @@ export function Orb({
     }
     wasHero.current = hero;
   }, [hero, calm, center.x, center.y, screen, px, py, heroScale]);
+  // Dropped on a place that took it: back to its spot (the calm spring; at once with Reduce Motion).
+  const sentHome = useRef(sendHome ?? 0);
+  useEffect(() => {
+    if (!sendHome || sendHome === sentHome.current) return;
+    sentHome.current = sendHome;
+    if (calm) {
+      px.value = center.x;
+      py.value = center.y;
+    } else {
+      px.value = withSpring(center.x, { damping: SPRINGS.calm.damping, stiffness: SPRINGS.calm.stiffness, mass: SPRINGS.calm.mass });
+      py.value = withSpring(center.y, { damping: SPRINGS.calm.damping, stiffness: SPRINGS.calm.stiffness, mass: SPRINGS.calm.mass });
+    }
+  }, [sendHome, calm, center.x, center.y, px, py]);
   useEffect(() => () => clearTimeout(g.current.timer), []);
 
   const place = useAnimatedStyle(() =>

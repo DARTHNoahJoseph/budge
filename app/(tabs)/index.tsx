@@ -2,9 +2,9 @@
  * Home — the board. Pinned folders, then everything else by last touched, scoped
  * by the Space chosen in the bar. Pull down to search. Select to act on several.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
 import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
@@ -14,6 +14,7 @@ import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCard';
 import { sweep } from '../../src/logic/board/sweep';
+import { orbTargets } from '../../src/logic/orb/targets';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { homeDrop, movesPin, type HomeDrop, type Rect } from '../../src/logic/board/homeDrop';
 import { dropLineY } from '../../src/logic/folder/reorder';
@@ -148,6 +149,17 @@ export default function Home() {
       chips: ids.flatMap((id, i) => (chipR[i] ? [{ id, rect: chipR[i]! }] : [])),
     };
   }
+  // The orb dropped on a Space chip (Things' Magic Plus): catch a thought in that Space. Only while Home is in front.
+  useFocusEffect(
+    useCallback(() => orbTargets.add(async (pt) => {
+      const ids = Object.keys(chipViews.current);
+      const rects = await Promise.all(ids.map((id) => measure(chipViews.current[id])));
+      const chips = ids.flatMap((id, i) => (rects[i] ? [{ id, rect: rects[i]! }] : []));
+      const hit = homeDrop({ finger: pt, id: '', chips, pins: [], pinZone: null });
+      if (hit.kind !== 'space') return null;
+      return () => router.push({ pathname: '/capture', params: { space: hit.id } });
+    }), [router]),
+  );
   const hitAt = (id: string, at: DragAt): HomeDrop => {
     const g = geo.current;
     if (!g) return { kind: 'none' };
