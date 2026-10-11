@@ -117,7 +117,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Instagram #20 | Mentions autocomplete | Q6 | **Built** | P2 (with Facebook #12) |
 | Instagram #21 | Pin posts to the top | Q4 | **Built** | P2 · pin folders |
 | Instagram #22 | Images placeholder with their dominant color | Q1 | **N/A** | No images; cards draw at once. |
-| Instagram #23 | Gestures are discoverable by doing (swipe, hold) | Q5 | **Partial** | Home's empty state teaches capture; other gestures aren't taught in place yet. |
+| Instagram #23 | Gestures are discoverable by doing (swipe, hold) | Q5 | **Built (backlog 7)** | Gestures taught in place, once: Today's swipe, a folder's ≡ drag, holding a folder on Home (kv `tips.seen`). |
 | Instagram #24 | Accessibility: alt text, captions | Q10 | **N/A** | No images or media. |
 | Things 3 #1 | Magic Plus: drag the + to where the new item belongs | Q6 | **Partial** | Capture is one hold away anywhere; no drag-to-place +. |
 | Things 3 #2 | Quick Entry with natural-language dates | Q6 | **Built** | P2 |
@@ -135,10 +135,10 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Things 3 #14 | Deadlines flag gently, never alarm | Q8 | **Built** | P3 · Updates wording (already Budge's) |
 | Things 3 #15 | Flexible repeats | Q9 | **Built** | P3 · schedules (ported) |
 | Things 3 #16 | Areas → Projects: two levels, no more | Q3 | **Built** | P2 · Spaces → folders |
-| Things 3 #17 | Items visibly fly to where they went | Q2 | **Gap** | Items don't fly to where they went yet. |
+| Things 3 #17 | Items visibly fly to where they went | Q2 | **Built (backlog 7)** | Home: pinned cards rise into Pinned, others come down, the rest make room (layout transitions; none on load or scope change). |
 | Things 3 #18 | Friendly, illustrated empty states | Q7 | **Partial** | Empty states are kind text, not illustrated (waits for the founder's art). |
 | Things 3 #19 | Undo with shake | Q4 | **Built in P5** | Shake to undo. |
-| Things 3 #20 | Semantic color: star = Today, moon = Evening | Q3 | **Partial** | Teal = act; sun/calendar symbols; no full symbol+color pairing yet. |
+| Things 3 #20 | Semantic color: star = Today, moon = Evening | Q3 | **Built (backlog 7)** | Morning / Afternoon / Evening / Anytime each have one symbol and color (legible ≥ 3:1 on every ground). |
 | Things 3 #21 | First run is a real sample project you can delete | Q7 | **Built** | P4 · a sample folder, one tap to remove |
 | Things 3 #29 | No account needed to start | Q7 | **Built** | P1 · no account at all |
 | Linear #1 | Local-first: the UI reads a local store, sync is background | Q1 | **Built** | P1 · SQLite is the source of truth |
@@ -192,7 +192,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Airbnb #3 | One design language system, one component library | Q5 | **Built** | P1 · `src/ui/` components only |
 | Airbnb #4 | Wishlist heart animates | Q2 | **Built (backlog 3)** | A new pin bounces in. |
 | Airbnb #5 | Moments at meaningful points (booking confirmed) | Q9 | **Partial** | The orb glides at the end of onboarding; no other arrival moment (by design: once, quiet). |
-| Airbnb #6 | Category bar with animated icons | Q3 | **Partial** | Spaces show color dots, not symbols. |
+| Airbnb #6 | Category bar with animated icons | Q3 | **Built (backlog 7)** | A Space can have a symbol (migration 4): on its chip — it bounces when chosen — in the orb's ring and search. |
 | Airbnb #7 | Flexible-date search | Q6 | **Built** | P2 · natural language |
 | Airbnb #8 | Total price shown up front | Q9 | **Built** | P3 · computed facts up front ("Leave by 3:20") |
 | Airbnb #9 | Photo tour organized by room | Q3 | **Built** | P2 · folder sections |
@@ -232,7 +232,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Headspace #23 | Accessibility: captions and transcripts | Q10 | **N/A** | No audio/video. |
 | Duolingo #1 | Use it before you sign up | Q7 | **Built** | P1 · no account at all |
 | Duolingo #2 | Onboarding as a conversation with the mascot | Q7 | **Built** | P4 · onboarding in Budge's voice, the orb present |
-| Duolingo #3 | Expressive character animation (Rive) | Q2 | **Partial** | Orb: breathing, held, carried; no "done" or "listening" states yet. |
+| Duolingo #3 | Expressive character animation (Rive) | Q2 | **Built (backlog 7)** | Orb: breathing, held (listening), carried, and "done" — a warm glow and quickened dots once when anything is marked done. Rive characters wait for the founder's art. |
 | Duolingo #4 | Bite-size sessions | Q7 | **Built** | P3 · the first ask stays quarter-mile small (Budge rule) |
 | Duolingo #5 | Immediate feedback with haptic | Q2 | **Built** | P3 · check-ins |
 | Duolingo #6 | The daily goal is the user's choice | Q9 | **Built** | P2 · gravity per folder (Budge's own) |

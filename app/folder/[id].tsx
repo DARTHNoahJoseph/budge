@@ -18,6 +18,7 @@ import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { BlockRow } from '../../src/folder/BlockRow';
 import { SlashMenu } from '../../src/folder/SlashMenu';
+import { Tip } from '../../src/ui';
 import { Chip, ColorDots, Empty, GravityPicker, Pressable, Screen, Text, ToastHost, undoToast, useTextStyle, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { FONTS, TYPE } from '../../src/design/type';
@@ -253,6 +254,7 @@ export default function FolderScreen() {
             const y = t.before ? layouts.current[t.before]?.y ?? 0 : (() => { const last = others[others.length - 1]; const l = last ? layouts.current[last] : undefined; return l ? l.y + l.h : 0; })();
             return <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: y - 1, height: 2, borderRadius: 1, backgroundColor: p.accentBright, zIndex: 20 }} />;
           })()}
+          <Tip id="folder-drag" ready={blocks.length >= 2} />
           {shown.map((b) => {
             const q = focusId === b.id ? slashQuery(b.body) : null;
             const dragging = drag?.id === b.id;

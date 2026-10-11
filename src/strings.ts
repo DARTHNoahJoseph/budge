@@ -148,6 +148,12 @@ export const S = {
     turnOnPrompt: (method: string) => `Turn on ${method} for Budge 2`,
     turnOffPrompt: (method: string) => `Turn off ${method} for Budge 2`,
   },
+  tips: {
+    todaySwipe: 'Swipe a point right for done, left for not today. Tap it for more.',
+    folderDrag: 'Hold a line by its ≡ and drag to move it.',
+    homeHold: 'Hold a folder for more: pin it, its Spaces, mark it done.',
+    gotIt: 'Got it',
+  },
   toasts: {
     askFailed: "Couldn't ask for notifications just now.",
     notAnExport: "That file isn't a Budge 2 export.",

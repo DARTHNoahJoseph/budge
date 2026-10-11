@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { newSince, unseenIds, withSeen } from '../../src/logic/today/newUpdates';
 import { retap } from '../../src/logic/app/retap';
+import { Tip } from '../../src/ui';
 import { orbDone } from '../../src/logic/orb/mood';
 import { DAY_PART, legible, type DayPart } from '../../src/design/semantic';
 import { SymbolView } from 'expo-symbols';
@@ -173,9 +174,10 @@ function TodayPage() {
           </View>
         ) : null}
 
-        {m.sections.map((sec) => (
+        {m.sections.map((sec, si) => (
           <View key={sec.id} style={{ marginBottom: SPACE.xl, gap: SPACE.s }}>
             <PartHeader part={sec.id} label={S.sections[sec.id]} />
+            {si === m.sections.findIndex((x) => x.blocks.some((b) => b.status === 'pending' && b.actionable)) ? <Tip id="today-swipe" ready /> : null}
             {sec.blocks.map((b) => (
               <PointRow key={b.id} block={b} why={why(b, travel[goalOf(b)?.goalId ?? ''] ?? null)} onPick={onPick} />
             ))}

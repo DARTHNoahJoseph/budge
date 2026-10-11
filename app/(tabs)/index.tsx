@@ -19,7 +19,7 @@ import { justPinned } from '../../src/logic/app/recent';
 import { orbDone } from '../../src/logic/orb/mood';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
-import { COLORS, Empty, Pressable, Screen, Text, toast, undoToast, useTheme } from '../../src/ui';
+import { COLORS, Empty, Pressable, Screen, Text, Tip, toast, undoToast, useTheme } from '../../src/ui';
 import { SymbolView } from 'expo-symbols';
 import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 import { CROSSFADE_MS, SPRINGS } from '../../src/design/motion';
@@ -331,6 +331,7 @@ export default function Home() {
           // the rest make room on the snappy spring. Nothing moves on first load or when the Space or order changes.
           <LayoutAnimationConfig skipEntering skipExiting key={`${sections.spaceId}|${view.sort}|${view.color}`}>
           <View style={{ gap: SPACE.xl }}>
+            {!selecting ? <Tip id="home-hold" ready={sections.pinned.length + sections.rest.length >= 3} /> : null}
             {sections.pinned.length ? (
               <Animated.View layout={FLY} entering={FadeIn} ref={pinZoneBox} collapsable={false} style={{ gap: SPACE.s, zIndex: drag && pinsNow.current.includes(drag.id) ? 10 : 0 }}>
                 <Text variant="footnote" color="inkSoft">{S.pinned.toUpperCase()}</Text>
