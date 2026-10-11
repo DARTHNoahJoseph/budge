@@ -16,6 +16,7 @@ import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCa
 import { homeDrop, movesPin, type HomeDrop, type Rect } from '../../src/logic/board/homeDrop';
 import { dropLineY } from '../../src/logic/folder/reorder';
 import { justPinned } from '../../src/logic/app/recent';
+import { orbDone } from '../../src/logic/orb/mood';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
 import { COLORS, Empty, Pressable, Screen, Text, toast, undoToast, useTheme } from '../../src/ui';
@@ -221,6 +222,7 @@ export default function Home() {
           const done = f.completedAt === null;
           if (store.setDone(f.id, done)) {
             haptic(done ? 'success' : 'light');
+            if (done) orbDone.emit();
             undoToast(store, done ? S.markedDone : S.broughtBack);
           }
         },

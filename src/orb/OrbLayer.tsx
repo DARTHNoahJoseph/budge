@@ -19,6 +19,7 @@ import { haptic } from '../design/haptics';
 import { useReduceMotion } from '../design/useMotion';
 import { CROSSFADE_MS } from '../design/motion';
 import { useTheme } from '../ui/ThemeProvider';
+import { orbDone } from '../logic/orb/mood';
 
 export const ORB_KEY = 'orb.v1';
 
@@ -60,6 +61,10 @@ export function OrbLayer({ loading }: { loading: boolean }) {
     };
   }, []);
 
+  // Something marked done, anywhere: the orb answers, once.
+  const [cheer, setCheer] = useState(0);
+  useEffect(() => orbDone.on(() => setCheer((n) => n + 1)), []);
+
   // The plain ground behind the loading orb fades out once the first screen is up.
   const cover = useSharedValue(1);
   useEffect(() => {
@@ -81,6 +86,7 @@ export function OrbLayer({ loading }: { loading: boolean }) {
           size={prefs.size}
           center={center}
           calm={calm}
+          cheer={cheer}
           screen={screen}
           hero={loading}
           onPress={() => {

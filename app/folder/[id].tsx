@@ -10,6 +10,7 @@ import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { shallowEqual } from '../../src/data/memo';
 import { isBlankFolder, shortcut, slashQuery } from '../../src/logic/folder/blocksInput';
 import { dropTarget } from '../../src/logic/folder/reorder';
+import { orbDone } from '../../src/logic/orb/mood';
 import { foldedUnder, parseFolds, sectionOf, toUnfold, toggleFold as toggleFoldIn, visibleLines } from '../../src/logic/folder/fold';
 import { SymbolView } from 'expo-symbols';
 import { describeSchedule } from '../../src/logic/board/describe';
@@ -182,6 +183,7 @@ export default function FolderScreen() {
                   const done = folder.completedAt === null;
                   if (store.setDone(id, done)) {
                     haptic(done ? 'success' : 'light');
+                    if (done) orbDone.emit();
                     undoToast(store, done ? S.markedDone : S.broughtBack);
                     if (done) router.back();
                   }

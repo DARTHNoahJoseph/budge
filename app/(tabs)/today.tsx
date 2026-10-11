@@ -7,6 +7,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { newSince, unseenIds, withSeen } from '../../src/logic/today/newUpdates';
 import { retap } from '../../src/logic/app/retap';
+import { orbDone } from '../../src/logic/orb/mood';
+import { DAY_PART, legible, type DayPart } from '../../src/design/semantic';
+import { SymbolView } from 'expo-symbols';
 import { View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +27,17 @@ import { Pressable, Screen, Text, undoToast, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { RADIUS, SPACE } from '../../src/design/space';
 import { S } from '../../src/strings';
+
+/** A part of the day's heading: its own symbol and color (the same everywhere), then the name. */
+function PartHeader({ part, label }: { part: DayPart; label: string }) {
+  const { p } = useTheme();
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.xs }} accessibilityRole="header" accessibilityLabel={label}>
+      <SymbolView name={DAY_PART[part].symbol as never} size={13} tintColor={legible(DAY_PART[part].color, p.ground)} />
+      <Text variant="footnote" color="inkSoft">{label.toUpperCase()}</Text>
+    </View>
+  );
+}
 
 /** How far down still counts as "at the top" (the Updates in view), in points. */
 const TOP_SLACK = 80;
@@ -105,7 +119,10 @@ function TodayPage() {
       const at = new Date();
       let ok = false;
       let msg: string = S.checkedDone;
-      if (id === 'done') ok = store.checkIn(sb, 'done', at);
+      if (id === 'done') {
+        ok = store.checkIn(sb, 'done', at);
+        if (ok) orbDone.emit();
+      }
       else if (id === 'missed') {
         ok = store.checkIn(sb, 'missed', at);
         msg = S.notToday;
@@ -158,7 +175,7 @@ function TodayPage() {
 
         {m.sections.map((sec) => (
           <View key={sec.id} style={{ marginBottom: SPACE.xl, gap: SPACE.s }}>
-            <Text variant="footnote" color="inkSoft">{S.sections[sec.id].toUpperCase()}</Text>
+            <PartHeader part={sec.id} label={S.sections[sec.id]} />
             {sec.blocks.map((b) => (
               <PointRow key={b.id} block={b} why={why(b, travel[goalOf(b)?.goalId ?? ''] ?? null)} onPick={onPick} />
             ))}
@@ -167,7 +184,7 @@ function TodayPage() {
 
         {m.anytime.length ? (
           <View style={{ marginBottom: SPACE.xl, gap: SPACE.s }}>
-            <Text variant="footnote" color="inkSoft">{S.anytime.toUpperCase()}</Text>
+            <PartHeader part="anytime" label={S.anytime} />
             {m.anytime.map((a) => (
               <Pressable
                 key={a.folderId}

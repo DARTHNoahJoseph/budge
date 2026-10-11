@@ -19,6 +19,7 @@ import Animated, {
   useFrameCallback,
   useSharedValue,
   withRepeat,
+  withSequence,
   withSpring,
   withTiming,
   cancelAnimation,
@@ -65,6 +66,8 @@ export interface OrbProps {
   screen?: Screen;
   /** false: just the orb (the Settings preview) — no touch, no positioning. */
   interactive?: boolean;
+  /** Bumped when something is marked done: a warm glow and quickened dots, once (the glow only, when calm). */
+  cheer?: number;
   /** The loading screen: big in the middle of the screen. When it turns off,
    *  the orb shrinks and glides to its spot (or just appears there, calm). */
   hero?: boolean;
@@ -128,6 +131,7 @@ export function Orb({
   screen,
   interactive = true,
   hero = false,
+  cheer,
 }: OrbProps) {
   const [fontsLoaded] = useFonts({ Rubik_900Black });
   const palette = useTheme().p;
@@ -144,6 +148,16 @@ export function Orb({
   useFrameCallback((f) => {
     time.value += ((f.timeSincePreviousFrame ?? 16) / 1000) * speed.value;
   });
+
+  // "Done": a warm glow that fades, and dots that quicken and settle (when calm, the glow alone).
+  const warm = useSharedValue(0);
+  const cheered = useRef(cheer ?? 0);
+  useEffect(() => {
+    if (!cheer || cheer === cheered.current) return;
+    cheered.current = cheer;
+    warm.value = withSequence(withTiming(1, { duration: 220 }), withTiming(0, { duration: 900 }));
+    if (!calm) speed.value = withSequence(withTiming(3, { duration: 220 }), withTiming(1, { duration: 900 }));
+  }, [cheer, calm, warm, speed]);
 
   // Breathing and bob; off when calm.
   const breath = useSharedValue(0);
@@ -210,7 +224,7 @@ export function Orb({
   }));
   // The glow around the B: soft, and a little brighter while it's carried.
   const glow = useAnimatedStyle(() => ({
-    opacity: 0.55 + 0.1 * breath.value + 0.35 * lift.value,
+    opacity: Math.min(1, 0.55 + 0.1 * breath.value + 0.35 * lift.value + 0.45 * warm.value),
   }));
 
   const clamp = (p: Point) => (screen ? clampCenter(p, size, screen) : p);
