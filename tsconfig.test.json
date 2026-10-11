@@ -14,6 +14,6 @@
     "outDir": ".test-build",
     "rootDir": "src"
   },
-  "include": ["src/logic/**/*.ts", "src/design/**/*.ts", "src/data/**/*.ts"],
+  "include": ["src/logic/**/*.ts", "src/design/**/*.ts", "src/data/**/*.ts", "src/calendar/data.ts"],
   "exclude": ["src/data/sqlExpo.ts", "src/design/haptics.ts", "src/design/useMotion.ts"]
 }
