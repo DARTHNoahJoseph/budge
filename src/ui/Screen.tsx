@@ -1,6 +1,8 @@
 import { forwardRef, useEffect, useRef, type ReactNode } from 'react';
 import { ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
-import Animated, { interpolate, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, Extrapolation } from 'react-native-reanimated';
+import Animated, { interpolate, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming, Extrapolation } from 'react-native-reanimated';
+import { tintGround } from '../design/tint';
+import { CROSSFADE_MS } from '../design/motion';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ORB_DEFAULT, ORB_MARGIN } from '../logic/orb/geometry';
 import { PAGE_MARGIN, SPACE } from '../design/space';
@@ -23,6 +25,8 @@ type Props = {
   noLane?: boolean;
   /** This page's path: re-tapping it in the orb's fan scrolls back to the top. */
   retapKey?: string;
+  /** A Space's color: washed softly into the ground (crossfades when it changes). */
+  tint?: string | null;
   children: ReactNode;
 } & Omit<ScrollViewProps, 'children'>;
 
@@ -30,8 +34,14 @@ type Props = {
  * A page: ground color, room for the orb, an optional large title, one scroll. As the large title scrolls
  * away, a compact one fades in at the top (Apple's large-title behaviour) — pages, not sheets.
  */
-export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, right, noLane, retapKey, children, onScroll, ...scroll }, ref) {
-  const { p } = useTheme();
+export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, right, noLane, retapKey, tint, children, onScroll, ...scroll }, ref) {
+  const { p, name } = useTheme();
+  const ground = tint ? tintGround(p.ground, tint, name) : p.ground;
+  const bg = useSharedValue(ground);
+  useEffect(() => {
+    bg.value = withTiming(ground, { duration: CROSSFADE_MS });
+  }, [ground, bg]);
+  const bgStyle = useAnimatedStyle(() => ({ backgroundColor: bg.value }));
   const safeTop = useSafeAreaInsets().top;
   const inner = useRef<ScrollView | null>(null);
   const setRef = (r: ScrollView | null) => {
@@ -53,10 +63,10 @@ export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, rig
   const showCompact = !!title && !noLane;
 
   return (
-    <View style={{ flex: 1, backgroundColor: p.ground }}>
+    <Animated.View style={[{ flex: 1 }, bgStyle]}>
       <Animated.ScrollView
         ref={setRef as never}
-        style={{ flex: 1, backgroundColor: p.ground }}
+        style={{ flex: 1, backgroundColor: 'transparent' }}
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.xl, paddingBottom: noLane ? SPACE.xxxl * 2 : ORB_ROOM + SPACE.xxxl }}
         keyboardDismissMode="interactive"
@@ -83,15 +93,16 @@ export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, rig
           style={[
             {
               position: 'absolute', left: 0, right: 0, top: 0, paddingTop: safeTop, height: safeTop + 44,
-              alignItems: 'center', justifyContent: 'center', backgroundColor: p.ground,
+              alignItems: 'center', justifyContent: 'center',
               borderBottomWidth: 0.5, borderColor: p.line,
             },
+            bgStyle,
             compact,
           ]}
         >
           <Text variant="headline" numberOfLines={1}>{title}</Text>
         </Animated.View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 });

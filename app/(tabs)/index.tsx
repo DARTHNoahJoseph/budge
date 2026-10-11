@@ -192,6 +192,7 @@ export default function Home() {
     <View style={{ flex: 1 }}>
       <Screen
         retapKey="/"
+        tint={scope?.color ?? null}
         title={scope ? scope.name : S.homeTitle}
         right={
           empty ? null : (
