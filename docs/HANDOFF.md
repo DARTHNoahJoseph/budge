@@ -56,7 +56,7 @@ all four checks → fresh independent review (opus subagent) for anything touchi
 Minors to a "deferred" list in the ledger) → merge to `main` → make sure the phone gets it (bundle via the tunnel) →
 plain-words summary. Ledgers: `.superpowers/sdd/*` (git-ignored, in the main checkout).
 
-**Backlog next:** `docs/AUDIT-P5.md` — 16 Partial / 8 Gap rows left. Most agreed-on next: drag folders on
+**Backlog next:** `docs/AUDIT-P5.md` — 14 Partial / 7 Gap rows left. Most agreed-on next: drag folders on
 Home (beyond pins) and Home by time of day — both need the founder's call (above). Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
 first: cost), Sign in with Apple, a development build (widgets, Live Activities, share extension), TestFlight (needs the
 Apple Developer account), the founder's character art, the three-month reflection (needs folder history).

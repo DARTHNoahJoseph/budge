@@ -22,8 +22,10 @@ export type CardActions = {
   onMove?: (to: 'top' | 'up' | 'down') => void;
 };
 
-/** Hold the handle (Select, pinned cards), then drag: Home moves the pin where it's dropped. */
-export type CardDrag = { start: () => void; move: (dy: number) => void; end: (dy: number) => void };
+/** Where the finger is while dragging a card: how far it has moved, and where it is on screen. */
+export type DragAt = { dx: number; dy: number; x: number; y: number };
+/** Hold the handle (Select), then drag: Home pins it, moves the pin, or adds it to a Space, where it's dropped. */
+export type CardDrag = { start: () => void; move: (at: DragAt) => void; end: (at: DragAt | null) => void };
 
 function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
   folder: Folder; firstLine: string | null; when: string | null; spaces: Space[]; selectMode: boolean; selected: boolean;
@@ -76,12 +78,12 @@ function Handle({ onDrag, onMove }: { onDrag: CardDrag; onMove?: CardActions['on
         .activateAfterLongPress(200)
         .runOnJS(true)
         .onStart(() => onDrag.start())
-        .onUpdate((e) => onDrag.move(e.translationY))
-        .onEnd((e, ok) => onDrag.end(ok ? e.translationY : 0))}
+        .onUpdate((e) => onDrag.move({ dx: e.translationX, dy: e.translationY, x: e.absoluteX, y: e.absoluteY }))
+        .onEnd((e, ok) => onDrag.end(ok ? { dx: e.translationX, dy: e.translationY, x: e.absoluteX, y: e.absoluteY } : null))}
     >
       <View
         accessible
-        accessibilityLabel={S.movePin}
+        accessibilityLabel={onMove ? S.movePin : S.dragCard}
         accessibilityActions={onMove ? [{ name: 'up', label: S.moveUp }, { name: 'down', label: S.moveDown }] : undefined}
         onAccessibilityAction={(e) => onMove?.(e.nativeEvent.actionName === 'up' ? 'up' : 'down')}
         style={{ width: 36, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' }}

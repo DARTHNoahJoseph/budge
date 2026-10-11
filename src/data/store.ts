@@ -110,6 +110,8 @@ export interface Store {
   pinFolders(ids: string[]): boolean;
   /** Moves a pinned folder before another pinned folder (null = to the end). */
   movePin(id: string, before: string | null): void;
+  /** Pins a folder before a pinned one (null = last) — or, already pinned, moves it there. One undo entry. False if nothing changed. */
+  pinAt(id: string, before: string | null): boolean;
   addBlock(folderId: string, kind: BlockKind, after?: string): Block | null;
   updateBlock(id: string, patch: BlockPatch): void;
   moveBlock(id: string, before: string | null): void;
@@ -557,6 +559,26 @@ export function createStore(
       if (i < 0) return;
       const order = between(pins[i - 1]?.pinOrder ?? null, pins[i]?.pinOrder ?? null);
       store.mutate('Moved a pin', (tx) => tx.put('folders', folderRow({ ...cur, pinOrder: order })));
+    },
+    pinAt(id, before) {
+      const cur = state.folders[id];
+      if (!cur || before === id) return false;
+      const all = Object.values(state.folders)
+        .filter((f) => f.pinOrder !== null)
+        .sort((a, b) => a.pinOrder! - b.pinOrder!);
+      if (cur.pinOrder !== null) {
+        // Already there: the pin right after it is `before` (or it's last and `before` is null).
+        const next = all[all.findIndex((f) => f.id === id) + 1]?.id ?? null;
+        if (next === before) return false;
+      }
+      const pins = all.filter((f) => f.id !== id);
+      const i = before === null ? pins.length : pins.findIndex((f) => f.id === before);
+      if (i < 0) return false;
+      const order = between(pins[i - 1]?.pinOrder ?? null, pins[i]?.pinOrder ?? null);
+      const pinning = cur.pinOrder === null;
+      return store.mutate(pinning ? 'Pinned' : 'Moved a pin', (tx) =>
+        tx.put('folders', folderRow({ ...cur, pinOrder: order, pinned: true, ...(pinning ? { touchedAt: now() } : {}) })),
+      );
     },
 
     addBlock(folderId, kind, after) {

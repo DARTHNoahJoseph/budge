@@ -12,12 +12,13 @@ import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { completedFolders, homeSections } from '../../src/logic/board/order';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
-import { FolderCard, type CardDrag } from '../../src/board/FolderCard';
-import { dropLineY, dropTarget } from '../../src/logic/folder/reorder';
+import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCard';
+import { homeDrop, type HomeDrop, type Rect } from '../../src/logic/board/homeDrop';
+import { dropLineY } from '../../src/logic/folder/reorder';
 import { justPinned } from '../../src/logic/app/recent';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
-import { Empty, Pressable, Screen, Text, undoToast, useTheme } from '../../src/ui';
+import { Empty, Pressable, Screen, Text, toast, undoToast, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { RADIUS, SPACE } from '../../src/design/space';
 import type { Folder } from '../../src/data/store';
@@ -91,50 +92,80 @@ export default function Home() {
     haptic('light');
   }
 
-  // Dragging a pin (Select): where each pinned card is, which one moves, and where it would land.
+  // Dragging a card (Select): up into Pinned pins it there (or moves a pin); onto a Space in the bar adds it there.
+  // Where things are on screen is measured as the drag starts (nothing scrolls while a card is held).
   const layouts = useRef<Record<string, { y: number; h: number }>>({});
-  const [drag, setDrag] = useState<{ id: string; dy: number } | null>(null);
-  const lastTarget = useRef(-1);
-  const place = (ids: string[]) => ({ tops: ids.map((x) => layouts.current[x]?.y ?? 0), hs: ids.map((x) => layouts.current[x]?.h ?? 80) });
-  const target = (id: string, dy: number) => {
-    const ids = pinsNow.current;
-    const from = ids.indexOf(id);
-    const { tops, hs } = place(ids);
-    return { from, ...dropTarget(ids, tops, hs, from, dy) };
+  const pinsBox = useRef<View>(null);
+  const pinZoneBox = useRef<View>(null);
+  const chipViews = useRef<Record<string, View | null>>({});
+  const geo = useRef<{ pinsTop: number; zone: { top: number; bottom: number } | null; chips: { id: string; rect: Rect }[] } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; hit: HomeDrop } | null>(null);
+  const lastHit = useRef('');
+  const hitKey = (h: HomeDrop) => (h.kind === 'space' ? `s:${h.id}` : h.kind === 'pin' ? `p:${h.before}` : '');
+  const measure = (v: View | null) =>
+    new Promise<Rect | null>((done) => (v ? v.measureInWindow((x, y, w, h) => done({ x, y, w, h })) : done(null)));
+  async function measureAll() {
+    const ids = Object.keys(chipViews.current);
+    const [pinsR, zoneR, ...chipR] = await Promise.all([measure(pinsBox.current), measure(pinZoneBox.current), ...ids.map((id) => measure(chipViews.current[id]))]);
+    geo.current = {
+      pinsTop: pinsR?.y ?? 0,
+      // The Pinned section (its header included, and half the gap below), or the "drag here to pin" box.
+      zone: zoneR ? { top: zoneR.y - SPACE.s, bottom: zoneR.y + zoneR.h + SPACE.xl / 2 } : null,
+      chips: ids.flatMap((id, i) => (chipR[i] ? [{ id, rect: chipR[i]! }] : [])),
+    };
+  }
+  const hitAt = (id: string, at: DragAt): HomeDrop => {
+    const g = geo.current;
+    if (!g) return { kind: 'none' };
+    const pins = pinsNow.current.map((pid) => ({ id: pid, y: g.pinsTop + (layouts.current[pid]?.y ?? 0), h: layouts.current[pid]?.h ?? 80 }));
+    return homeDrop({ finger: at, id, chips: g.chips, pins, pinZone: g.zone });
   };
   const dragOf = (id: string): CardDrag => ({
     start: () => {
       haptic('light');
-      lastTarget.current = target(id, 0).from;
-      setDrag({ id, dy: 0 });
+      geo.current = null;
+      lastHit.current = '';
+      measureAll().catch(() => {});
+      setDrag({ id, dx: 0, dy: 0, hit: { kind: 'none' } });
     },
-    move: (dy) => {
-      const t = target(id, dy);
-      if (t.index !== lastTarget.current) {
-        lastTarget.current = t.index;
-        haptic('select');
+    move: (at) => {
+      const hit = hitAt(id, at);
+      const k = hitKey(hit);
+      if (k !== lastHit.current) {
+        lastHit.current = k;
+        if (k) haptic('select');
       }
-      setDrag({ id, dy });
+      setDrag({ id, dx: at.dx, dy: at.dy, hit });
     },
-    end: (dy) => {
+    end: (at) => {
       setDrag(null);
-      const t = target(id, dy);
-      if (t.from >= 0 && t.index !== t.from) {
-        store.movePin(id, t.before);
-        haptic('medium');
+      if (!at) return;
+      const hit = hitAt(id, at);
+      const s = store.getState();
+      if (hit.kind === 'space') {
+        const name = s.spaces[hit.id]?.name ?? '';
+        if (store.addToSpace([id], hit.id)) {
+          haptic('success');
+          undoToast(store, S.addedTo(name));
+        } else if ((s.folderSpaces[id] ?? []).includes(hit.id)) toast(S.alreadyIn(name));
+      } else if (hit.kind === 'pin') {
+        const pinning = !s.folders[id]?.pinned;
+        if (pinning) justPinned.mark([id], Date.now());
+        if (store.pinAt(id, hit.before)) haptic('medium');
       }
     },
   });
   const dropLine = (() => {
-    if (!drag) return null;
+    if (drag?.hit.kind !== 'pin' || !sections.pinned.length) return null;
     const ids = pinsNow.current;
-    const from = ids.indexOf(drag.id);
-    if (from < 0) return null;
-    const { tops, hs } = place(ids);
-    const { before } = dropTarget(ids, tops, hs, from, drag.dy);
+    const tops = ids.map((x) => layouts.current[x]?.y ?? 0);
+    const hs = ids.map((x) => layouts.current[x]?.h ?? 80);
+    const { before } = drag.hit;
     // In the middle of the gap between cards.
-    return dropLineY(ids, tops, hs, from, before) + (before === null ? 1 : -1) * (SPACE.s / 2) - 1;
+    return dropLineY(ids, tops, hs, ids.indexOf(drag.id), before) + (before === null ? 1 : -1) * (SPACE.s / 2) - 1;
   })();
+  const lifted = (id: string) =>
+    drag?.id === id ? { transform: [{ translateX: drag.dx }, { translateY: drag.dy }], zIndex: 10, opacity: 0.85 } : undefined;
 
   const card = (f: Folder, pinnedSection: boolean) => (
     <FolderCard
@@ -165,7 +196,7 @@ export default function Home() {
         },
         onMove: pinnedSection ? (to) => movePin(f, to) : undefined,
       }}
-      onDrag={pinnedSection && selecting && sections.pinned.length > 1 ? dragOf(f.id) : undefined}
+      onDrag={selecting && f.completedAt === null ? dragOf(f.id) : undefined}
     />
   );
 
@@ -207,7 +238,16 @@ export default function Home() {
         onScrollEndDrag={onRelease}
         onMomentumScrollEnd={onSettle}
       >
-        <SpaceBar spaces={spaceList} current={sections.spaceId} onChange={(id) => store.setKv('home.space', id ?? '')} />
+        <SpaceBar
+          spaces={spaceList}
+          current={sections.spaceId}
+          onChange={(id) => store.setKv('home.space', id ?? '')}
+          hot={drag?.hit.kind === 'space' ? drag.hit.id : null}
+          chipRef={(id, v) => {
+            if (v) chipViews.current[id] = v;
+            else delete chipViews.current[id];
+          }}
+        />
         {empty ? (
           scope ? (
             <View>
@@ -227,9 +267,9 @@ export default function Home() {
         ) : (
           <View style={{ gap: SPACE.xl }}>
             {sections.pinned.length ? (
-              <View style={{ gap: SPACE.s }}>
+              <View ref={pinZoneBox} collapsable={false} style={{ gap: SPACE.s, zIndex: drag && pinsNow.current.includes(drag.id) ? 10 : 0 }}>
                 <Text variant="footnote" color="inkSoft">{S.pinned.toUpperCase()}</Text>
-                <View style={{ gap: SPACE.s }}>
+                <View ref={pinsBox} collapsable={false} style={{ gap: SPACE.s }}>
                   {dropLine !== null ? (
                     <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: dropLine, height: 2, borderRadius: 1, backgroundColor: p.accentBright, zIndex: 20 }} />
                   ) : null}
@@ -237,7 +277,7 @@ export default function Home() {
                     <View
                       key={f.id}
                       onLayout={(e) => (layouts.current[f.id] = { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height })}
-                      style={drag?.id === f.id ? { transform: [{ translateY: drag.dy }], zIndex: 10, opacity: 0.85 } : undefined}
+                      style={lifted(f.id)}
                     >
                       {card(f, true)}
                     </View>
@@ -245,10 +285,26 @@ export default function Home() {
                 </View>
               </View>
             ) : null}
+            {selecting && !sections.pinned.length && sections.rest.length ? (
+              <View
+                ref={pinZoneBox}
+                collapsable={false}
+                style={{
+                  minHeight: 56, borderRadius: RADIUS.m, borderWidth: drag?.hit.kind === 'pin' ? 2 : 1, borderStyle: 'dashed',
+                  borderColor: drag?.hit.kind === 'pin' ? p.accentBright : p.line, alignItems: 'center', justifyContent: 'center',
+                }}
+              >
+                <Text variant="subhead" color="inkSoft">{S.dropToPin}</Text>
+              </View>
+            ) : null}
             {sections.rest.length ? (
               <View style={{ gap: SPACE.s }}>
                 {sections.pinned.length ? <Text variant="footnote" color="inkSoft">{S.recent.toUpperCase()}</Text> : null}
-                {sections.rest.map((f) => card(f, false))}
+                {sections.rest.map((f) => (
+                  <View key={f.id} style={lifted(f.id)}>
+                    {card(f, false)}
+                  </View>
+                ))}
               </View>
             ) : null}
             {done.length ? (

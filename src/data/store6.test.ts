@@ -47,3 +47,31 @@ test('pins: moving among the pins one Space shows keeps the others in place; one
   s.undo();
   assert.equal(order(), 'dabc');
 });
+
+test('pinAt pins a folder right where it was dropped among the pins; one undo unpins it; a pinned one is just moved', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const mk = (t: string) => s.createFolder({ title: t })!;
+  const [a, b, c, x] = ['a', 'b', 'c', 'x'].map(mk);
+  for (const f of [c, b, a]) s.setPinned(f.id, true); // a b c
+  const order = () =>
+    Object.values(s.getState().folders)
+      .filter((f) => f.pinned)
+      .sort((p, q) => p.pinOrder! - q.pinOrder!)
+      .map((f) => f.title)
+      .join('');
+  assert.equal(s.pinAt(x.id, c.id), true);
+  assert.equal(order(), 'abxc');
+  assert.equal(s.undoLabel(), 'Pinned');
+  s.undo();
+  assert.equal(order(), 'abc');
+  assert.equal(s.getState().folders[x.id].pinned, false);
+  s.pinAt(x.id, null);
+  assert.equal(order(), 'abcx');
+  // Already pinned: moves (as movePin), labelled as a move.
+  assert.equal(s.pinAt(x.id, a.id), true);
+  assert.equal(order(), 'xabc');
+  assert.equal(s.undoLabel(), 'Moved a pin');
+  // Nowhere to go / no such folder: nothing happens.
+  assert.equal(s.pinAt(x.id, a.id), false);
+  assert.equal(s.pinAt('nope', null), false);
+});

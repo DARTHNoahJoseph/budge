@@ -129,7 +129,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Things 3 #8 | A check animation that feels finished, not celebrated | Q2 | **Built** | P3 · check-in Done |
 | Things 3 #9 | Swipe right to schedule, left to select | Q2 | **Built in P5** | Swipe right on a point = Done (scheduling stays in the fan). |
 | Things 3 #10 | Tap and drag down to multi-select | Q2 | **Partial** | Select mode with taps; no drag-down multi-select. |
-| Things 3 #11 | Drag-and-drop with a lift, everywhere | Q5 | **Partial** | Lines and pins (Select) drag to reorder; other folders on Home don't drag yet. |
+| Things 3 #11 | Drag-and-drop with a lift, everywhere | Q5 | **Built (backlog 4)** | Lines drag to reorder; in Select any folder drags up into Pinned (pins it there) or onto a Space (adds it). Unpinned folders keep "most recent" order by design. |
 | Things 3 #12 | Whitespace, bold headings, color only with meaning | Q3 | **Built** | P1 |
 | Things 3 #13 | Logbook: completed things are kept, out of the way | Q4 | **Built in P5** | Mark a folder done; Completed (collapsed) at the bottom of Home; Undo. |
 | Things 3 #14 | Deadlines flag gently, never alarm | Q8 | **Built** | P3 · Updates wording (already Budge's) |
@@ -247,7 +247,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Spotify #1 | Resume exactly where you left off | Q4 | **Built** | P2 · state restoration |
 | Spotify #2 | A persistent mini-player: what's playing, always | Q3 | **Built** | P3 · a "Next up" pill shows the next point |
 | Spotify #3 | Wrapped: a reflection people love | Q9 | **Deferred** | As Facebook #6. |
-| Spotify #4 | Daylist changes with time of day | Q9 | **Gap** | Home doesn't reorder by time of day. |
+| Spotify #4 | Daylist changes with time of day | Q9 | **Deferred** | Ruling (backlog 4): Home stays "most recent" — reordering by the hour would fight it, and Today already shows what's next. |
 | Spotify #5 | Colors pulled from the artwork | Q3 | **Built (backlog 3)** | A Space's name heads Home and its color washes softly into the page (contrast tested). |
 | Spotify #6 | Downloads offline | Q4 | **Built** | P1 |
 | Spotify #7 | Library filters as chips | Q9 | **Built** | P2 |
@@ -260,7 +260,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | Spotify #14 | Bold dark aesthetic | Q10 | **Built** | P1 |
 | Spotify #15 | Podcast resume position | Q4 | **Built** | P2 |
 | Spotify #19 | Search browse grid | Q3 | **Gap** | Empty search shows recents, not a browse grid. |
-| Spotify #20 | Queue reorder by drag | Q2 | **Partial** | Lines drag to reorder (polish 1); folders on Home don't yet. |
+| Spotify #20 | Queue reorder by drag | Q2 | **Built (backlog 4)** | Lines and pins drag to reorder; other folders drag into Pinned or onto a Space. |
 | Spotify #21 | Car-mode-style large targets when needed | Q10 | **Built** | 44 pt targets. |
 | Spotify #23 | Clear, simple structure (three tabs) | Q3 | **Built** | Changed by the founder: the orb fan replaces the tab bar. |
 | Notion #1 | Everything is a block | Q5 | **Built** | P2 · folder content is blocks (text, heading, checklist, schedule) |
