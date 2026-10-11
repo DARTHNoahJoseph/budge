@@ -1,6 +1,6 @@
 const coldStart = performance.now();
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Stack, usePathname, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -31,6 +31,13 @@ function Shell() {
   useShakeToUndo();
   // Locked: nothing opens over the lock (restoring the last folder, What's new) until it's unlocked.
   const [locked, setLocked] = useState(() => store.getState().kv[LOCK_KEY] === '1');
+  // A link opened while locked (budge2://capture) would put its sheet above the lock: send it away again.
+  const lockedAt = useRef<string | null>(null);
+  useEffect(() => {
+    if (!locked) return void (lockedAt.current = null);
+    if (lockedAt.current === null) lockedAt.current = pathname;
+    else if (pathname !== lockedAt.current && router.canGoBack()) router.back();
+  }, [locked, pathname, router]);
 
   // Reopen where you left it: the last tab, then the folder that was open.
   const [restored, setRestored] = useState(false);

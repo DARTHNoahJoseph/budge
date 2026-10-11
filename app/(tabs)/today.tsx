@@ -4,7 +4,7 @@
  * rule-written. When nothing's left: "That's the day."
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ScrollView } from 'react-native';
+import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView } from 'react-native';
 import { newSince, withSeen } from '../../src/logic/today/newUpdates';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -66,6 +66,11 @@ function TodayPage() {
     const next = withSeen(seen, ids);
     if (next) store.setKv('updates.seen', JSON.stringify(next));
   }, [atTop, seen, ids, store]);
+  // Measured as Screen measures it: at rest at the top, y + inset + safe area is 0.
+  const onScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => setAtTop(e.nativeEvent.contentOffset.y + e.nativeEvent.contentInset.top + insets.top <= TOP_SLACK),
+    [insets.top],
+  );
   const showNew = () => {
     haptic('light');
     scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -108,10 +113,7 @@ function TodayPage() {
         title={S.todayTitle}
         ref={scrollRef}
         scrollEventThrottle={16}
-        onScroll={(e) => {
-          const top = e.nativeEvent.contentOffset.y + e.nativeEvent.contentInset.top <= TOP_SLACK;
-          if (top !== atTop) setAtTop(top);
-        }}
+        onScroll={onScroll}
       >
         <Text variant="subhead" color="inkSoft" style={{ marginTop: -SPACE.m, marginBottom: SPACE.l }}>{dateLine}</Text>
 

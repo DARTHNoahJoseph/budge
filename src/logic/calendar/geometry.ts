@@ -82,14 +82,16 @@ export function nextLevel(level: Level, pinch: 'in' | 'out'): Level {
 }
 
 /**
- * Dragging a block's bottom edge: its new length, snapped to 15 min, never under 15, never past midnight. Until the
- * snapped end actually moves off the old end's quarter, nothing changes (an off-quarter, 5-minute or past-midnight
+ * Dragging a block's bottom edge: its new length, snapped to 15 min, never under 15, never past midnight. Under half a
+ * step of drag nothing changes (an off-quarter, 5-minute or past-midnight
  * point keeps its length when only touched); a point already past midnight can keep, but not grow, its length.
  */
 export function resizedDuration(start: number, duration: number, dy: number, _r: Range): number {
   const oldEnd = start + duration;
-  const snapped = Math.round((oldEnd + (dy / HOUR_PT) * 60) / 15) * 15;
-  if (snapped === Math.round(oldEnd / 15) * 15) return duration;
+  // The drag itself snaps first: under half a step (7.5 min) is a wobble, not a resize.
+  const steps = Math.round((dy / HOUR_PT) * 60 / 15);
+  if (steps === 0) return duration;
+  const snapped = Math.round((oldEnd + steps * 15) / 15) * 15;
   return Math.max(15, Math.min(Math.max(1440 - start, duration), snapped - start));
 }
 

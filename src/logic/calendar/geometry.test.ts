@@ -97,3 +97,12 @@ test('only a schedule’s own regular point can be resized — not a moved one, 
   assert.equal(isResizable({ id: 's1@2026-10-13', scheduleId: 's1', date: '2026-10-13', status: 'done' }, stored), false);
   assert.equal(isResizable({ id: 'x', scheduleId: undefined, date: '2026-10-13', status: 'pending' }, stored), false);
 });
+
+test('resizing: a wobble of a few points near a rounding line still changes nothing (it takes half a step to move)', () => {
+  const r = { start: 6 * 60, end: 22 * 60 };
+  assert.equal(resizedDuration(9 * 60 + 10, 60, -3, r), 60);
+  assert.equal(resizedDuration(9 * 60, 40, -2.5, r), 40);
+  assert.equal(resizedDuration(9 * 60, 67, 1, r), 67);
+  // A real drag of a quarter hour moves it, onto the quarter grid.
+  assert.equal(resizedDuration(9 * 60 + 10, 60, HOUR_PT / 4, r), 80);
+});
