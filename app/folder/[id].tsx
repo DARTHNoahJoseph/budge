@@ -12,13 +12,15 @@ import { isBlankFolder, shortcut, slashQuery } from '../../src/logic/folder/bloc
 import { dropTarget } from '../../src/logic/folder/reorder';
 import { orbDone } from '../../src/logic/orb/mood';
 import { PICK_SYMBOLS } from '../../src/design/symbols';
+import { parseTemplates, templateFrom, withTemplate } from '../../src/logic/folder/templates';
+import { newId } from '../../src/data/ids';
 import { foldedUnder, parseFolds, sectionOf, toUnfold, toggleFold as toggleFoldIn, visibleLines } from '../../src/logic/folder/fold';
 import { SymbolView } from 'expo-symbols';
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { BlockRow } from '../../src/folder/BlockRow';
 import { SlashMenu } from '../../src/folder/SlashMenu';
-import { Tip } from '../../src/ui';
+import { Tip, toast } from '../../src/ui';
 import { Chip, ColorDots, Empty, GravityPicker, Pressable, Screen, Text, ToastHost, undoToast, useTextStyle, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { FONTS, TYPE } from '../../src/design/type';
@@ -365,6 +367,22 @@ export default function FolderScreen() {
 
         <Label>{S.gravityTitle}</Label>
         <GravityPicker value={folder.gravity} onChange={(g) => store.updateFolder(id, { gravity: g })} />
+
+        {blocks.some((b) => b.body.trim()) ? (
+          <Pressable
+            accessibilityLabel={S.templates.save}
+            accessibilityHint={S.templates.saveHint}
+            haptic="light"
+            onPress={() => {
+              const t = templateFrom(folder, blocks, newId());
+              store.setKv('templates.v1', JSON.stringify(withTemplate(parseTemplates(store.getState().kv['templates.v1']), t)));
+              toast(S.templates.saved(t.title || S.untitled));
+            }}
+            style={{ alignSelf: 'flex-start', marginTop: SPACE.xl }}
+          >
+            <Text variant="callout" color="accentBright">{S.templates.save}</Text>
+          </Pressable>
+        ) : null}
       </Screen>
       <InputAccessoryView nativeID="block-tools">
         <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: p.surfaceSunken, borderTopWidth: 0.5, borderColor: p.line, paddingHorizontal: SPACE.s }}>

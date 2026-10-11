@@ -5,6 +5,7 @@
  */
 import { useMemo, useState } from 'react';
 import { TextInput, View } from 'react-native';
+import { Alert } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { parseCapture } from '../src/logic/capture/parse';
@@ -15,6 +16,8 @@ import { Chip, Pressable, Text, ToastHost, useTextStyle, useTheme } from '../src
 import { FONTS, TYPE } from '../src/design/type';
 import { PAGE_MARGIN, RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
+import { haptic } from '../src/design/haptics';
+import { parseTemplates, withoutTemplate, type Template } from '../src/logic/folder/templates';
 
 const KEY = 'capture';
 
@@ -69,6 +72,20 @@ export default function Capture() {
     if (f) router.back();
   };
 
+  // Templates: shown while nothing is typed; tap one for a fresh folder from it (in the Space it's for); hold to forget it.
+  const templates = parseTemplates(useStoreState((s) => s.kv['templates.v1']));
+  const fromTemplate = (t: Template) => {
+    const f = store.createFolderWith({ title: t.title, symbol: t.symbol, spaceIds: preset, lines: t.lines }, S.templates.made);
+    if (!f) return;
+    haptic('success');
+    router.replace({ pathname: '/folder/[id]', params: { id: f.id } });
+  };
+  const forgetTemplate = (t: Template) =>
+    Alert.alert(S.templates.forgetTitle(t.title || S.untitled), undefined, [
+      { text: S.cancel, style: 'cancel' },
+      { text: S.templates.forget, style: 'destructive', onPress: () => store.setKv('templates.v1', JSON.stringify(withoutTemplate(parseTemplates(store.getState().kv['templates.v1']), t.id))) },
+    ]);
+
   return (
     <View style={{ flex: 1, backgroundColor: p.surface, padding: PAGE_MARGIN, gap: SPACE.l }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -105,6 +122,22 @@ export default function Capture() {
               onPress={() => store.setDraft(KEY, text.replace(/@([^@\n]*)$/, `@${sp.name} `))}
             />
           ))}
+        </View>
+      ) : null}
+      {!text.trim() && templates.length ? (
+        <View style={{ gap: SPACE.xs }}>
+          <Text variant="footnote" color="inkSoft">{S.templates.title.toUpperCase()}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.s }}>
+            {templates.map((t) => (
+              <Chip
+                key={t.id}
+                label={t.title || S.untitled}
+                accessibilityLabel={S.templates.use(t.title || S.untitled)}
+                onPress={() => fromTemplate(t)}
+                onLongPress={() => forgetTemplate(t)}
+              />
+            ))}
+          </View>
         </View>
       ) : null}
       <ParsedPreview

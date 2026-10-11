@@ -96,6 +96,8 @@ export interface Store {
   canUndo(): boolean;
   /** Returns null when the write didn't hold. clearDraft clears that draft in the same write. */
   createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
+  /** A folder made with its lines already in it (a template, a Reminders list): one undo entry. Null if it would be blank. */
+  createFolderWith(input: { title: string; symbol?: string | null; color?: string | null; spaceIds?: string[]; lines: { kind: BlockKind; body: string; checked?: boolean }[] }, label: string): Folder | null;
   captureFolder(input: { title: string; spaceIds: string[]; schedule: ScheduleInput | null; clearDraft?: string }): Folder | null;
   updateFolder(id: string, patch: FolderPatch): void;
   deleteFolder(id: string): boolean;
@@ -467,6 +469,24 @@ export function createStore(
       };
       const draft = input.clearDraft;
       const ok = store.mutate('Made a folder', (tx) => tx.put('folders', folderRow(f)), draft === undefined ? {} : clearing(draft));
+      return ok ? f : null;
+    },
+
+    createFolderWith(input, label) {
+      const title = input.title.trim();
+      if (!title && !input.lines.length) return null;
+      const t = now();
+      const f: Folder = {
+        id: newId(t), title, color: input.color ?? null, symbol: input.symbol ?? null, gravity: null,
+        pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
+      };
+      const ok = store.mutate(label, (tx) => {
+        tx.put('folders', folderRow(f));
+        for (const sid of input.spaceIds ?? []) if (state.spaces[sid]) tx.put('folder_spaces', { folder_id: f.id, space_id: sid });
+        input.lines.forEach((l, i) =>
+          tx.put('blocks', blockRow({ id: newId(t), folderId: f.id, kind: l.kind, body: l.body, checked: !!l.checked, position: (i + 1) * 1024 })),
+        );
+      });
       return ok ? f : null;
     },
 

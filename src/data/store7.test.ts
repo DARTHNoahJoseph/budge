@@ -49,3 +49,41 @@ test('an export from the version before (no symbol column) still imports: its Sp
   assert.deepEqual(b.importAll(file), { ok: true });
   assert.deepEqual(b.getState().spaces[sp.id], { ...sp, symbol: null });
 });
+
+test('a folder made with its lines (a template, a Reminders list) is one undo entry; the lines keep their order and kind', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const f = s.createFolderWith({
+    title: 'Packing',
+    symbol: 'airplane',
+    lines: [
+      { kind: 'heading', body: 'Clothes' },
+      { kind: 'check', body: 'socks' },
+      { kind: 'check', body: 'shirts', checked: true },
+      { kind: 'text', body: 'ask about the weather' },
+    ],
+  }, 'From a template')!;
+  const st = s.getState();
+  assert.equal(st.folders[f.id].title, 'Packing');
+  assert.equal(st.folders[f.id].symbol, 'airplane');
+  const lines = Object.values(st.blocks).filter((b) => b.folderId === f.id).sort((a, b) => a.position - b.position);
+  assert.deepEqual(lines.map((b) => [b.kind, b.body, b.checked]), [['heading', 'Clothes', false], ['check', 'socks', false], ['check', 'shirts', true], ['text', 'ask about the weather', false]]);
+  assert.equal(new Set(lines.map((b) => b.id)).size, 4);
+  assert.equal(s.undoLabel(), 'From a template');
+  s.undo();
+  assert.equal(s.getState().folders[f.id], undefined);
+  assert.equal(Object.keys(s.getState().blocks).length, 0);
+});
+
+test('a folder with no title and no lines is not made', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  assert.equal(s.createFolderWith({ title: '  ', lines: [] }, 'x'), null);
+});
+
+test('a folder made with its lines can go straight into Spaces (ones that exist), in the same undo entry', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const sp = s.createSpace('Trips', '#111111')!;
+  const f = s.createFolderWith({ title: 'Packing', spaceIds: [sp.id, 'gone'], lines: [{ kind: 'check', body: 'socks' }] }, 'From a template')!;
+  assert.deepEqual(s.getState().folderSpaces[f.id], [sp.id]);
+  s.undo();
+  assert.equal(s.getState().folderSpaces[f.id], undefined);
+});
