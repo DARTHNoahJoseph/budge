@@ -13,6 +13,8 @@ import { completedFolders, homeSections, parseHomeView, type HomeView } from '..
 import { describeSchedule } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCard';
+import { sweep } from '../../src/logic/board/sweep';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { homeDrop, movesPin, type HomeDrop, type Rect } from '../../src/logic/board/homeDrop';
 import { dropLineY } from '../../src/logic/folder/reorder';
 import { justPinned } from '../../src/logic/app/recent';
@@ -204,6 +206,44 @@ export default function Home() {
     // In the middle of the gap between cards.
     return dropLineY(ids, tops, hs, ids.indexOf(drag.id), before) + (before === null ? 1 : -1) * (SPACE.s / 2) - 1;
   })();
+  // Drag to select several (Select): hold on a card, then drag up or down; cards are measured as the hold begins.
+  const cardViews = useRef<Record<string, View | null>>({});
+  const cardRef = (id: string) => (v: View | null) => {
+    if (v) cardViews.current[id] = v;
+    else delete cardViews.current[id];
+  };
+  const sweepRows = useRef<{ id: string; y: number; h: number }[]>([]);
+  const sweepFrom = useRef<{ y: number; picked: string[] } | null>(null);
+  const lastSwept = useRef('');
+  const sweepGesture = Gesture.Pan()
+    .enabled(selecting)
+    .activateAfterLongPress(300)
+    .runOnJS(true)
+    .onStart(async (e) => {
+      sweepFrom.current = { y: e.absoluteY, picked };
+      lastSwept.current = '';
+      const ids = Object.keys(cardViews.current);
+      const rects = await Promise.all(ids.map((id) => measure(cardViews.current[id])));
+      sweepRows.current = ids.flatMap((id, i) => (rects[i] ? [{ id, y: rects[i]!.y, h: rects[i]!.h }] : []));
+      haptic('light');
+      const next = sweep(sweepRows.current, picked, e.absoluteY, e.absoluteY);
+      lastSwept.current = next.join(',');
+      setPicked(next);
+    })
+    .onUpdate((e) => {
+      const from = sweepFrom.current;
+      if (!from || !sweepRows.current.length) return;
+      const next = sweep(sweepRows.current, from.picked, from.y, e.absoluteY);
+      const k = next.join(',');
+      if (k !== lastSwept.current) {
+        lastSwept.current = k;
+        haptic('select');
+        setPicked(next);
+      }
+    })
+    .onEnd(() => {
+      sweepFrom.current = null;
+    });
   const lifted = (id: string) =>
     drag?.id === id ? { transform: [{ translateX: drag.dx }, { translateY: drag.dy }], zIndex: 10, opacity: 0.85 } : undefined;
 
@@ -331,6 +371,7 @@ export default function Home() {
           // Cards visibly go where they went (Things): pinned ones rise into Pinned, unpinned and done ones come down;
           // the rest make room on the snappy spring. Nothing moves on first load or when the Space or order changes.
           <LayoutAnimationConfig skipEntering skipExiting key={`${sections.spaceId}|${view.sort}|${view.color}`}>
+          <GestureDetector gesture={sweepGesture}>
           <View style={{ gap: SPACE.xl }}>
             {!selecting ? <Tip id="home-hold" ready={sections.pinned.length + sections.rest.length >= 3} /> : null}
             {sections.pinned.length ? (
@@ -343,6 +384,7 @@ export default function Home() {
                   {sections.pinned.map((f) => (
                     <Animated.View
                       key={f.id}
+                      ref={cardRef(f.id)}
                       layout={FLY}
                       entering={FadeInDown.springify().damping(SPRINGS.snappy.damping).stiffness(SPRINGS.snappy.stiffness)}
                       exiting={FadeOut.duration(CROSSFADE_MS)}
@@ -373,6 +415,7 @@ export default function Home() {
                 {sections.rest.map((f) => (
                   <Animated.View
                     key={f.id}
+                    ref={cardRef(f.id)}
                     layout={FLY}
                     entering={FadeInUp.springify().damping(SPRINGS.snappy.damping).stiffness(SPRINGS.snappy.stiffness)}
                     exiting={FadeOut.duration(CROSSFADE_MS)}
@@ -405,6 +448,7 @@ export default function Home() {
               </Animated.View>
             ) : null}
           </View>
+          </GestureDetector>
           </LayoutAnimationConfig>
         )}
       </Screen>
