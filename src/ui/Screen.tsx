@@ -1,6 +1,6 @@
-import { forwardRef, useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
-import Animated, { interpolate, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming, Extrapolation } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, interpolate, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming, Extrapolation } from 'react-native-reanimated';
 import { tintGround } from '../design/tint';
 import { CROSSFADE_MS } from '../design/motion';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,6 +10,8 @@ import { useTheme } from './ThemeProvider';
 import { firstScreenDrawn } from '../logic/app/ready';
 import { retap } from '../logic/app/retap';
 import { Text } from './Text';
+import { Pressable } from './Pressable';
+import { SymbolView } from 'expo-symbols';
 
 /** Room at the bottom for the orb at its home spot (bottom centre), so the last item can scroll clear of it. */
 export const ORB_ROOM = ORB_DEFAULT + ORB_MARGIN * 4;
@@ -27,6 +29,8 @@ type Props = {
   retapKey?: string;
   /** A Space's color: washed softly into the ground (crossfades when it changes). */
   tint?: string | null;
+  /** Once the large title has scrolled away, a pill in the compact bar (Airbnb's search collapses to a pill). */
+  compactAction?: { label: string; symbol: string; onPress: () => void };
   children: ReactNode;
 } & Omit<ScrollViewProps, 'children'>;
 
@@ -34,7 +38,7 @@ type Props = {
  * A page: ground color, room for the orb, an optional large title, one scroll. As the large title scrolls
  * away, a compact one fades in at the top (Apple's large-title behaviour) — pages, not sheets.
  */
-export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, right, noLane, retapKey, tint, children, onScroll, ...scroll }, ref) {
+export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, right, noLane, retapKey, tint, compactAction, children, onScroll, ...scroll }, ref) {
   const { p, name } = useTheme();
   const ground = tint ? tintGround(p.ground, tint, name) : p.ground;
   const bg = useSharedValue(ground);
@@ -55,10 +59,18 @@ export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, rig
   // At rest at the top, the offset is minus the safe area (automatic insets).
   useEffect(() => (retapKey ? retap.on(retapKey, () => inner.current?.scrollTo({ y: -safeTop, animated: true })) : undefined), [retapKey, safeTop]);
   const y = useSharedValue(0);
+  // Whether the compact bar is showing (so its pill can be touched only then).
+  const [compactOn, setCompactOn] = useState(false);
+  const on = useSharedValue(false);
   const forward = onScroll as ((e: NativeSyntheticEvent<NativeScrollEvent>) => void) | undefined;
   const handler = useAnimatedScrollHandler({
     onScroll: (e) => {
       y.value = e.contentOffset.y + e.contentInset.top + safeTop;
+      const now = y.value > FADE_TO;
+      if (now !== on.value) {
+        on.value = now;
+        runOnJS(setCompactOn)(now);
+      }
       if (forward) runOnJS(forward)({ nativeEvent: e } as unknown as NativeSyntheticEvent<NativeScrollEvent>);
     },
   });
@@ -104,6 +116,19 @@ export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, rig
           ]}
         >
           <Text variant="headline" numberOfLines={1}>{title}</Text>
+        </Animated.View>
+      ) : null}
+      {showCompact && compactAction && compactOn ? (
+        <Animated.View entering={FadeIn.duration(CROSSFADE_MS)} exiting={FadeOut.duration(CROSSFADE_MS)} style={{ position: 'absolute', top: safeTop, right: PAGE_MARGIN, height: 44, justifyContent: 'center' }}>
+          <Pressable
+            accessibilityLabel={compactAction.label}
+            haptic="light"
+            onPress={compactAction.onPress}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.xs, minHeight: 32, paddingHorizontal: SPACE.m, borderRadius: 16, backgroundColor: p.surface, borderWidth: 0.5, borderColor: p.line }}
+          >
+            <SymbolView name={compactAction.symbol as never} size={14} tintColor={p.inkSoft} />
+            <Text variant="subhead" color="inkSoft">{compactAction.label}</Text>
+          </Pressable>
         </Animated.View>
       ) : null}
     </Animated.View>

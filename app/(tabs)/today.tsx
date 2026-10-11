@@ -7,6 +7,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { newSince, unseenIds, withSeen } from '../../src/logic/today/newUpdates';
 import { retap } from '../../src/logic/app/retap';
+import { localDateKey } from '../../src/logic/services/time';
+import { WeekPeek } from '../../src/today/WeekPeek';
+import { blocksByDay } from '../../src/calendar/data';
 import { Tip } from '../../src/ui';
 import { orbDone } from '../../src/logic/orb/mood';
 import { DAY_PART, legible, type DayPart } from '../../src/design/semantic';
@@ -62,6 +65,8 @@ function TodayPage() {
   }, [kv]);
   const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now), [folders, schedules, occurrences, now]);
   const m = useMemo(() => todayModel({ engine, profile: profileFrom(kv), now, dismissed }), [engine, kv, now, dismissed]);
+  const todayKey = localDateKey(0, now);
+  const peekDays = useMemo(() => blocksByDay(engine, todayKey, 7), [engine, todayKey]);
   const travel = useMemo(() => Object.fromEntries(engine.goals.map((g) => [g.id, g.travelMinutes])), [engine]);
   // Updates that arrive while you're here: a quiet pill, never a jump in the page (X's "new posts").
   const seenRaw = kv['updates.seen'];
@@ -153,7 +158,16 @@ function TodayPage() {
         scrollEventThrottle={16}
         onScroll={onScroll}
       >
-        <Text variant="subhead" color="inkSoft" style={{ marginTop: -SPACE.m, marginBottom: SPACE.l }}>{dateLine}</Text>
+        <Text variant="subhead" color="inkSoft" style={{ marginTop: -SPACE.m, marginBottom: SPACE.m }}>{dateLine}</Text>
+        <WeekPeek
+          byDay={peekDays}
+          today={todayKey}
+          onOpen={(d) => {
+            store.setKv('calendar.day', d);
+            store.setKv('calendar.level', 'day');
+            router.navigate('/calendar');
+          }}
+        />
 
         <View style={{ backgroundColor: p.surface, borderRadius: RADIUS.l, padding: SPACE.l, gap: SPACE.xs, marginBottom: SPACE.xl }}>
           {m.summary.facts ? <Text variant="headline">{m.summary.facts}</Text> : null}

@@ -266,5 +266,6 @@ export const S = {
     keepWordsHint: 'Keeps your words as they are, with no date',
     resize: (title: string) => `Change how long ${title} is`,
     things: (n: number) => (n === 1 ? '1 thing' : `${n} things`),
+    peekDay: (day: string, n: number) => `${day}, ${n === 0 ? 'nothing on' : n === 1 ? '1 thing' : `${n} things`}. Opens it in Calendar.`,
   },
 } as const;

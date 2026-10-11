@@ -264,6 +264,7 @@ export default function Home() {
     <View style={{ flex: 1 }}>
       <Screen
         retapKey="/"
+        compactAction={selecting ? undefined : { label: S.search, symbol: 'magnifyingglass', onPress: () => router.push('/search') }}
         tint={scope?.color ?? null}
         title={scope ? scope.name : S.homeTitle}
         right={
