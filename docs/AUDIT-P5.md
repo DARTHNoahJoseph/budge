@@ -65,7 +65,7 @@ Gaps and partials are the backlog; the founder picks what matters next. The ones
 | X / Twitter #12 | Reply composer keeps the original visible above it | Q4 | **Built** | P2 · capture sheet over its context |
 | X / Twitter #13 | Search shows recents and suggestions instantly | Q1 | **Built in P5** | Search shows your recent searches when empty. |
 | X / Twitter #14 | Lists: curated sub-timelines | Q9 | **Built** | P2 · Spaces |
-| X / Twitter #15 | Pick-your-interests onboarding | Q7 | **Deferred** | The introduction asks for a first idea's Space (one life area); asking for several is the founder's call (he shaped the introduction). |
+| X / Twitter #15 | Pick-your-interests onboarding | Q7 | **Deferred** | The introduction asks for a first idea's Space (one life area); asking for several is the founder's call (the founder shaped the introduction). |
 | X / Twitter #16 | Haptic tick at the refresh threshold | Q2 | **Built** | P2 · at the search threshold |
 | X / Twitter #17 | "Lights out" true-black dark mode | Q10 | **Built** | P4 · OLED black option |
 | X / Twitter #18 | Alt-text prompts for images | Q10 | **N/A** | No images in Budge 2 yet. |
