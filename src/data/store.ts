@@ -127,6 +127,8 @@ export interface Store {
   /** A missed point's decision: tomorrow / this-week add a moved block; skip / acknowledge just record it. */
   recover(block: ScheduleBlock, optionId: string, now?: Date, occupied?: ScheduleBlock[]): boolean;
   setTravel(folderId: string, minutes: number | null): boolean;
+  /** Change a folder's schedule in place (same id, so its check-ins stay attached). False if nothing changed. */
+  updateSchedule(folderId: string, patch: Partial<Pick<ScheduleRow, 'startMinute' | 'durationMinutes' | 'days' | 'date' | 'recur'>>): boolean;
   /** Everything, as one JSON-able object (Settings → Export). */
   exportAll(): { app: 'budge-2'; version: number; exportedAt: string; tables: Record<string, Row[]> };
   /** Replaces everything with an export from Budge 2 (this version or older). All or nothing; clears undo. */
@@ -680,6 +682,18 @@ export function createStore(
       block = stored;
       if (optionId === 'tomorrow' || optionId === 'this-week') return moveBlock(block, optionId, at, occupied, block.status);
       return store.mutate('Checked in', (tx) => tx.put('occurrences', occurrenceRow({ ...block, recoveryChoice: optionId })));
+    },
+    updateSchedule(folderId, patch) {
+      const sched = Object.values(state.schedules).find((x) => x.folderId === folderId);
+      if (!sched) return false;
+      if (patch.durationMinutes != null && (patch.durationMinutes < 5 || patch.durationMinutes > 24 * 60)) return false;
+      if (patch.startMinute != null && (patch.startMinute < 0 || patch.startMinute >= 24 * 60)) return false;
+      const next = { ...sched, ...patch };
+      if (JSON.stringify(next) === JSON.stringify(sched)) return false;
+      return store.mutate('Changed the time', (tx) => {
+        tx.put('schedules', scheduleRow(next));
+        touch(tx, folderId);
+      });
     },
     setTravel(folderId, minutes) {
       const sched = Object.values(state.schedules).find((x) => x.folderId === folderId);

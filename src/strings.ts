@@ -100,6 +100,7 @@ export const S = {
   markDone: 'Mark done',
   notTodayShort: 'Not today',
   icon: 'Icon',
+  newUpdates: (n: number) => (n === 1 ? '1 new update' : `${n} new updates`),
   moveLine: 'Hold and drag to move this line',
   lineTools: { text: 'Text', heading: 'Heading', check: 'Checklist', add: '+ Line', done: 'Done' },
   notDoneYet: 'Not done yet',

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY_END, DAY_START, HOUR_PT, dayRange, layoutDay, minuteToY, monthGrid, nextLevel, weekOf, yToMinute } from './geometry';
+import { DAY_END, DAY_START, HOUR_PT, dayRange, layoutDay, minuteToY, monthGrid, nextLevel, resizedDuration, weekOf, yToMinute } from './geometry';
 
 test('month grid always has six weeks starting on Sunday', () => {
   const g = monthGrid('2026-10-10');
@@ -63,4 +63,11 @@ test('pinching out goes day → week → month and stops; pinching in comes back
   assert.equal(nextLevel('month', 'out'), 'month');
   assert.equal(nextLevel('month', 'in'), 'week');
   assert.equal(nextLevel('day', 'in'), 'day');
+});
+
+test('resizing by the bottom edge snaps to 15 minutes, never under 15', () => {
+  const r = { start: 6 * 60, end: 22 * 60 };
+  assert.equal(resizedDuration(9 * 60, 60, HOUR_PT / 2, r), 90);
+  assert.equal(resizedDuration(9 * 60, 60, -HOUR_PT * 2, r), 15);
+  assert.equal(resizedDuration(9 * 60, 60, HOUR_PT * 0.2, r), 75);
 });

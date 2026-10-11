@@ -6,7 +6,7 @@
 import { useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { HOUR_PT, dayRange, layoutDay, minuteToY, yToMinute } from '../logic/calendar/geometry';
+import { HOUR_PT, dayRange, layoutDay, minuteToY, resizedDuration, yToMinute } from '../logic/calendar/geometry';
 import { formatMinute } from '../logic/services/time';
 import { haptic } from '../design/haptics';
 import { RADIUS, SPACE } from '../design/space';
@@ -16,10 +16,11 @@ import type { CalBlock } from './data';
 const GUTTER = 52;
 
 export function DayView({
-  blocks, isToday, nowMinute, width, onOpen, onCreate,
+  blocks, isToday, nowMinute, width, onOpen, onCreate, onResize,
 }: {
   blocks: CalBlock[]; isToday: boolean; nowMinute: number; width: number;
   onOpen: (folderId: string) => void; /** Absent on days already past: nothing new starts there. */ onCreate?: (start: number, end: number) => void;
+  /** Drag a point's bottom edge to change how long it is. */ onResize?: (folderId: string, minutes: number) => void;
 }) {
   const { p } = useTheme();
   const range = dayRange(blocks);
@@ -30,6 +31,8 @@ export function DayView({
   const [ghost, setGhost] = useState<{ start: number; end: number } | null>(null);
   const startRef = useRef(0);
   const lastRef = useRef(0);
+  const [resizing, setResizing] = useState<{ id: string; minutes: number } | null>(null);
+  const lastLen = useRef(0);
 
   const create = Gesture.Pan()
     .enabled(!!onCreate)
@@ -73,19 +76,47 @@ export function DayView({
           {laid.map((o) => {
             const b = byId.get(o.id)!;
             const w = lane / o.columns;
+            const len = resizing?.id === o.id ? resizing.minutes : b.endMinute - b.startMinute;
+            const height = resizing?.id === o.id ? Math.max(22, minuteToY(b.startMinute + len, range) - o.top) : o.height;
+            const edge = Gesture.Pan()
+              .runOnJS(true)
+              .onStart(() => {
+                lastLen.current = b.endMinute - b.startMinute;
+                haptic('light');
+              })
+              .onUpdate((e) => {
+                const m = resizedDuration(b.startMinute, b.endMinute - b.startMinute, e.translationY, range);
+                if (m !== lastLen.current) {
+                  lastLen.current = m;
+                  haptic('select');
+                }
+                setResizing({ id: o.id, minutes: m });
+              })
+              .onEnd((_e, ok) => {
+                setResizing(null);
+                if (ok && lastLen.current !== b.endMinute - b.startMinute) onResize?.(b.folderId, lastLen.current);
+              });
             return (
               <Pressable
                 key={o.id}
                 accessibilityLabel={`${b.title}, ${formatMinute(b.startMinute)} to ${formatMinute(b.endMinute % 1440)}`}
                 onPress={() => onOpen(b.folderId)}
                 style={{
-                  position: 'absolute', top: o.top, height: o.height, left: GUTTER + SPACE.s + o.column * w, width: w - 2,
+                  position: 'absolute', top: o.top, height, left: GUTTER + SPACE.s + o.column * w, width: w - 2,
                   minHeight: 0, justifyContent: 'flex-start',
                 }}
               >
                 <View style={{ flex: 1, borderRadius: RADIUS.s - 4, backgroundColor: b.color, opacity: b.done ? 0.45 : 0.9, paddingHorizontal: SPACE.s, paddingVertical: 2 }}>
-                  <Text variant="footnote" numberOfLines={o.height > 40 ? 2 : 1} style={{ color: '#FFFFFF' }}>{b.title}</Text>
+                  <Text variant="footnote" numberOfLines={height > 40 ? 2 : 1} style={{ color: '#FFFFFF' }}>{b.title}</Text>
+                  {resizing?.id === o.id ? <Text variant="caption" style={{ color: '#FFFFFF' }}>{formatMinute(b.startMinute)}–{formatMinute((b.startMinute + len) % 1440)}</Text> : null}
                 </View>
+                {b.resizable && onResize ? (
+                  <GestureDetector gesture={edge}>
+                    <View accessibilityLabel={`Change how long ${b.title} is`} style={{ position: 'absolute', left: 0, right: 0, bottom: -6, height: 16, alignItems: 'center', justifyContent: 'center' }}>
+                      <View style={{ width: 22, height: 3, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.7)' }} />
+                    </View>
+                  </GestureDetector>
+                ) : null}
               </Pressable>
             );
           })}

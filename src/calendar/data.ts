@@ -3,7 +3,8 @@ import { expandSchedules } from '../logic/services/schedules';
 import type { toEngine } from '../logic/today/adapter';
 import { CHARACTER } from '../design/palette';
 
-export type CalBlock = { id: string; folderId: string; title: string; startMinute: number; endMinute: number; color: string; done: boolean; finished?: boolean };
+export type CalBlock = { id: string; folderId: string; title: string; startMinute: number; endMinute: number; color: string; done: boolean; finished?: boolean;
+  /** A pending point that comes from its folder's schedule: its length can be dragged. */ resizable?: boolean };
 
 export function blocksByDay(engine: ReturnType<typeof toEngine>, from: string, days: number): Record<string, CalBlock[]> {
   const titles = new Map(engine.goals.map((g) => [g.id, g.title]));
@@ -17,6 +18,7 @@ export function blocksByDay(engine: ReturnType<typeof toEngine>, from: string, d
     (out[b.date] ??= []).push({
       id: b.id, folderId: b.goalId, title: titles.get(b.goalId)!, startMinute: b.startMinute,
       endMinute: b.startMinute + b.durationMinutes, color: key ? CHARACTER[key] : CHARACTER.budge, done: b.status === 'done',
+      resizable: !!b.scheduleId && b.status === 'pending',
     });
   }
   // Finished folders' past days: shown dimmed, as history.

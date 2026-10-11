@@ -80,3 +80,10 @@ export function nextLevel(level: Level, pinch: 'in' | 'out'): Level {
   const i = LEVELS.indexOf(level) + (pinch === 'out' ? 1 : -1);
   return LEVELS[Math.max(0, Math.min(LEVELS.length - 1, i))];
 }
+
+/** Dragging a block's bottom edge: its new length, snapped to 15 min, never under 15, never past midnight. */
+export function resizedDuration(start: number, duration: number, dy: number, r: Range): number {
+  const end = start + duration + (dy / HOUR_PT) * 60;
+  const snapped = Math.round(end / 15) * 15;
+  return Math.max(15, Math.min(Math.min(1440, Math.max(r.end, 1440)) - start, snapped - start));
+}

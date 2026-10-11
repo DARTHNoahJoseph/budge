@@ -10,13 +10,13 @@ import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { toEngine } from '../../src/logic/today/adapter';
 import { nextLevel, monthGrid, weekOf, type Level } from '../../src/logic/calendar/geometry';
 import { addDays } from '../../src/logic/services/schedules';
-import { localDateKey } from '../../src/logic/services/time';
+import { formatMinute, localDateKey } from '../../src/logic/services/time';
 import { blocksByDay } from '../../src/calendar/data';
 import { DayView } from '../../src/calendar/DayView';
 import { WeekView } from '../../src/calendar/WeekView';
 import { MonthView } from '../../src/calendar/MonthView';
 import { useNow } from '../../src/today/useNow';
-import { Chip, Text } from '../../src/ui';
+import { Chip, Text, undoToast } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { PAGE_MARGIN, SPACE } from '../../src/design/space';
 import { S } from '../../src/strings';
@@ -79,6 +79,15 @@ export default function Calendar() {
     router.push({ pathname: '/capture', params: { date: day, start: String(start), end: String(end) } });
   };
   const inner = width - PAGE_MARGIN * 2;
+  // A point's new length is its folder's schedule (every time it comes round), with Undo.
+  const resize = (folderId: string, minutes: number) => {
+    const sc = Object.values(store.getState().schedules).find((x) => x.folderId === folderId);
+    if (!sc || sc.startMinute === null) return;
+    if (store.updateSchedule(folderId, { durationMinutes: minutes })) {
+      haptic('medium');
+      undoToast(store, `Now ${formatMinute(sc.startMinute)}–${formatMinute((sc.startMinute + minutes) % 1440)}`);
+    }
+  };
 
   return (
     <View style={{ flex: 1 }}>
@@ -95,7 +104,7 @@ export default function Calendar() {
       <GestureDetector gesture={gestures}>
         <View style={{ flex: 1, paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.m }}>
           {level === 'day' ? (
-            <DayView blocks={byDay[day] ?? []} isToday={day === today} nowMinute={nowMinute} width={inner} onOpen={open} onCreate={day >= today ? create : undefined} />
+            <DayView blocks={byDay[day] ?? []} isToday={day === today} nowMinute={nowMinute} width={inner} onOpen={open} onCreate={day >= today ? create : undefined} onResize={resize} />
           ) : level === 'week' ? (
             <WeekView days={week} byDay={byDay} today={today} selected={day} nowMinute={nowMinute} width={inner} onSelect={setDay} onOpen={open} />
           ) : (

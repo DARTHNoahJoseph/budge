@@ -3,7 +3,9 @@
  * computed word on the shape of the day. Every number is Budge's (the ported engines); every line is
  * rule-written. When nothing's left: "That's the day."
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { ScrollView } from 'react-native';
+import { newSince } from '../../src/logic/today/newUpdates';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,6 +44,27 @@ function TodayPage() {
   const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now), [folders, schedules, occurrences, now]);
   const m = useMemo(() => todayModel({ engine, profile: profileFrom(kv), now, dismissed }), [engine, kv, now, dismissed]);
   const travel = useMemo(() => Object.fromEntries(engine.goals.map((g) => [g.id, g.travelMinutes])), [engine]);
+  // Updates that arrive while you're here: a quiet pill, never a jump in the page (X's "new posts").
+  const scrollRef = useRef<ScrollView>(null);
+  const seenRaw = kv['updates.seen'];
+  const seen = useMemo(() => {
+    try {
+      return seenRaw ? (JSON.parse(seenRaw) as string[]) : null;
+    } catch {
+      return null;
+    }
+  }, [seenRaw]);
+  const ids = useMemo(() => m.updates.map((u) => u.id), [m.updates]);
+  const fresh = newSince(seen, ids);
+  useEffect(() => {
+    // The first look marks everything seen; later ones only when the pill is tapped.
+    if (seen === null) store.setKv('updates.seen', JSON.stringify(ids));
+  }, [seen, ids, store]);
+  const showNew = () => {
+    haptic('light');
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    store.setKv('updates.seen', JSON.stringify(ids));
+  };
   const goalOf = useCallback((b: PlannerBlock) => m.view.find((v) => v.id === b.id), [m.view]);
 
   const onPick = useCallback(
@@ -75,7 +98,7 @@ function TodayPage() {
 
   return (
     <View style={{ flex: 1 }}>
-      <Screen title={S.todayTitle}>
+      <Screen title={S.todayTitle} ref={scrollRef}>
         <Text variant="subhead" color="inkSoft" style={{ marginTop: -SPACE.m, marginBottom: SPACE.l }}>{dateLine}</Text>
 
         <View style={{ backgroundColor: p.surface, borderRadius: RADIUS.l, padding: SPACE.l, gap: SPACE.xs, marginBottom: SPACE.xl }}>
@@ -128,6 +151,15 @@ function TodayPage() {
         ) : null}
       </Screen>
 
+      {fresh > 0 ? (
+        <Pressable
+          accessibilityLabel={S.newUpdates(fresh)}
+          onPress={showNew}
+          style={{ position: 'absolute', top: insets.top + SPACE.s, alignSelf: 'center', backgroundColor: p.accent, borderRadius: RADIUS.l, paddingHorizontal: SPACE.l, minHeight: 36 }}
+        >
+          <Text variant="subhead" color="onAccent">↑ {S.newUpdates(fresh)}</Text>
+        </Pressable>
+      ) : null}
       {m.nextUp ? (
         <View
           pointerEvents="none"

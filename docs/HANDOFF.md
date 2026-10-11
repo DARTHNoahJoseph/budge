@@ -1,24 +1,50 @@
 # Budge 2 — handoff
 
-Last updated: 2026-10-10. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+Last updated: 2026-10-11. Start a new session with: **"Read docs/HANDOFF.md and continue."**
 
 Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own, X, Facebook,
 Instagram, Things 3, Linear, Superhuman, Airbnb, Headspace, Duolingo, Spotify, Notion). Same
 product and rules as Budge; a separate app. Founder: Noah.
 
-## Right now
+## Right now — read this first (2026-10-11)
 
-- **Phase 1 (Foundation)** — phone-checked by the founder ("everything looks good", 2026-10-10) and merged to `main`.
-- **Phase 2 (Board and folders)** — built on branch `phase-2`, now checked out in `~/Documents/budge-2` and served by the
-  dev server (the temporary worktree is gone). Full independent
-  review done (1 critical, 7 important — all fixed test-first; 12 minors listed in the ledger for later).
-  Pending: the phone check (`docs/PHONE-CHECK-P2.md`).
-- **Phase 3 (Today and calendars)** — built on branch `phase-3` in the worktree `~/Documents/budge-2-phase3`
-  (node_modules symlinked, now gitignored). Pending: full independent review (data change), then the phone check
-  (`docs/PHONE-CHECK-P3.md`) after Phase 2's.
-- **Phase 4 (First run and touches)** — built on branch `phase-4` in the worktree `~/Documents/budge-2-phase4`.
-  Pending: full independent review (import / delete everything are data), then `docs/PHONE-CHECK-P4.md`.
-- Merge order: `phase-1` → `main` after its check; then `phase-2` → `main` after its review and check.
+**Phases 1–5, polish 1, done-folder history and the new introduction are all on `main`** (`80ca8b0`, pushed),
+phone-served and working on the founder's iPhone in Expo Go. 337 tests on main.
+
+**In progress: branch `backlog-2`** in the worktree `~/Documents/budge-2-b2` (its own `node_modules`). The founder
+said "Go" on four backlog items; two and a half are built, committed as WIP, **not yet on the phone**:
+
+| Item | State |
+|---|---|
+| Resize a point in Day view (drag its bottom edge; snaps 15 min; tick per step; updates the folder's schedule in place with Undo "Now 7–8:30am") | **Built** — `store.updateSchedule` (same id, tested), `resizedDuration` (tested), `src/calendar/DayView.tsx` edge handle, handler in `app/(tabs)/calendar.tsx` |
+| "N new updates" pill on Today (X's "new posts"; tap → scroll to top, mark seen) | **Built** — `newSince` (tested), kv `updates.seen`, pill in `app/(tabs)/today.tsx` |
+| Optional Face ID lock (on launch, and after > 1 min away) | **Logic only** — `src/logic/app/lock.ts` `shouldLock` (tested); `expo-local-authentication` installed. **To do:** a `LockGate` in `app/_layout.tsx` (AppState: background → remember time; active/launch → `shouldLock` → overlay with the orb + "Unlock" → `LocalAuthentication.authenticateAsync`), and Settings → "Lock with Face ID" (check `hasHardwareAsync`/`isEnrolledAsync`, authenticate once to turn on; kv `lock.v1`). |
+| Drag pinned folders on Home to reorder | **Not started.** Plan: in Select mode, pinned cards show a ≡ handle; same pattern as folder lines (`dropTarget` in `src/logic/folder/reorder.ts` + `store.movePin(id, before)`); cards' heights via `onLayout`; read current order at call time (memoized rows). |
+
+**To finish `backlog-2`:** build the two to-dos above → `npm test`, `npx tsc --noEmit`, `npx expo-doctor`,
+`npx expo export --platform ios` → independent review (it touches schedules = data) → fix → in `~/Documents/budge-2`:
+`git worktree remove --force ../budge-2-b2`, `git merge --ff-only backlog-2`, `npm ci` (new module), restart the dev
+server → add rows to a phone checklist → bump `APP_VERSION` in `src/settings/whatsNew.ts` with a line per item.
+
+**Dev server:** Terminal tab "Budge 2 dev server (tunnel)" in `~/Documents/budge-2` (on `main`):
+`npx expo start --tunnel --port 8082` → **`exp://ismysdu-darthdaddy-8082.exp.direct`**. `.expo/settings.json` must keep
+`"urlRandomness": "ismysdu"` or the address changes and the founder's phone can't find it. After a restart, check
+from outside: `curl -s -H "expo-platform: ios" https://ismysdu-darthdaddy-8082.exp.direct/` returns the manifest.
+Expo project: **@darthdaddy/budge-2** (founder opens it from Expo Go → Development servers).
+
+**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`) — he's said
+"looks good / move forward" throughout; nothing outstanding reported.
+
+**How we've worked (keep doing it):** founder says "go / move forward" → plan briefly → build test-first →
+all four checks → fresh independent review (opus subagent) for anything touching data → fix (Important always;
+Minors to a "deferred" list in the ledger) → merge to `main` → make sure the phone gets it (bundle via the tunnel) →
+plain-words summary. Ledgers: `.superpowers/sdd/*` (git-ignored, in the main checkout).
+
+**Backlog after `backlog-2`:** `docs/AUDIT-P5.md` — 19 Partial / 15 Gap rows. Most agreed-on next: drag folders on
+Home (beyond pins), symbol effects, menus that show their gesture, Home by time of day, Space color tinting its page,
+Face ID (above). Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
+first: cost), Sign in with Apple, a development build (widgets, Live Activities, share extension), TestFlight (needs the
+Apple Developer account), the founder's character art, the three-month reflection (needs folder history).
 
 ## Where things are
 
@@ -55,7 +81,7 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
   saves on every keystroke), Settings (look: system / light / dark / true black).
 - **Tests**: 162 (`npm test`) — Budge's 112 ported unchanged + tokens, schema, store, orb rules.
 
-## What's built (Phase 2, branch `phase-2`)
+## What's built (Phase 2)
 
 - **Store v2** (`src/data/store.ts`): generic rows; one action = one undo entry (snapshots of every row it
   touched); typing coalesces within 2 s; a toast's Undo only undoes the action it announced
@@ -79,7 +105,7 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
   bar sit above it.
 - Tests: 249.
 
-## What's built (Phase 3, branch `phase-3`)
+## What's built (Phase 3)
 
 - **Check-ins are stored occurrences** (migration 3): Done / Not today / Tomorrow / Later this week, and a missed
   point's recovery (Budge's `applyRecovery` — history is never rewritten; a move adds a block). One undo each;
@@ -93,7 +119,7 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
   prefilled), Week (scrub the day letters), Month (dots, tap → Day); pinch between, swipe through.
 - Tests: 279.
 
-## What's built (Phase 4, branch `phase-4`)
+## What's built (Phase 4)
 
 - **Touches** (`src/logic/touches/plan.ts`): a morning brief (Budge's own words) on days with something on, and a
   heads-up 30 min before a leave-by; never on an empty day, for a checked-in point, in the past or at night; ≤ 60.
@@ -115,7 +141,7 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
 - Haptics only `select / light / medium / success / warning`; motion only `snappy / calm`.
 - Copy lives in `src/strings.ts`.
 
-## Phase 5 (quality audit, branch `phase-5`)
+## Phase 5 (quality audit)
 
 - `docs/AUDIT-P5.md`: all 262 catalogue rows tagged P1–P5 checked against the code — 203 built, 10 built in
   this phase, 20 partial (gap named), 19 not built yet, 8 n/a, 2 deferred. The partials and gaps are the backlog.
@@ -123,6 +149,18 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
   (right = Done, left = Not today); recent searches; shake to undo (iOS-style prompt); export as Markdown.
 - Cold start measured on the founder's phone in development: 214–302 ms.
 - Tests: 324.
+
+## Also built after Phase 5 (all on main)
+
+- **The orb's fan** (founder): Home · Spaces · Today · Calendar · Settings, 9 to 3 o'clock; plain icons, a soft
+  orb-style glow only while touched; tap a page or slide off the orb onto one; Spaces opens a ring of Spaces.
+  (`src/orb/OrbFan.tsx`, `src/logic/orb/{fanMenu,gesture}.ts`.) The tab bar is hidden; the orb rests bottom centre.
+- **Polish 1:** drag lines in a folder (handle ≡), a line toolbar above the keyboard, folder icons, large titles that
+  shrink to a compact title on scroll.
+- **Done folders keep their past days on the calendar** (dimmed) — founder's choice.
+- **The introduction (v2), learn by doing:** hello → first idea → its Space → meet the orb (tap, slide to Today) →
+  a practice check-in → your day (+ touches if the idea had a time). Settings → Show the introduction again.
+  "What's new" is 0.5.0.
 
 ## Founder direction to keep (2026-10-10)
 
