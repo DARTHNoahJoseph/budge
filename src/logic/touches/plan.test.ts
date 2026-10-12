@@ -59,8 +59,8 @@ test('nothing in the past', () => {
 test('prefs turn each kind off', () => {
   const f = { gym: folder('gym', 'Gym') };
   const s = { s: sched('s', 'gym', { travelMinutes: 40, travelSource: 'user-stated' }) };
-  assert.equal(plan(f, s, {}, { brief: false, departure: true }).some((x) => x.kind === 'morning-brief'), false);
-  assert.equal(plan(f, s, {}, { brief: true, departure: false }).some((x) => x.kind === 'pre-departure'), false);
+  assert.equal(plan(f, s, {}, { brief: false, departure: true, weekly: false }).some((x) => x.kind === 'morning-brief'), false);
+  assert.equal(plan(f, s, {}, { brief: true, departure: false, weekly: false }).some((x) => x.kind === 'pre-departure'), false);
 });
 
 test(`never more than ${MAX_TOUCHES} touches, soonest first`, () => {
@@ -83,7 +83,7 @@ test('ids are stable across runs', () => {
 
 test('touch prefs parse field by field', () => {
   assert.deepEqual(parseTouchPrefs(undefined), DEFAULT_TOUCH_PREFS);
-  assert.deepEqual(parseTouchPrefs('{"brief":false}'), { brief: false, departure: true });
+  assert.deepEqual(parseTouchPrefs('{"brief":false}'), { brief: false, departure: true, weekly: true });
   assert.deepEqual(parseTouchPrefs('nope'), DEFAULT_TOUCH_PREFS);
 });
 
@@ -100,4 +100,32 @@ test('the brief never comes before you wake: a late riser gets it at wake time',
 test('how each touch reaches you: a leave-by heads-up is time-sensitive (gets through Focus); the brief is ordinary; never a sound', () => {
   assert.deepEqual(delivery('pre-departure'), { interruptionLevel: 'timeSensitive', sound: false });
   assert.deepEqual(delivery('morning-brief'), { interruptionLevel: 'active', sound: false });
+});
+
+test('a Sunday-evening look at the week ahead — only when something is on, in plain numbers', () => {
+  // Sat 10 Oct: the next Sunday is the 11th; its week is Mon 12 – Sun 18.
+  const t = plan(
+    { gym: folder('gym', 'Gym'), dent: folder('dent', 'Dentist') },
+    {
+      a: sched('a', 'gym', { recur: 'weekly', days: [1, 3], date: null, startMinute: 7 * 60 }),
+      b: sched('b', 'dent', { date: '2026-10-14', startMinute: 15 * 60 }),
+    },
+  );
+  const w = t.filter((x) => x.kind === 'weekly');
+  assert.equal(w.length, 1);
+  assert.equal(w[0].id, 'weekly:2026-10-11');
+  assert.deepEqual([w[0].fireAt.getDate(), w[0].fireAt.getHours()], [11, 18]);
+  assert.equal(w[0].title, 'Your week ahead');
+  assert.equal(w[0].body, '3 things this week — Wednesday has the most (2). First up: Gym, Monday 7am.');
+});
+
+test('no weekly look when the week ahead is empty, or when it is turned off', () => {
+  assert.equal(plan({ gym: folder('gym') }, { s: sched('s', 'gym') }).filter((x) => x.kind === 'weekly').length, 0);
+  const prefs = { ...DEFAULT_TOUCH_PREFS, weekly: false };
+  assert.equal(plan({ gym: folder('gym') }, { a: sched('a', 'gym', { recur: 'weekly', days: [1], date: null }) }, {}, prefs).filter((x) => x.kind === 'weekly').length, 0);
+});
+
+test('touch prefs: the weekly look is on unless turned off', () => {
+  assert.equal(parseTouchPrefs(undefined).weekly, true);
+  assert.equal(parseTouchPrefs('{"weekly":false}').weekly, false);
 });

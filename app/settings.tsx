@@ -336,6 +336,7 @@ export default function Settings() {
             <SwitchRow first={touchesOn} label={S.settingsCopy.morningBrief} value={touches.brief} onChange={(v) => setJson('touches.v1', { ...touches, brief: v })} />
             <StepperRow label={S.settingsCopy.briefAt} value={formatMinute(profile.briefMinute)} onMinus={() => shift('briefMinute', -15)} onPlus={() => shift('briefMinute', 15)} />
             <SwitchRow label={S.settingsCopy.headsUpBeforeLeaving} value={touches.departure} onChange={(v) => setJson('touches.v1', { ...touches, departure: v })} />
+            <SwitchRow label={S.weeklyLook} value={touches.weekly} onChange={(v) => setJson('touches.v1', { ...touches, weekly: v })} />
           </Group>
         ) : null}
 

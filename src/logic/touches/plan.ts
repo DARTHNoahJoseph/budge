@@ -1,22 +1,24 @@
 /**
  * Budge 2 — which touches to schedule (spec §4.5, the anchor model). A morning brief on days with
- * something on (Budge's own composeMorningBrief, via buildBriefSchedule) and a heads-up 30 minutes before
- * you need to leave. Never on an empty day, never for a point already checked in, never in the past,
+ * something on (Budge's own composeMorningBrief, via buildBriefSchedule), a heads-up 30 minutes before
+ * you need to leave, and a Sunday-evening look at the week ahead (Spotify's one personal thing a week). Never on an empty day, never for a point already checked in, never in the past,
  * never at night, never more than iOS can hold. Pure; src/touches/scheduler.ts hands the result to the OS.
  */
 import type { UserProfile } from '../types';
 import { buildBriefSchedule, leaveByMinute } from '../services/brief';
-import { expandSchedules } from '../services/schedules';
+import { addDays, expandSchedules, weekdayOf } from '../services/schedules';
 import { HORIZON_DAYS, formatMinute, localDateKey } from '../services/time';
 import type { toEngine } from '../today/adapter';
 
-export type TouchPrefs = { brief: boolean; departure: boolean };
-export const DEFAULT_TOUCH_PREFS: TouchPrefs = { brief: true, departure: true };
+export type TouchPrefs = { brief: boolean; departure: boolean; weekly: boolean };
+export const DEFAULT_TOUCH_PREFS: TouchPrefs = { brief: true, departure: true, weekly: true };
+/** Sunday's look at the week ahead goes out at 6pm. */
+const WEEKLY_MINUTE = 18 * 60;
 /** iOS keeps 64 pending; leave room. */
 export const MAX_TOUCHES = 60;
 const HEADS_UP_MIN = 30;
 
-export type Touch = { id: string; kind: 'morning-brief' | 'pre-departure'; fireAt: Date; title: string; body: string };
+export type Touch = { id: string; kind: 'morning-brief' | 'pre-departure' | 'weekly'; fireAt: Date; title: string; body: string };
 
 export function parseTouchPrefs(raw: string | undefined): TouchPrefs {
   try {
@@ -24,6 +26,7 @@ export function parseTouchPrefs(raw: string | undefined): TouchPrefs {
     return {
       brief: typeof v?.brief === 'boolean' ? v.brief : DEFAULT_TOUCH_PREFS.brief,
       departure: typeof v?.departure === 'boolean' ? v.departure : DEFAULT_TOUCH_PREFS.departure,
+      weekly: typeof v?.weekly === 'boolean' ? v.weekly : DEFAULT_TOUCH_PREFS.weekly,
     };
   } catch {
     return DEFAULT_TOUCH_PREFS;
@@ -65,6 +68,28 @@ export function planTouches(input: { engine: ReturnType<typeof toEngine>; profil
         fireAt: at(b.date, fire),
         title: `Leave by ${formatMinute(leave)} for ${g.title}`,
         body: `It's ${g.travelMinutes} min to get there — ${g.title} starts at ${formatMinute(b.startMinute)}.`,
+      });
+    }
+  }
+
+  if (prefs.weekly) {
+    // The next Sunday (today, if it's Sunday): a look at Monday–Sunday after it. Only when something is on.
+    const today = localDateKey(0, now);
+    const sunday = addDays(today, (7 - weekdayOf(today)) % 7);
+    const week = Array.from({ length: 7 }, (_, i) => addDays(sunday, i + 1));
+    const ahead = expandSchedules(engine.schedules, engine.stored, week[0], 7).filter((b) => b.status === 'pending' && goals.has(b.goalId));
+    if (ahead.length) {
+      const per = week.map((d) => ahead.filter((b) => b.date === d).length);
+      const most = per.indexOf(Math.max(...per));
+      const first = [...ahead].sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute)[0];
+      const dayName = (d: string) => at(d, 12 * 60).toLocaleDateString('en-US', { weekday: 'long' });
+      const busiest = per[most] > 1 ? ` — ${dayName(week[most])} has the most (${per[most]})` : '';
+      out.push({
+        id: `weekly:${sunday}`,
+        kind: 'weekly',
+        fireAt: at(sunday, WEEKLY_MINUTE),
+        title: 'Your week ahead',
+        body: `${ahead.length === 1 ? '1 thing' : `${ahead.length} things`} this week${busiest}. First up: ${goals.get(first.goalId)!.title}, ${dayName(first.date)} ${formatMinute(first.startMinute)}.`,
       });
     }
   }

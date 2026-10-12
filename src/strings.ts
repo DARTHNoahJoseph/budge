@@ -111,6 +111,7 @@ export const S = {
   dragCard: 'Hold and drag: up into Pinned to pin it, or onto a Space to add it there',
   dropToPin: 'Drag here to pin',
   busy: 'Busy',
+  weeklyLook: 'Sunday look at the week',
   reminders: {
     action: 'Import a Reminders list',
     pick: 'Which list?',
