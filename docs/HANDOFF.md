@@ -20,9 +20,9 @@ uses the SDK's own bundled version list: `~57.0.5`.)
 ### Where Budge 2 stands against the catalogue (2026-10-12)
 
 Of the 325 strengths in the catalogue, 30 are rejected (they break Budge's rules), leaving **295 to have**:
-- **All 262 rows tagged P1–P5 are settled** (`docs/AUDIT-P5.md`: 0 Partial, 0 Gap). 247 built, 8 N/A, 7 Deferred
+- **All 262 rows tagged P1–P5 are settled** (`docs/AUDIT-P5.md`: 0 Partial, 0 Gap). 248 built, 8 N/A, 6 Deferred
   with a recorded reason (founder's art, founder's call, or a ruling).
-- **Of the 33 "Later" rows, 7 are built** (calendar events, Reminders import, templates ×2, weekly look, tags-as-filters)
+- **Of the 33 "Later" rows, 6 are built** (calendar events, Reminders import, templates ×2, weekly look, tags-as-filters)
   and 1 is N/A (iPad). **26 remain, every one gated:**
   - **Development build** (free; TestFlight needs the $99/yr Apple Developer account): widgets ×3, Live Activities,
     App Intents / Siri / Shortcuts, share extension.
@@ -31,7 +31,7 @@ Of the 325 strengths in the catalogue, 30 are rejected (they break Budge's rules
   - **Founder's character art**: characters with emotion, inclusive cast, buddies (+ the Field Guide's words).
   - **AI that talks** ("Budge computes; the model talks"): writing help, summaries, narration, AI in the page.
   - **Founder's call**: the long-journey "path" view.
-- In short: **everything buildable in Expo Go without a backend is built** (~85% of the 295). The next real step is
+- In short: **everything buildable in Expo Go without a backend is built** (254 of the 295, 86%). The next real step is
   a **development build**, then the backend, then the art.
 
 Backlogs 6–9, built (phone check: `docs/PHONE-CHECK-B6-9.md`; one independent review across all four, its Important
