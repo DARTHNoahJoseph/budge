@@ -21,6 +21,7 @@ import { dropLineY } from '../../src/logic/folder/reorder';
 import { justPinned } from '../../src/logic/app/recent';
 import { orbDone } from '../../src/logic/orb/mood';
 import { SpaceBar } from '../../src/board/SpaceBar';
+import { StartCards } from '../../src/board/StartCards';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
 import { COLORS, Empty, Pressable, Screen, Text, Tip, toast, undoToast, useTheme } from '../../src/ui';
 import { SymbolView } from 'expo-symbols';
@@ -389,7 +390,10 @@ export default function Home() {
               </Pressable>
             </View>
           ) : (
-            <Empty title={S.homeEmptyTitle} body={S.homeEmptyBody} />
+            <View style={{ gap: SPACE.xl }}>
+              <Empty title={S.homeEmptyTitle} body={S.homeEmptyBody} />
+              <StartCards />
+            </View>
           )
         ) : (
           // Cards visibly go where they went (Things): pinned ones rise into Pinned, unpinned and done ones come down;
@@ -397,6 +401,7 @@ export default function Home() {
           <LayoutAnimationConfig skipEntering skipExiting key={`${sections.spaceId}|${view.sort}|${view.color}`}>
           <GestureDetector gesture={sweepGesture}>
           <View style={{ gap: SPACE.xl }}>
+            {!selecting ? <StartCards /> : null}
             {!selecting ? <Tip id="home-hold" ready={sections.pinned.length + sections.rest.length >= 3} /> : null}
             {sections.pinned.length ? (
               <Animated.View layout={FLY} entering={FadeIn} ref={pinZoneBox} collapsable={false} style={{ gap: SPACE.s, zIndex: drag && pinsNow.current.includes(drag.id) ? 10 : 0 }}>

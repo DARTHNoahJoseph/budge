@@ -20,3 +20,5 @@ In Expo Go, "speak" means: tap Budge's mic (the keyboard comes up), then the key
 | 14 | Resize one shift in Day view | Only that shift changes, not the others |
 | 15 | In the Work folder, Remove one time | Only that one goes (Undo brings it back) |
 | 16 | Search → "tell" | "Tell Budge" opens the sheet |
+| 17 | A Home with only a folder or two | "Ways to start": six cards; tap "Start from a template" → Capture shows Packing list, Weekly groceries, Workout, Weekly review |
+| 18 | Make a Space; use Tell Budge once | Those two cards go; "Hide these" puts the rest away for good |

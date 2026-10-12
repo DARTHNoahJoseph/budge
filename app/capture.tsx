@@ -17,7 +17,7 @@ import { FONTS, TYPE } from '../src/design/type';
 import { PAGE_MARGIN, RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
 import { haptic } from '../src/design/haptics';
-import { parseTemplates, withoutTemplate, type Template } from '../src/logic/folder/templates';
+import { parseTemplates, templatesToOffer, withoutTemplate, type Template } from '../src/logic/folder/templates';
 
 const KEY = 'capture';
 
@@ -73,7 +73,7 @@ export default function Capture() {
   };
 
   // Templates: shown while nothing is typed; tap one for a fresh folder from it (in the Space it's for); hold to forget it.
-  const templates = parseTemplates(useStoreState((s) => s.kv['templates.v1']));
+  const templates = templatesToOffer(parseTemplates(useStoreState((s) => s.kv['templates.v1'])));
   const fromTemplate = (t: Template) => {
     const f = store.createFolderWith({ title: t.title, symbol: t.symbol, spaceIds: preset, lines: t.lines }, S.templates.made);
     if (!f) return;
@@ -134,7 +134,7 @@ export default function Capture() {
                 label={t.title || S.untitled}
                 accessibilityLabel={S.templates.use(t.title || S.untitled)}
                 onPress={() => fromTemplate(t)}
-                onLongPress={() => forgetTemplate(t)}
+                onLongPress={t.id.startsWith('starter:') ? undefined : () => forgetTemplate(t)}
               />
             ))}
           </View>

@@ -111,6 +111,19 @@ export const S = {
   dragCard: 'Hold and drag: up into Pinned to pin it, or onto a Space to add it there',
   dropToPin: 'Drag here to pin',
   busy: 'Busy',
+  starters: {
+    title: 'Ways to start',
+    hide: 'Hide these',
+    orbToast: 'Next time, hold the orb anywhere and let go — it opens this.',
+    cards: {
+      tell: { title: 'Tell Budge your week', body: 'Tap the mic and say it. Budge fills it in.' },
+      orb: { title: 'Catch a thought', body: 'Hold the orb anywhere and let go.' },
+      space: { title: 'Make a Space', body: 'Work, Home, Health: a page for each part of life.' },
+      template: { title: 'Start from a template', body: 'Packing, groceries, a workout, ready to use.' },
+      today: { title: 'See your day', body: 'What’s on, in order, and nothing else.' },
+      calendar: { title: 'Bring in your calendar', body: 'Your events beside your plans, read-only.' },
+    },
+  },
   tell: {
     title: 'Tell Budge',
     open: 'Tell Budge — say what you want done',

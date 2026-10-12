@@ -127,6 +127,7 @@ export default function Tell() {
     haptic('success');
     orbDone.emit();
     store.setDraft(KEY, '');
+    store.setKv('tell.used', '1');
     router.replace({ pathname: '/folder/[id]', params: { id: r.folderId } });
     undoToast(store, S.tell.done(u.summary.length > 1 ? u.summary.slice(-1)[0] : u.summary[0] ?? ''));
   }

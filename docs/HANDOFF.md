@@ -72,6 +72,15 @@ split on the colon) and all Important/Minor findings fixed.
   the sheet opens the keyboard and the person taps the keyboard's own mic. In a development build with
   `expo-speech-recognition` installed, Budge's mic listens itself — no code change needed.
 
+**Home "Ways to start"** (founder: "the home page is empty", 2026-10-12): while Home has fewer than 6 folders, cards
+that each do the thing — Tell Budge, catch a thought, make a Space, start from a template, see your day, bring in
+your calendar (`src/logic/board/starters.ts`, `src/board/StartCards.tsx`); each goes once done; "Hide these" for good
+(kv `starters.hidden`). Capture offers four starter templates until you save your own (`STARTER_TEMPLATES`).
+
+**Apple Developer account: expected the week of 2026-10-19** (founder). Plan: build Phase 7 with **EAS** once it's
+active (installs over the air, no 7-day re-install, and TestFlight from the same account). Until then, Phase 7's code
+can be prepared on a branch (and tried with Xcode on the Mac if wanted).
+
 **Waiting on the founder — the development build (Phase 7):** `docs/superpowers/plans/2026-10-12-phase-7-development-build.md`.
 It needs a CLAUDE.md rule change ("only modules Expo Go includes") and a choice: Xcode on the Mac (free, re-install
 every 7 days) or EAS + the Apple Developer Program ($99/yr, also TestFlight). It unlocks Tell Budge's own listening,

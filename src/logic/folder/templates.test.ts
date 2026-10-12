@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_TEMPLATES, parseTemplates, templateFrom, withTemplate, withoutTemplate } from './templates';
+import { MAX_TEMPLATES, STARTER_TEMPLATES, parseTemplates, templateFrom, templatesToOffer, withTemplate, withoutTemplate } from './templates';
 
 const folder = { title: 'Packing', symbol: 'airplane' };
 const lines = [
@@ -35,4 +35,11 @@ test('templates are read safely: odd entries and lines are dropped', () => {
     parseTemplates(JSON.stringify([{ id: 'x', title: 'X', symbol: null, lines: [{ kind: 'video', body: 'a' }, { kind: 'check', body: 'b' }] }, { title: 5 }])),
     [{ id: 'x', title: 'X', symbol: null, lines: [{ kind: 'check', body: 'b' }] }],
   );
+});
+
+test('until you save your own, Capture offers a few starters (fresh, sensible lines)', () => {
+  assert.deepEqual(templatesToOffer([]).map((t) => t.title), ['Packing list', 'Weekly groceries', 'Workout', 'Weekly review']);
+  for (const t of STARTER_TEMPLATES) assert.ok(t.lines.length >= 3 && t.symbol);
+  const mine = templateFrom({ title: 'Mine', symbol: null }, [], 'm');
+  assert.deepEqual(templatesToOffer([mine]).map((t) => t.id), ['m']);
 });
