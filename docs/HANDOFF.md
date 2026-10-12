@@ -81,7 +81,12 @@ your calendar (`src/logic/board/starters.ts`, `src/board/StartCards.tsx`); each 
 active (installs over the air, no 7-day re-install, and TestFlight from the same account). Until then, Phase 7's code
 can be prepared on a branch (and tried with Xcode on the Mac if wanted).
 
-**Waiting on the founder — the development build (Phase 7):** `docs/superpowers/plans/2026-10-12-phase-7-development-build.md`.
+**Phase 7 (the development build) is prepared on branch `phase-7`** — not merged, so `main` keeps running in Expo Go
+until the first EAS build works. Read `phase-7`'s handoff for the details; the founder's steps are
+`docs/FIRST-EAS-BUILD.md` (Apple Developer account expected the week of 2026-10-19). Already on `main` and working in
+Expo Go: `budge2://tell?say=…` opens Tell Budge with the words written in (Siri / Shortcuts).
+
+**Phase 7 background:** `docs/superpowers/plans/2026-10-12-phase-7-development-build.md`.
 It needs a CLAUDE.md rule change ("only modules Expo Go includes") and a choice: Xcode on the Mac (free, re-install
 every 7 days) or EAS + the Apple Developer Program ($99/yr, also TestFlight). It unlocks Tell Budge's own listening,
 widgets, Live Activities, Siri/Shortcuts and the share extension.
