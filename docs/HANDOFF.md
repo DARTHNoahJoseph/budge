@@ -6,6 +6,40 @@ Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own,
 Instagram, Things 3, Linear, Superhuman, Airbnb, Headspace, Duolingo, Spotify, Notion). Same
 product and rules as Budge; a separate app. Founder: Noah.
 
+## The bar — what we learned from the best apps (read before building anything)
+
+We studied 12 of the best apps (Apple's own, X, Facebook, Instagram, Things 3, Linear, Superhuman, Airbnb,
+Headspace, Duolingo, Spotify, Notion) and logged **325 strengths** in `docs/research/2026-10-09-great-apps-catalogue.md`.
+They boil down to **ten qualities**. Every feature in Budge 2 must pass all ten — not just "work".
+
+| | Quality | The test | How it shows up in Budge 2 |
+|---|---|---|---|
+| Q1 | **Instant** | Every touch answers in < 100 ms; nothing waits on a network. | Local SQLite, the screen changes before the write; no spinners; performance budgets in the tests. |
+| Q2 | **Touch is physical** | Things follow the finger, carry momentum, can be interrupted; haptics confirm. | Two springs only (snappy, calm); drags with a tick per step; cards glide where they go; five haptic names. |
+| Q3 | **Content first** | No chrome that isn't earning its place; type and space do the work. | The orb replaced the tab bar; large titles that shrink; one accent color; symbols with one meaning each. |
+| Q4 | **Never lose anything** | Drafts survive crashes, everything can be undone, you return to where you were. | One action = one Undo (50 deep, survives relaunch); every keystroke a draft; reopens where you left off; backups before migrations; only "Delete everything" has no Undo. |
+| Q5 | **One way of doing things** | Learn a gesture once, it works everywhere. | Hold-and-drag (≡) everywhere; swipe right = done; menus show their gesture; tips teach each once. |
+| Q6 | **Capture from anywhere** | One gesture from any screen and the thought is safe. | Hold the orb anywhere; Tell Budge (the mic); templates; drag the orb onto a Space. |
+| Q7 | **Value before asking** | You get something before the app asks you for anything. | No account; the introduction makes your first idea before asking anything; permissions asked once, in context, off by default. |
+| Q8 | **Calm and respectful** | Few, meaningful touches; nothing interrupts; no guilt. | Touches only on days with something on, never at night, silent; "Not today" is a decision, not a miss. |
+| Q9 | **Personal and transparent** | It's shaped to you, and it shows why. | Your wake/bed times shape every touch; "Why" behind leave-by times; Tell Budge shows what it understood before doing it. |
+| Q10 | **Works for everyone** | Dynamic Type, VoiceOver, Reduce Motion, dark mode, one hand. | Text never capped; every control labelled; Reduce Motion = crossfades; light/dark/true black tested for contrast; ≥ 44 pt targets. |
+
+**Where the apps agreed most** (the strongest signal): personal and transparent (51 strengths), content first (42),
+touch is physical (36), never lose anything (30), instant (27).
+
+**What we deliberately don't copy** (30 rejected strengths) — Budge's own rules win: **nothing scores the user** (no
+streaks, points, leagues); **no wasted touches** (no engagement notifications); **no copy implies doubt**; **Budge never
+tries to keep someone in the app longer** (it exists to fight wasted time); **Budge computes, the model talks** (rules
+decide, AI only phrases); **nothing leaves the phone** until there is a backend the founder has approved.
+
+**Definition of done** — a feature is done only when:
+1. It passes the ten qualities above (say which ones it touches, and how, in the commit or handoff).
+2. Tests first for any logic; all four checks pass (`npm test`, `npx tsc --noEmit`, `npx expo-doctor`, `npx expo export --platform ios`).
+3. Anything touching data, saving, backend or security had a fresh independent review, and its Critical/Important findings are fixed.
+4. Copy is in `src/strings.ts` and follows the voice rules; it's in What's new and a phone checklist.
+5. `docs/AUDIT-P5.md` / the catalogue rows it answers are updated, and this handoff says where things stand.
+
 ## Right now — read this first (2026-10-12)
 
 **Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). 448 tests.

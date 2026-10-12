@@ -1,6 +1,7 @@
 # Budge 2
 
-Start here: read `docs/HANDOFF.md` — current state, decisions, and next steps.
+Start here: read `docs/HANDOFF.md` — the bar (ten qualities from the best apps), current state, decisions, next steps.
+Nothing is done until it passes the ten qualities and the handoff's "Definition of done".
 Design: `docs/superpowers/specs/2026-10-09-budge-2-design.md`. Quality bar and its sources:
 `docs/research/2026-10-09-great-apps-catalogue.md`.
 
