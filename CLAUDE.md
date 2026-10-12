@@ -9,7 +9,9 @@ Design: `docs/superpowers/specs/2026-10-09-budge-2-design.md`. Quality bar and i
 - Budge 2 is a separate app. Never read, write or import anything from `~/Documents/budge-app`,
   and never use Budge's Supabase projects. Logic copied from Budge is listed in `src/logic/PORTED.md`.
 - `react-native-worklets` stays 0.10.1 (`npm ls react-native-worklets`). Install native modules only
-  with `npx expo install`, and only ones Expo Go includes.
+  with `npx expo install` (offline: `EXPO_OFFLINE=1 npx expo install`). Since Phase 7 (founder, 2026-10-12) Budge 2
+  runs as its own development build (EAS), so modules Expo Go lacks are allowed — each listed in docs/HANDOFF.md
+  under "Needs the development build", and anything that must also work in Expo Go is looked up at runtime.
 - Dev server: `npm start` (port 8082), beside Budge's on 8081.
 - Full independent reviews for risky changes (data, saving, backend, security).
 - Update `docs/HANDOFF.md` at the end of each phase.

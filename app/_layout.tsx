@@ -14,6 +14,8 @@ import { firstScreenDrawn, onFirstScreen } from '../src/logic/app/ready';
 import { restoreTarget, tabOf } from '../src/logic/app/restore';
 import { useTouches } from '../src/touches/useTouches';
 import { useShakeToUndo } from '../src/touches/useShakeToUndo';
+import { useGlance } from '../src/widgets/useGlance';
+import { useSharedIn } from '../src/widgets/useSharedIn';
 import { launchSteps } from '../src/logic/app/firstRun';
 import { APP_VERSION } from '../src/settings/whatsNew';
 import { useStore } from '../src/data/StoreProvider';
@@ -29,6 +31,8 @@ function Shell() {
   const pathname = usePathname();
   useTouches();
   useShakeToUndo();
+  useGlance();
+  useSharedIn();
   // Locked: nothing opens over the lock (restoring the last folder, What's new) until it's unlocked.
   const [locked, setLocked] = useState(() => store.getState().kv[LOCK_KEY] === '1');
   // A link opened while locked (budge2://capture) would put its sheet above the lock: send it away again.

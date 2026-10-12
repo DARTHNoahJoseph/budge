@@ -31,6 +31,11 @@ import { LOCK_KEY, checkOwner } from '../src/lock/LockGate';
 import { EVENTS_KEY, askForCalendar } from '../src/calendar/usePhoneEvents';
 import * as Calendar from 'expo-calendar/legacy';
 import { remindersToLines } from '../src/logic/folder/reminders';
+import { LIVE_KEY } from '../src/widgets/useGlance';
+import { requireOptionalNativeModule } from 'expo';
+
+/** Live Activities exist only in the development build. */
+const canGlance = !!requireOptionalNativeModule('ExpoWidgets');
 import { lockMethod } from '../src/logic/app/lock';
 import { Chip, Pressable, Screen, Text, ToastHost, toast, undoToast, useTheme, type ThemeChoice } from '../src/ui';
 import { haptic } from '../src/design/haptics';
@@ -344,6 +349,7 @@ export default function Settings() {
             <StepperRow label={S.settingsCopy.briefAt} value={formatMinute(profile.briefMinute)} onMinus={() => shift('briefMinute', -15)} onPlus={() => shift('briefMinute', 15)} />
             <SwitchRow label={S.settingsCopy.headsUpBeforeLeaving} value={touches.departure} onChange={(v) => setJson('touches.v1', { ...touches, departure: v })} />
             <SwitchRow label={S.weeklyLook} value={touches.weekly} onChange={(v) => setJson('touches.v1', { ...touches, weekly: v })} />
+            {canGlance ? <SwitchRow label={S.liveActivity} value={kv[LIVE_KEY] !== 'off'} onChange={(v) => store.setKv(LIVE_KEY, v ? 'on' : 'off')} /> : null}
           </Group>
         ) : null}
 

@@ -153,6 +153,7 @@ export const S = {
   moreTimes: (n: number) => `${n} more ${n === 1 ? 'time' : 'times'}`,
   fewerTimes: 'Fewer',
   weeklyLook: 'Sunday look at the week',
+  liveActivity: 'Live Activity for what’s on now',
   reminders: {
     action: 'Import a Reminders list',
     pick: 'Which list?',

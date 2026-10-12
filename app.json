@@ -48,6 +48,47 @@
           "calendarPermission": "Budge 2 shows your events beside your plans, read-only, only if you turn it on in Settings.",
           "remindersPermission": "Budge 2 reads a Reminders list into a folder, only when you ask it to."
         }
+      ],
+      [
+        "expo-widgets",
+        {
+          "groupIdentifier": "group.com.darthnoahjoseph.budge2",
+          "widgets": [
+            {
+              "name": "NextUp",
+              "displayName": "Budge 2 \u2014 Next",
+              "description": "What's next today, and when to leave.",
+              "supportedFamilies": [
+                "systemSmall",
+                "systemMedium",
+                "accessoryRectangular",
+                "accessoryInline"
+              ],
+              "contentMarginsDisabled": false
+            }
+          ],
+          "bundleIdentifier": "com.darthnoahjoseph.budge2.widgets"
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Budge 2 listens only while you tap its mic in Tell Budge.",
+          "speechRecognitionPermission": "Budge 2 turns what you say into words for Tell Budge. It only listens while the mic is on."
+        }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsText": true,
+            "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+            "NSExtensionActivationSupportsWebPageWithMaxCount": 1
+          },
+          "iosShareExtensionName": "Budge 2 Share",
+          "iosAppGroupIdentifier": "group.com.darthnoahjoseph.budge2",
+          "disableAndroid": true
+        }
       ]
     ],
     "experiments": {

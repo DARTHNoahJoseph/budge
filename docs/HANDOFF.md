@@ -81,6 +81,28 @@ your calendar (`src/logic/board/starters.ts`, `src/board/StartCards.tsx`); each 
 active (installs over the air, no 7-day re-install, and TestFlight from the same account). Until then, Phase 7's code
 can be prepared on a branch (and tried with Xcode on the Mac if wanted).
 
+### Phase 7 — the development build (prepared 2026-10-12, branch `phase-7`, **not merged until the first EAS build works**)
+
+Founder OK'd the rule change and EAS (Apple Developer account expected the week of 2026-10-19). On `phase-7`:
+- **Needs the development build** (not in Expo Go): `expo-dev-client`, `expo-speech-recognition` (Tell Budge
+  listens itself), `expo-widgets` (+ `@expo/ui`: the "Budge 2 — Next" widget — small, medium, Lock Screen — and the
+  "BudgeNow" Live Activity), `expo-share-intent` (share sheet → Capture). All installed with
+  `EXPO_OFFLINE=1 npx expo install`; each also looks itself up at runtime, so nothing breaks where it's absent.
+- What to show is pure and tested: `src/logic/widgets/glance.ts` (next point, the widget's timeline for the rest of
+  the day, when a Live Activity runs: a point on now, or within an hour of a leave-by) and
+  `src/logic/capture/shared.ts`. Wiring: `src/widgets/layouts.tsx` (SwiftUI via Expo UI, `'widget'` directive —
+  verified stringified in the bundle), `src/widgets/useGlance.ts`, `src/widgets/useSharedIn.ts`; Settings → "Live
+  Activity for what's on now" (kv `live.v1`).
+- **Siri / Shortcuts without native code:** `budge2://tell?say=…` opens Tell Budge with the words written in (works
+  in Expo Go too). Recipe in `docs/PHONE-CHECK-P7.md` row 8.
+- `eas.json` (development / preview / production). `npx expo prebuild --platform ios` was run on a scratch copy:
+  it makes the app, `Budge2Share` and `ExpoWidgetsTarget` targets with the shared App Group
+  `group.com.darthnoahjoseph.budge2`. The Swift can only be compiled by EAS/Xcode — expect a fix round after the
+  first build.
+- **Founder's steps:** `docs/FIRST-EAS-BUILD.md`. Phone check: `docs/PHONE-CHECK-P7.md`. Ten qualities: Q6 (capture
+  from anywhere: share sheet, Siri, voice), Q8 (calm: a Live Activity only while it matters, switchable), Q1 (the
+  widget moves on by itself, no network), Q9 (the widget is your day, nothing else).
+
 **Waiting on the founder — the development build (Phase 7):** `docs/superpowers/plans/2026-10-12-phase-7-development-build.md`.
 It needs a CLAUDE.md rule change ("only modules Expo Go includes") and a choice: Xcode on the Mac (free, re-install
 every 7 days) or EAS + the Apple Developer Program ($99/yr, also TestFlight). It unlocks Tell Budge's own listening,

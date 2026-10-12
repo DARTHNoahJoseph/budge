@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming, cancelAnimation } from 'react-native-reanimated';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
@@ -31,6 +31,11 @@ export default function Tell() {
   const spaces = useStoreState((s) => s.spaces);
   const folders = useStoreState((s) => s.folders);
   const input = useRef<TextInput>(null);
+  // From Siri / Shortcuts or any link: budge2://tell?say=… arrives already written (nothing happens until Do it).
+  const { say } = useLocalSearchParams<{ say?: string }>();
+  useEffect(() => {
+    if (typeof say === 'string' && say.trim()) store.setDraft(KEY, say.trim().slice(0, 2000));
+  }, [say, store]);
   const [hint, setHint] = useState(false);
   const [listening, setListening] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
