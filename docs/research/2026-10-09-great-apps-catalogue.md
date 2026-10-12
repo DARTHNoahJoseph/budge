@@ -192,13 +192,13 @@ scores the user"; **touches** = "No wasted touches"; **doubt** = "No copy implie
 | 19 | Undo with shake | Q4 | P2 |
 | 20 | Semantic color: star = Today, moon = Evening | Q3 | P1 · symbol + color pairs |
 | 21 | First run is a real sample project you can delete | Q7 | P4 · a sample folder, one tap to remove |
-| 22 | Calendar events shown read-only in Today | Q9 | Later · calendar permission (P4 candidate) |
+| 22 | Calendar events shown read-only in Today | Q9 | Built (backlog 9) · Settings → Show my calendar: Today and Day view, read-only |
 | 23 | Share extension / capture from other apps | Q6 | Later · development build |
 | 24 | Widgets | Q8 | Later |
 | 25 | Seamless sync | Q4 | Later · backend |
-| 26 | Tags filter quickly | Q9 | Later |
-| 27 | Reminders import | Q7 | Later |
-| 28 | iPad keyboard shortcuts | Q5 | Later |
+| 26 | Tags filter quickly | Q9 | Built (backlog 6) · Spaces and a color filter compose on Home |
+| 27 | Reminders import | Q7 | Built (backlog 9) · Settings → Import a Reminders list |
+| 28 | iPad keyboard shortcuts | Q5 | N/A · Budge 2 is phone-only (supportsTablet: false) |
 | 29 | No account needed to start | Q7 | P1 · no account at all |
 | 30 | Project progress pies | — | Rejected · scores |
 
@@ -253,7 +253,7 @@ scores the user"; **touches** = "No wasted touches"; **doubt** = "No copy implie
 | 12 | Minimal chrome, beautiful type | Q3 | P1 |
 | 13 | Contact context in a side panel | Q9 | P2 · a folder shows its space and schedule inline |
 | 14 | Every key press gets visible feedback | Q2 | P1 · every touchable has a pressed state |
-| 15 | Snippets / templates | Q6 | Later |
+| 15 | Snippets / templates | Q6 | Built (backlog 9) · save a folder as a template; Capture offers them |
 | 16 | Natural-language reminder times | Q6 | P2 |
 | 17 | Calendar peek beside mail | Q3 | P3 · peek tomorrow from Today |
 | 18 | "What's new" introduced by the product | Q9 | P4 |
@@ -376,7 +376,7 @@ scores the user"; **touches** = "No wasted touches"; **doubt** = "No copy implie
 | 14 | Bold dark aesthetic | Q10 | P1 |
 | 15 | Podcast resume position | Q4 | P2 |
 | 16 | Collaborative playlists | Q9 | Later · shared Spaces |
-| 17 | Discover Weekly: one personal thing, weekly | Q9 | Later · weekly brief |
+| 17 | Discover Weekly: one personal thing, weekly | Q9 | Built (backlog 9) · Sunday look at the week (a touch, only when something is on) |
 | 18 | DJ narrates (AI) | Q9 | Later · the model talks rule |
 | 19 | Search browse grid | Q3 | P2 |
 | 20 | Queue reorder by drag | Q2 | P2 |
@@ -408,7 +408,7 @@ scores the user"; **touches** = "No wasted touches"; **doubt** = "No copy implie
 | 16 | Import from other tools | Q7 | P4 · import Budge's export |
 | 17 | Export Markdown / PDF | Q9 | P4 |
 | 18 | @today inline dates | Q6 | P2 |
-| 19 | Templates | Q6 | Later |
+| 19 | Templates | Q6 | Built (backlog 9) · as Things #15 |
 | 20 | Sharing and permissions | Q9 | Later |
 | 21 | Sync everywhere | Q4 | Later |
 | 22 | Version history | Q4 | Later |
