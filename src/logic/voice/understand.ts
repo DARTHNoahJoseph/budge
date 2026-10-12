@@ -21,7 +21,13 @@ export type Plan = {
   schedules: PlanSchedule[];
   lines: { kind: 'check' | 'text'; body: string }[];
 };
-export type Understood = { kind: 'plan'; plan: Plan; summary: string[] } | { kind: 'space'; name: string; summary: string[] } | { kind: 'nothing' };
+export type Understood =
+  | { kind: 'plan'; plan: Plan; summary: string[] }
+  | { kind: 'space'; name: string; summary: string[] }
+  /** A button, by voice, on a folder that exists. */
+  | { kind: 'action'; action: 'pin' | 'unpin' | 'done' | 'open'; folderId: string; summary: string[] }
+  | { kind: 'action'; action: 'space'; folderId: string; spaceId: string; summary: string[] }
+  | { kind: 'nothing' };
 type Ctx = { now: Date; spaces: { id: string; name: string }[]; folders: { id: string; title: string }[] };
 
 // ——— spoken numbers ———
@@ -239,6 +245,28 @@ export function understand(text: string, ctx: Ctx): Understood {
     const name = cap(tidy(mk[1]));
     if (!name || ctx.spaces.some((s) => s.name.toLowerCase() === name.toLowerCase())) return { kind: 'nothing' };
     return { kind: 'space', name, summary: [`A new Space: ${name}`] };
+  }
+
+  // The buttons, by voice — only on a folder that exists (otherwise it's a thought).
+  const folderIn = (words: string) => matchFolder(tidy(words.replace(/^(?:my|the|our)\s+/i, '')), ctx);
+  const btn = /^(pin|unpin|open|show me|show)\s+(.+?)[.!]?$/i.exec(said);
+  if (btn) {
+    const f = folderIn(btn[2]);
+    if (f) {
+      const action = btn[1].toLowerCase() === 'unpin' ? 'unpin' : btn[1].toLowerCase() === 'pin' ? 'pin' : 'open';
+      return { kind: 'action', action, folderId: f.id, summary: [`${action === 'open' ? 'Open' : cap(action)} ${f.title}`] };
+    }
+  }
+  const done = /^(?:mark|check off|tick off|finish)\s+(.+?)(?:\s+as)?\s*(?:done|finished|complete|completed)?[.!]?$/i.exec(said);
+  if (done && /\b(done|finished|complete|completed|check off|tick off|finish)\b/i.test(said)) {
+    const f = folderIn(done[1]);
+    if (f) return { kind: 'action', action: 'done', folderId: f.id, summary: [`Mark ${f.title} done`] };
+  }
+  const move = /^(?:move|put|add|file)\s+(.+?)\s+(?:to|into|in|under)\s+(?:my|the|our)?\s*(.+?)(?:\s+space)?[.!]?$/i.exec(said);
+  if (move) {
+    const f = folderIn(move[1]);
+    const sp = ctx.spaces.find((x) => x.name.toLowerCase() === tidy(move[2]).toLowerCase());
+    if (f && sp) return { kind: 'action', action: 'space', folderId: f.id, spaceId: sp.id, summary: [`Add ${f.title} to ${sp.name}`] };
   }
 
   const { space, rest: r1 } = findSpace(said, ctx);

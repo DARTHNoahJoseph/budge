@@ -88,6 +88,7 @@ function Shell() {
         />
         <Stack.Screen name="settings" options={{ presentation: 'pageSheet' }} />
         <Stack.Screen name="search" options={{ presentation: 'pageSheet' }} />
+        <Stack.Screen name="tell" options={{ presentation: 'pageSheet' }} />
         <Stack.Screen name="spaces" options={{ presentation: 'pageSheet' }} />
         <Stack.Screen
           name="folder-spaces/[id]"

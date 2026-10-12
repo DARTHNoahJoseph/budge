@@ -48,6 +48,7 @@ export default function Search() {
     } else if (h.id === 'new-folder') router.replace('/capture');
     else if (h.id === 'new-space') router.replace('/spaces');
     else if (h.id === 'settings') router.replace('/settings');
+    else if (h.id === 'tell') router.replace('/tell');
     else {
       router.back();
       router.navigate(h.id === 'today' ? '/today' : '/calendar');

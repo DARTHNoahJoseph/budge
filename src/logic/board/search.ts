@@ -5,12 +5,13 @@
  */
 
 export type Hit = { kind: 'folder' | 'block' | 'space' | 'command'; id: string; title: string; snippet?: string; folderId?: string };
-export type CommandId = 'new-folder' | 'new-space' | 'settings' | 'today' | 'calendar';
+export type CommandId = 'new-folder' | 'new-space' | 'settings' | 'today' | 'calendar' | 'tell';
 
 export const COMMANDS: readonly { id: CommandId; title: string; words: string[] }[] = [
   { id: 'new-folder', title: 'New folder', words: ['new', 'folder', 'catch', 'thought', 'capture'] },
   { id: 'new-space', title: 'New space', words: ['new', 'space', 'make'] },
   { id: 'settings', title: 'Settings', words: ['settings', 'look', 'theme', 'dark'] },
+  { id: 'tell', title: 'Tell Budge', words: ['tell', 'voice', 'speak', 'say', 'mic', 'microphone', 'dictate'] },
   { id: 'today', title: 'Go to Today', words: ['go', 'today'] },
   { id: 'calendar', title: 'Go to Calendar', words: ['go', 'calendar', 'week', 'month'] },
 ];

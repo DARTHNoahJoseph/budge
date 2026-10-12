@@ -329,6 +329,11 @@ export default function Home() {
         right={
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
             {!selecting ? (
+              <Pressable accessibilityLabel={S.tell.open} haptic="light" onPress={() => router.push('/tell')}>
+                <SymbolView name="mic.circle.fill" size={26} tintColor={p.accentBright} />
+              </Pressable>
+            ) : null}
+            {!selecting ? (
               <Pressable accessibilityLabel={S.homeView} haptic="light" onPress={chooseView}>
                 <SymbolView name={view.sort !== 'recent' || view.color ? 'line.3.horizontal.decrease.circle.fill' : 'line.3.horizontal.decrease.circle'} size={24} tintColor={p.accentBright} />
               </Pressable>

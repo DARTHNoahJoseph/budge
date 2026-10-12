@@ -137,3 +137,14 @@ test('the summary says it plainly, with the first few times', () => {
     '6 times: Today · 9am–5pm; Wed, Oct 14 · 9am–5pm; Fri, Oct 16 · 10am–2pm; Mon, Oct 19 · 9am–5pm; and 2 more',
   ]);
 });
+
+test('the buttons, by voice: pin, unpin, mark done, move to a Space, open — on folders that exist', () => {
+  const c = ctx({ folders: [{ id: 'g', title: 'Groceries' }, { id: 'd', title: 'Dentist appointment' }] });
+  assert.deepEqual(understand('pin groceries', c), { kind: 'action', action: 'pin', folderId: 'g', summary: ['Pin Groceries'] });
+  assert.deepEqual(understand('Budge, unpin my groceries', c), { kind: 'action', action: 'unpin', folderId: 'g', summary: ['Unpin Groceries'] });
+  assert.deepEqual(understand('mark the dentist appointment as done', c), { kind: 'action', action: 'done', folderId: 'd', summary: ['Mark Dentist appointment done'] });
+  assert.deepEqual(understand('move groceries to my health space', c), { kind: 'action', action: 'space', folderId: 'g', spaceId: 'h', summary: ['Add Groceries to Health'] });
+  assert.deepEqual(understand('open groceries', c), { kind: 'action', action: 'open', folderId: 'g', summary: ['Open Groceries'] });
+  // A folder name not there: it's a thought, not a button.
+  assert.equal(understand('pin the laundry', c).kind, 'plan');
+});
