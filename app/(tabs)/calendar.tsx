@@ -88,10 +88,11 @@ export default function Calendar() {
   };
   const inner = width - PAGE_MARGIN * 2;
   // A point's new length is its folder's schedule (every time it comes round), with Undo.
-  const resize = (folderId: string, minutes: number) => {
-    const sc = Object.values(store.getState().schedules).find((x) => x.folderId === folderId);
+  const resize = (folderId: string, minutes: number, scheduleId?: string) => {
+    const all = store.getState().schedules;
+    const sc = scheduleId ? all[scheduleId] : Object.values(all).find((x) => x.folderId === folderId);
     if (!sc || sc.startMinute === null) return;
-    if (store.updateSchedule(folderId, { durationMinutes: minutes })) {
+    if (store.updateSchedule(folderId, { durationMinutes: minutes }, sc.id)) {
       haptic('medium');
       undoToast(store, `Now ${formatMinute(sc.startMinute)}–${formatMinute((sc.startMinute + minutes) % 1440)}`);
     }

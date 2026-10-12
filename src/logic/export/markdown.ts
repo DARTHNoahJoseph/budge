@@ -32,10 +32,10 @@ export function toMarkdown(
   const lines = ['# Budge 2', ''];
   for (const f of folders) {
     lines.push(`## ${literal(oneLine(f.title)) || 'Untitled'}${f.completedAt !== null ? ' (done)' : ''}`);
-    const sched = Object.values(s.schedules).find((x) => x.folderId === f.id);
+    const scheds = Object.values(s.schedules).filter((x) => x.folderId === f.id);
     const meta = [
       ...(s.folderSpaces[f.id] ?? []).map((id) => s.spaces[id]?.name).filter(Boolean),
-      sched ? describeSchedule(sched, today) : null,
+      ...scheds.map((x) => describeSchedule(x, today)),
       f.gravity ? GRAVITY[f.gravity - 1] : null,
       f.pinned ? 'pinned' : null,
     ].filter(Boolean);

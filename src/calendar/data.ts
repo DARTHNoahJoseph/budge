@@ -6,7 +6,8 @@ import { CHARACTER } from '../design/palette';
 
 export type CalBlock = { id: string; folderId: string; title: string; startMinute: number; endMinute: number; color: string; done: boolean; finished?: boolean;
   /** A schedule's own regular point (not a moved one): its length can be dragged. */ resizable?: boolean;
-  /** An event from the phone's calendar: shown, never opened or changed. */ external?: boolean };
+  /** An event from the phone's calendar: shown, never opened or changed. */ external?: boolean;
+  /** The schedule it comes from (a folder can hold several). */ scheduleId?: string };
 
 export function blocksByDay(engine: ReturnType<typeof toEngine>, from: string, days: number): Record<string, CalBlock[]> {
   const titles = new Map(engine.goals.map((g) => [g.id, g.title]));
@@ -21,7 +22,7 @@ export function blocksByDay(engine: ReturnType<typeof toEngine>, from: string, d
     (out[b.date] ??= []).push({
       id: b.id, folderId: b.goalId, title: titles.get(b.goalId)!, startMinute: b.startMinute,
       endMinute: b.startMinute + b.durationMinutes, color: key ? CHARACTER[key] : CHARACTER.budge, done: b.status === 'done',
-      resizable: isResizable(b, storedIds),
+      resizable: isResizable(b, storedIds), scheduleId: b.scheduleId,
     });
   }
   // Finished folders' past days: shown dimmed, as history.

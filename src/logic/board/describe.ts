@@ -37,3 +37,17 @@ export function describeSchedule(s: Sched, today: string): string {
   }
   return s.startMinute === null ? when : `${when} · ${timeOf(s.startMinute, s.durationMinutes)}`;
 }
+
+/** A folder's times that are still ahead (a one-off in the past is history): one-offs by date, then the repeats. */
+export function upcomingSchedules<T extends Sched>(xs: T[], today: string): T[] {
+  const once = xs.filter((s) => s.recur === 'once' && s.date && s.date >= today).sort((a, b) => a.date!.localeCompare(b.date!) || (a.startMinute ?? 0) - (b.startMinute ?? 0));
+  return [...once, ...xs.filter((s) => s.recur === 'weekly')];
+}
+
+/** A folder with several times: the next, and how many more ("Tomorrow · 9am–5pm · +2 more"). Null when none is ahead. */
+export function describeSchedules(xs: Sched[], today: string): string | null {
+  const up = upcomingSchedules(xs, today);
+  if (!up.length) return null;
+  const first = describeSchedule(up[0], today);
+  return up.length > 1 ? `${first} · +${up.length - 1} more` : first;
+}

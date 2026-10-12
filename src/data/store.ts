@@ -132,7 +132,22 @@ export interface Store {
   recover(block: ScheduleBlock, optionId: string, now?: Date, occupied?: ScheduleBlock[]): boolean;
   setTravel(folderId: string, minutes: number | null): boolean;
   /** Change a folder's schedule in place (same id, so its check-ins stay attached). False if nothing changed. */
-  updateSchedule(folderId: string, patch: Partial<Pick<ScheduleRow, 'startMinute' | 'durationMinutes' | 'days' | 'date' | 'recur'>>): boolean;
+  updateSchedule(folderId: string, patch: Partial<Pick<ScheduleRow, 'startMinute' | 'durationMinutes' | 'days' | 'date' | 'recur'>>, scheduleId?: string): boolean;
+  /** Takes one time off a folder (a folder can hold several). */
+  removeSchedule(scheduleId: string): boolean;
+  /**
+   * What "Tell Budge" does, in one undo entry: a Space (existing or new), a folder (existing or new) in it, times
+   * added to the folder, lines added after its last. Null when it would do nothing or points at something gone.
+   */
+  applyPlan(
+    plan: {
+      space?: { id: string } | { name: string; color: string };
+      folder: { id: string } | { title: string };
+      schedules: ScheduleInput[];
+      lines: { kind: BlockKind; body: string }[];
+    },
+    label: string,
+  ): { folderId: string; spaceId: string | null } | null;
   /** Everything, as one JSON-able object (Settings → Export). */
   exportAll(): { app: 'budge-2'; version: number; exportedAt: string; tables: Record<string, Row[]> };
   /** Replaces everything with an export from Budge 2 (this version or older). All or nothing; clears undo. */
@@ -725,8 +740,10 @@ export function createStore(
       if (optionId === 'tomorrow' || optionId === 'this-week') return moveBlock(block, optionId, at, occupied, block.status);
       return store.mutate('Checked in', (tx) => tx.put('occurrences', occurrenceRow({ ...block, recoveryChoice: optionId })));
     },
-    updateSchedule(folderId, patch) {
-      const sched = Object.values(state.schedules).find((x) => x.folderId === folderId);
+    updateSchedule(folderId, patch, scheduleId) {
+      const sched = scheduleId
+        ? state.schedules[scheduleId]?.folderId === folderId ? state.schedules[scheduleId] : undefined
+        : Object.values(state.schedules).find((x) => x.folderId === folderId);
       if (!sched) return false;
       if (patch.durationMinutes != null && (patch.durationMinutes < 5 || patch.durationMinutes > 24 * 60)) return false;
       if (patch.startMinute != null && (patch.startMinute < 0 || patch.startMinute >= 24 * 60)) return false;
@@ -738,12 +755,59 @@ export function createStore(
       });
     },
     setTravel(folderId, minutes) {
-      const sched = Object.values(state.schedules).find((x) => x.folderId === folderId);
-      if (!sched) return false;
+      // Travel is the folder's (getting there is the same whichever day): every one of its times gets it.
+      const mine = Object.values(state.schedules).filter((x) => x.folderId === folderId);
+      if (!mine.length) return false;
       const m = minutes === null ? null : Math.max(0, Math.round(minutes));
-      return store.mutate('Set travel time', (tx) =>
-        tx.put('schedules', scheduleRow({ ...sched, travelMinutes: m, travelSource: m === null ? null : 'user-stated' })),
-      );
+      return store.mutate('Set travel time', (tx) => {
+        for (const sched of mine) tx.put('schedules', scheduleRow({ ...sched, travelMinutes: m, travelSource: m === null ? null : 'user-stated' }));
+      });
+    },
+    removeSchedule(scheduleId) {
+      const sched = state.schedules[scheduleId];
+      if (!sched) return false;
+      return store.mutate('Removed a time', (tx) => {
+        tx.remove('schedules', { id: scheduleId });
+        touch(tx, sched.folderId);
+      });
+    },
+    applyPlan(plan, label) {
+      const t = now();
+      const inSpace = plan.space && 'id' in plan.space ? state.spaces[plan.space.id] : null;
+      if (plan.space && 'id' in plan.space && !inSpace) return null;
+      const existing = 'id' in plan.folder ? state.folders[plan.folder.id] : null;
+      if ('id' in plan.folder && !existing) return null;
+      const title = 'title' in plan.folder ? plan.folder.title.trim() : '';
+      if (!existing && !title && !plan.schedules.length && !plan.lines.length) return null;
+      if (existing && !plan.schedules.length && !plan.lines.length && !plan.space) return null;
+      const newSpace: Space | null =
+        plan.space && 'name' in plan.space
+          ? { id: newId(t), name: plan.space.name.trim(), color: plan.space.color, position: between(Object.values(state.spaces).reduce<number | null>((m, x) => (m === null || x.position > m ? x.position : m), null), null), symbol: null }
+          : null;
+      const spaceId = inSpace?.id ?? newSpace?.id ?? null;
+      const folder: Folder = existing ?? {
+        id: newId(t), title, color: null, symbol: null, gravity: null,
+        pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
+      };
+      const travel = Object.values(state.schedules).find((x) => x.folderId === folder.id);
+      const after = blocksOf(folder.id);
+      let pos = after.length ? after[after.length - 1].position : 0;
+      const ok = store.mutate(label, (tx) => {
+        if (newSpace) tx.put('spaces', spaceRow(newSpace));
+        if (!existing) tx.put('folders', folderRow(folder));
+        if (spaceId && !(state.folderSpaces[folder.id] ?? []).includes(spaceId)) tx.put('folder_spaces', { folder_id: folder.id, space_id: spaceId });
+        for (const sc of plan.schedules)
+          tx.put('schedules', scheduleRow({
+            travelMinutes: travel?.travelMinutes ?? null, travelSource: travel?.travelSource ?? null,
+            ...sc, id: newId(t), folderId: folder.id,
+          }));
+        for (const l of plan.lines) {
+          pos += 1024;
+          tx.put('blocks', blockRow({ id: newId(t), folderId: folder.id, kind: l.kind, body: l.body, checked: false, position: pos }));
+        }
+        if (existing) touch(tx, folder.id);
+      });
+      return ok ? { folderId: folder.id, spaceId } : null;
     },
 
     exportAll() {

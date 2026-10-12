@@ -16,7 +16,7 @@ import { parseTemplates, templateFrom, withTemplate } from '../../src/logic/fold
 import { newId } from '../../src/data/ids';
 import { foldedUnder, parseFolds, sectionOf, toUnfold, toggleFold as toggleFoldIn, visibleLines } from '../../src/logic/folder/fold';
 import { SymbolView } from 'expo-symbols';
-import { describeSchedule } from '../../src/logic/board/describe';
+import { describeSchedule, upcomingSchedules } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { BlockRow } from '../../src/folder/BlockRow';
 import { SlashMenu } from '../../src/folder/SlashMenu';
@@ -83,7 +83,11 @@ export default function FolderScreen() {
     (s) => Object.values(s.blocks).filter((b) => b.folderId === id).sort((a, b) => a.position - b.position),
     shallowEqual,
   );
-  const schedule = useStoreState((s) => Object.values(s.schedules).find((x) => x.folderId === id) ?? null);
+  const allSchedules = useStoreState((s) => Object.values(s.schedules).filter((x) => x.folderId === id), shallowEqual);
+  // Its times still ahead (a folder can hold several — a work rota); the first carries the travel time for all.
+  const times = useMemo(() => upcomingSchedules(allSchedules, localDateKey()), [allSchedules]);
+  const schedule = allSchedules[0] ?? null;
+  const [allTimes, setAllTimes] = useState(false);
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
   const spaces = useStoreState((s) => s.spaces);
   const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
@@ -213,18 +217,23 @@ export default function FolderScreen() {
               accessibilityLabel={S.folderTitle}
               style={{ ...titleStyle, color: p.ink, marginTop: SPACE.m }}
             />
-            {schedule ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
-                <Text variant="callout" color="accentBright">{describeSchedule(schedule, localDateKey())}</Text>
+            {(allTimes ? times : times.slice(0, 3)).map((sc) => (
+              <View key={sc.id} style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
+                <Text variant="callout" color="accentBright">{describeSchedule(sc, localDateKey())}</Text>
                 <Pressable
-                  accessibilityLabel={S.removeSchedule}
+                  accessibilityLabel={`${S.removeSchedule}, ${describeSchedule(sc, localDateKey())}`}
                   onPress={() => {
-                    if (store.setSchedule(id, null)) undoToast(store, S.removedSchedule);
+                    if (store.removeSchedule(sc.id)) undoToast(store, S.removedSchedule);
                   }}
                 >
                   <Text variant="subhead" color="inkSoft">{S.removeSchedule}</Text>
                 </Pressable>
               </View>
+            ))}
+            {times.length > 3 ? (
+              <Pressable accessibilityLabel={allTimes ? S.fewerTimes : S.moreTimes(times.length - 3)} haptic="select" onPress={() => setAllTimes((v) => !v)} style={{ alignSelf: 'flex-start' }}>
+                <Text variant="subhead" color="inkSoft">{allTimes ? S.fewerTimes : S.moreTimes(times.length - 3)}</Text>
+              </Pressable>
             ) : null}
             {schedule && schedule.startMinute !== null ? (
               <View style={{ marginTop: SPACE.s, gap: 2 }}>

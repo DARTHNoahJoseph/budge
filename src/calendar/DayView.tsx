@@ -22,7 +22,7 @@ export function DayView({
   /** All-day events from the phone's calendar: a quiet strip above the hours (read-only). */ allDay?: string[];
   blocks: CalBlock[]; isToday: boolean; nowMinute: number; width: number;
   onOpen: (folderId: string) => void; /** Absent on days already past: nothing new starts there. */ onCreate?: (start: number, end: number) => void;
-  /** Drag a point's bottom edge to change how long it is. */ onResize?: (folderId: string, minutes: number) => void;
+  /** Drag a point's bottom edge to change how long it is (its own schedule). */ onResize?: (folderId: string, minutes: number, scheduleId?: string) => void;
 }) {
   const { p } = useTheme();
   const range = dayRange(blocks);
@@ -107,7 +107,7 @@ export function DayView({
               })
               .onEnd((_e, ok) => {
                 setResizing(null);
-                if (ok && lastLen.current !== b.endMinute - b.startMinute) onResize?.(b.folderId, lastLen.current);
+                if (ok && lastLen.current !== b.endMinute - b.startMinute) onResize?.(b.folderId, lastLen.current, b.scheduleId);
               });
             return (
               <Pressable

@@ -10,7 +10,7 @@ import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
 import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { completedFolders, homeSections, parseHomeView, type HomeView } from '../../src/logic/board/order';
-import { describeSchedule } from '../../src/logic/board/describe';
+import { describeSchedules } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCard';
 import { sweep } from '../../src/logic/board/sweep';
@@ -91,8 +91,13 @@ export default function Home() {
     return out;
   }, [blocks]);
   const whenOf = useMemo(() => {
+    const by: Record<string, (typeof schedules)[string][]> = {};
+    for (const s of Object.values(schedules)) (by[s.folderId] ??= []).push(s);
     const out: Record<string, string> = {};
-    for (const s of Object.values(schedules)) out[s.folderId] = describeSchedule(s, today);
+    for (const [fid, xs] of Object.entries(by)) {
+      const d = describeSchedules(xs, today);
+      if (d) out[fid] = d;
+    }
     return out;
   }, [schedules, today]);
   const scope = sections.spaceId ? spaces[sections.spaceId] : null;
