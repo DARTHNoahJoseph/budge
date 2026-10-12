@@ -81,3 +81,9 @@ test('a done folder keeps its past check-ins as history, and nothing ahead', () 
   assert.equal(e.stored.length, 0);
   assert.deepEqual(e.history.map((h) => [h.title, h.block.date]), [['Taxes', '2026-10-08']]);
 });
+
+test('a folder with several weekly times aims for all their days together', () => {
+  const e = toEngine({ folders: { g: folder('g') }, schedules: { a: sched('a', 'g', { days: [1, 3] }), b: sched('b', 'g', { days: [5], startMinute: 600 }) }, occurrences: {} }, NOW);
+  assert.equal(e.goals[0].cadencePerWeek, 3);
+  assert.equal(e.schedules.length, 2);
+});

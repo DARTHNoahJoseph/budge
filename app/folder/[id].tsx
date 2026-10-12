@@ -86,7 +86,8 @@ export default function FolderScreen() {
   const allSchedules = useStoreState((s) => Object.values(s.schedules).filter((x) => x.folderId === id), shallowEqual);
   // Its times still ahead (a folder can hold several — a work rota); the first carries the travel time for all.
   const times = useMemo(() => upcomingSchedules(allSchedules, localDateKey()), [allSchedules]);
-  const schedule = allSchedules[0] ?? null;
+  // The travel field follows the first timed time still ahead (else any timed one).
+  const schedule = times.find((x) => x.startMinute !== null) ?? allSchedules.find((x) => x.startMinute !== null) ?? allSchedules[0] ?? null;
   const [allTimes, setAllTimes] = useState(false);
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
   const spaces = useStoreState((s) => s.spaces);

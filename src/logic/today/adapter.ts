@@ -82,7 +82,8 @@ export function toEngine(
       state: 'active',
       recoverability: 'movable',
       dateHardness: 'rolling',
-      cadencePerWeek: sc && sc.recur === 'weekly' && sc.days.length ? sc.days.length : 1,
+      // Every weekly time the folder has (a rota can hold several): the distinct days, together.
+      cadencePerWeek: Math.max(1, new Set(rows.filter((x) => x.folderId === f.id && x.recur === 'weekly').flatMap((x) => x.days)).size),
       sessionMinutes: sc?.durationMinutes ?? 60,
       travelMinutes: sc?.travelMinutes ?? null,
       travelSource: sc?.travelSource ?? null,

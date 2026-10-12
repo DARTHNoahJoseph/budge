@@ -8,14 +8,40 @@ product and rules as Budge; a separate app. Founder: Noah.
 
 ## Right now — read this first (2026-10-12)
 
-**Phases 1–5, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). 418 tests.
-What's new is **0.10.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
+**Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). 448 tests.
+What's new is **0.11.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
 `npm ci` (new modules since the phone last updated: `expo-local-authentication`, `expo-calendar`), then restart the
 dev server (below). Run `npx expo-doctor` there too: the cloud sessions couldn't reach Expo's servers, so 2 of its
 21 checks went unchecked (19 passed). (`expo-calendar` was installed with `EXPO_OFFLINE=1 npx expo install`, which
 uses the SDK's own bundled version list: `~57.0.5`.)
+
+### Phase 6 — Tell Budge (founder's ask, 2026-10-12)
+
+The mic at the top of Home (and the "Tell Budge" search command) opens `app/tell.tsx`: say or type it → Budge shows
+what it understood ("In Work · A new folder: Work · 6 times: …") → **Do it** applies it in one undo entry
+(`store.applyPlan`). Phone check: `docs/PHONE-CHECK-P6.md`. Independently reviewed; the Critical (times with minutes
+split on the colon) and all Important/Minor findings fixed.
+- **Understanding** — `src/logic/voice/understand.ts`, rules only, on the phone ("Budge computes"); 37 tests in
+  `understand.test.ts` from real phrasings: spoken numbers (only near time words), which Space ("in my work space",
+  "@work", "in Work" — never "go to work"), a span ("for the next two weeks", "next week", "this week"), the title
+  ("my work schedule" → Work; reuses an existing folder of that name), several days, day ranges ("Monday through
+  Friday"), two spans in a day, noon/midnight, lists into folders, new Spaces, and the buttons by voice (pin, unpin,
+  mark done, move to a Space, open). Anything else reads as a thought, like Capture.
+- **Several times per folder** — the engine always expanded each schedule row; now the store (`removeSchedule`,
+  `updateSchedule(…, scheduleId)`, travel for all, `applyPlan` never adds a time the folder already has), the folder
+  screen (times listed, Remove each), resize (by the block's `scheduleId`), Home ("Tomorrow · 9am–5pm · +5 more"),
+  the weekly target (all weekly days together) and Markdown export follow. `setSchedule` (replaces all) has no app
+  callers now.
+- **Listening** — `src/voice/speech.ts` looks up `ExpoSpeechRecognition` at runtime. **In Expo Go there is none**, so
+  the sheet opens the keyboard and the person taps the keyboard's own mic. In a development build with
+  `expo-speech-recognition` installed, Budge's mic listens itself — no code change needed.
+
+**Waiting on the founder — the development build (Phase 7):** `docs/superpowers/plans/2026-10-12-phase-7-development-build.md`.
+It needs a CLAUDE.md rule change ("only modules Expo Go includes") and a choice: Xcode on the Mac (free, re-install
+every 7 days) or EAS + the Apple Developer Program ($99/yr, also TestFlight). It unlocks Tell Budge's own listening,
+widgets, Live Activities, Siri/Shortcuts and the share extension.
 
 ### Where Budge 2 stands against the catalogue (2026-10-12)
 
@@ -103,7 +129,7 @@ cover anyway).
 from outside: `curl -s -H "expo-platform: ios" https://ismysdu-darthdaddy-8082.exp.direct/` returns the manifest.
 Expo project: **@darthdaddy/budge-2** (founder opens it from Expo Go → Development servers).
 
-**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`, `docs/PHONE-CHECK-B5.md`, `docs/PHONE-CHECK-B6-9.md`) — the founder has said
+**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`, `docs/PHONE-CHECK-B5.md`, `docs/PHONE-CHECK-B6-9.md`, `docs/PHONE-CHECK-P6.md`) — the founder has said
 "looks good / move forward" throughout; nothing outstanding reported.
 
 **How we've worked (keep doing it):** founder says "go / move forward" → plan briefly → build test-first →

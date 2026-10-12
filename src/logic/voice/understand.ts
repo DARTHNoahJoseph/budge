@@ -44,19 +44,29 @@ function wordToNumber(w: string): number {
   return parts.reduce((n, p) => n + (TENS[p] ?? ONES[p] ?? 0), 0);
 }
 
+/** Words just before a number that make it a time or a count of days (so "One Direction" stays words). */
+const BEFORE = /(?:\b(?:at|from|to|till|until|by|next|past|around|about|before|after|for|every|and)\s+|\d\s+|:)$/i;
+/** Words just after a number that make it a time or a count of days. */
+const AFTER = /^\s*(?:am\b|pm\b|oclock\b|to\b|till\b|until\b|thru\b|through\b|thirty\b|fifteen\b|forty\b|fifty\b|twenty\b|oh\b|\d|:|weeks?\b|days?\b|hours?\b|minutes?\b|mins?\b|in the (?:morning|afternoon|evening)\b|$|[,.;]\s|[,.;]$)/i;
+
 /** "nine thirty a.m. till two p.m." → "9:30 am till 2 pm"; "quarter past nine" → "9:15"; "two weeks" → "2 weeks". */
 export function spokenNumbers(text: string): string {
   let s = text
-    .replace(/\b([ap])\.\s?m\.?/gi, (_, x: string) => `${x.toLowerCase()}m`)
-    .replace(/\s*o['’]clock\b/gi, '');
-  s = s.replace(new RegExp(`\\b(${NUMWORD})\\b`, 'gi'), (m) => String(wordToNumber(m)));
+    .replace(/\b([ap])\.\s?m(?:\.|\b)/gi, (_, x: string) => `${x.toLowerCase()}m`)
+    .replace(/\s*o['’]clock\b/gi, ' oclock');
+  const words = new RegExp(`\\b(${NUMWORD})\\b`, 'gi');
+  // Twice: "ten thirty" — once "ten" is 10, "thirty" follows a number.
+  for (let pass = 0; pass < 2; pass++) {
+    s = s.replace(words, (m, _w, at: number, all: string) => (BEFORE.test(all.slice(Math.max(0, at - 24), at)) || AFTER.test(all.slice(at + m.length)) ? String(wordToNumber(m)) : m));
+  }
   s = s
+    .replace(/\s*\boclock\b/gi, '')
     .replace(/\bquarter past (\d{1,2})\b/gi, (_, h) => `${h}:15`)
     .replace(/\bhalf past (\d{1,2})\b/gi, (_, h) => `${h}:30`)
     .replace(/\bquarter to (\d{1,2})\b/gi, (_, h) => `${(Number(h) + 11) % 12 || 12}:45`)
     // "9 30", "10 15", "6 oh 5": an hour then its minutes, said apart.
-    .replace(/\b(\d{1,2}) (?:oh )?(0?[0-9]|[1-5][0-9])\b(?=\s*(?:am|pm|to|till|until|-|–|,|\.|;|$|\s+(?:and|on|every|for|in|at)\b))/gi, (m, h, mm) =>
-      Number(h) <= 24 && /^(15|30|45|[0-5][0-9])$/.test(mm.padStart(2, '0')) && mm.length === 2 || /oh/i.test(m) ? `${h}:${mm.padStart(2, '0')}` : m,
+    .replace(/\b(\d{1,2}) (?:oh )?(\d{1,2})\b(?=\s*(?:am|pm|to|till|until|,|\.|;|$|\s+(?:and|on|every|for|in|at)\b))/gi, (m, h, mm) =>
+      Number(h) <= 24 && (/oh/i.test(m) ? Number(mm) < 10 : /^(15|30|45|[0-5][0-9])$/.test(mm) && mm.length === 2) ? `${h}:${String(mm).padStart(2, '0')}` : m,
     );
   return s;
 }
@@ -82,8 +92,8 @@ function stripFiller(s: string): string {
 function daysIn(seg: string): { days: number[]; every: boolean } {
   const l = seg.toLowerCase();
   if (/\b(every ?day|daily)\b/.test(l)) return { days: [0, 1, 2, 3, 4, 5, 6], every: true };
-  if (/\bweekdays\b/.test(l)) return { days: [1, 2, 3, 4, 5], every: true };
-  if (/\bweekends\b/.test(l)) return { days: [0, 6], every: true };
+  if (/\bweekdays?\b/.test(l)) return { days: [1, 2, 3, 4, 5], every: true };
+  if (/\bweekends?\b/.test(l)) return { days: [0, 6], every: true };
   // "Monday through Friday", "mon-fri": every day from one to the other.
   const range = /\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\s*(?:to|-|–|through|thru|till|until)\s*(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/.exec(l);
   if (range) {
@@ -107,7 +117,7 @@ function daysIn(seg: string): { days: number[]; every: boolean } {
 }
 
 const withoutDays = (seg: string) =>
-  seg.replace(DAY_RE, ' ').replace(/\b(every ?day|daily|weekdays|weekends|every|and|on)\b/gi, ' ');
+  seg.replace(DAY_RE, ' ').replace(/\b(every ?day|daily|weekdays?|weekends?|every|and|on)\b/gi, ' ');
 
 function findSpace(text: string, ctx: Ctx): { space?: Plan['space']; rest: string } {
   const named = /\b(?:in|into|to|under|on|for)\s+(?:my|the|our|a)?\s*([a-z][a-z' ]{0,30}?)\s+space\b/i.exec(text);
@@ -123,7 +133,8 @@ function findSpace(text: string, ctx: Ctx): { space?: Plan['space']; rest: strin
   }
   for (const sp of [...ctx.spaces].sort((a, b) => b.name.length - a.name.length)) {
     const esc = sp.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const m = new RegExp(`\\b(?:in|into|to|under)\\s+(?:my|the|our)?\\s*${esc}\\b`, 'i').exec(text);
+    // A bare name only after "in"/"into" ("go to work" isn't the Work space).
+    const m = new RegExp(`\\b(?:in|into)\\s+(?:my|the|our)?\\s*${esc}\\b`, 'i').exec(text);
     if (m) return { space: { id: sp.id }, rest: text.replace(m[0], ' ') };
   }
   return { rest: text };
@@ -160,19 +171,39 @@ type Entry = { days: number[]; every: boolean; date: string | null; start: numbe
 function entriesIn(text: string, now: Date, spanned: boolean): { entries: Entry[]; words: string } {
   const segs = text
     .replace(/\b(?:till|until|'til|thru|through)\b/gi, 'to')
-    .split(/[.;:\n]+|,\s*(?:and\s+)?(?=(?:on\s+)?(?:every\s+)?(?:sun|mon|tue|wed|thu|fri|sat|weekdays|weekends|daily|tomorrow|today))|(?<=(?:\d|am|pm))\s+and\s+(?=(?:on\s+)?(?:every\s+)?(?:sun|mon|tue|wed|thu|fri|sat))/i);
+    .split(/[.;\n]+|(?<!\d):|:(?!\d)|,\s*(?:and\s+)?(?=(?:on\s+)?(?:every\s+)?(?:sun|mon|tue|wed|thu|fri|sat|weekdays|weekends|daily|tomorrow|today))|(?<=(?:\d|am|pm))\s+and\s+(?=(?:on\s+)?(?:every\s+)?(?:sun|mon|tue|wed|thu|fri|sat))/i);
   const entries: Entry[] = [];
   const words: string[] = [];
+  const segsOut: string[] = [];
   for (const raw of segs) {
-    const seg = raw.trim();
+    const seg = raw
+      .trim()
+      // "this Saturday" is Saturday; "noon"/"midnight" in a span are hours.
+      .replace(/\bthis\s+(?=(?:sun|mon|tue|wed|thu|fri|sat))/gi, '')
+      .replace(/\bnoon\b/gi, '12pm')
+      .replace(/\bmidnight\b/gi, '12am');
     if (!seg) continue;
+    // Two spans in one ("9 to 12 and 1 to 5 tomorrow"): each its own time, with the same day.
+    const spanRe = /(?:from\s+)?\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*(?:to|-|–)\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/gi;
+    const spans = seg.match(spanRe) ?? [];
+    if (spans.length > 1) {
+      const rest = seg.replace(spanRe, ' ').replace(/\band\b/gi, ' ');
+      for (const sp of spans) segsOut.push(`${rest} ${sp}`);
+      continue;
+    }
+    segsOut.push(seg);
+  }
+  for (const seg of segsOut) {
     const found = daysIn(seg);
     // Several days, or "every": Budge's own day list. One day said once ("next friday 5pm"): Capture's rules read it whole.
     // Within a span ("for next week"), any day named is that weekday in the span.
     const many = found.days.length > 1 || found.every || (spanned && found.days.length > 0);
     const { days, every } = many ? found : { days: [] as number[], every: false };
     // In a spoken schedule a bare "9 to 5" is a span of time (Capture only reads it so after "from").
-    const timed = (many ? withoutDays(seg) : seg).replace(/(?<!from\s)\b(\d{1,2}(?::\d{2})?)\s*(?:to|-|–)\s*(\d{1,2}(?::\d{2})?)\b(?!\s*(?:am|pm))/gi, 'from $1 to $2');
+    const timed = (many ? withoutDays(seg) : seg).replace(/(?<!from\s)\b(\d{1,2})(:\d{2})?\s*(?:to|-|–)\s*(\d{1,2})(:\d{2})?\b(?!\s*(?:am|pm))/gi, (_m, h1: string, m1 = '', h2: string, m2 = '') =>
+      // "9 to 5:30": a later-looking start than end, both under 13 — morning to afternoon.
+      Number(h1) > Number(h2) && Number(h1) <= 12 ? `from ${h1}${m1}am to ${h2}${m2}pm` : `from ${h1}${m1} to ${h2}${m2}`,
+    );
     const p = parseCapture(timed, now, []);
     const hasDate = p.tokens.some((t) => t.kind === 'date' || t.kind === 'repeat');
     const start = p.schedule?.startMinute ?? null;
@@ -184,12 +215,22 @@ function entriesIn(text: string, now: Date, spanned: boolean): { entries: Entry[
       else entries.push({ days: [], every: false, date: s.date, start, dur });
     }
     const left = tidy(p.title.replace(/\b(and|on|at|from|every|to)\b\s*$/i, ''));
-    if (left) words.push(left);
+    if (left && !words.includes(left)) words.push(left);
   }
   return { entries, words: tidy(words.join(' ')) };
 }
 
 function expand(entries: Entry[], span: { from: string; days: number } | null, now: Date): PlanSchedule[] {
+  const seen = new Set<string>();
+  return expandAll(entries, span, now).filter((x) => {
+    const k = `${x.recur}|${x.date}|${x.days.join(',')}|${x.startMinute}|${x.durationMinutes}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+function expandAll(entries: Entry[], span: { from: string; days: number } | null, now: Date): PlanSchedule[] {
   const today = localDateKey(0, now);
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const ahead = (date: string, start: number | null) => !(date === today && start !== null && start <= nowMin) && date >= today;
@@ -236,7 +277,8 @@ function summarize(plan: Plan, ctx: Ctx): string[] {
 // ——— the whole ———
 
 export function understand(text: string, ctx: Ctx): Understood {
-  const said = stripFiller(spokenNumbers(text));
+  // Long or odd input stays quick: one line, at most 2,000 characters.
+  const said = stripFiller(spokenNumbers(text.slice(0, 2000).replace(/\n+/g, '. ').replace(/\s+/g, ' ')));
   if (!said) return { kind: 'nothing' };
 
   // A new Space.
@@ -276,7 +318,8 @@ export function understand(text: string, ctx: Ctx): Understood {
 
   // A list into a folder: "add milk, eggs and bread to my groceries".
   const list = /^(?:add|put)\s+(.+?)\s+(?:to|on|in|into)\s+(?:my|the|our)?\s*([^,.;:]+?)\s*[.!]?$/i.exec(tidy(r3));
-  if (list && !named && !/\d/.test(list[1]) && !daysIn(list[1]).days.length) {
+  const listTarget = list ? matchFolder(tidy(list[2]), ctx) : undefined;
+  if (list && !named && (listTarget || (!/\d/.test(list[1]) && !daysIn(list[1]).days.length))) {
     const items = list[1].split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map((x) => cap(tidy(x))).filter(Boolean);
     const target = tidy(list[2]);
     const hit = matchFolder(target, ctx);

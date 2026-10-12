@@ -35,6 +35,7 @@ export default function Tell() {
   const [listening, setListening] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
   const before = useRef('');
+  const starting = useRef(false);
 
   const u = useMemo(
     () =>
@@ -70,6 +71,8 @@ export default function Tell() {
       input.current?.focus();
       return;
     }
+    if (starting.current) return;
+    starting.current = true;
     before.current = text ? `${text.trim()} ` : '';
     const stop = await listen(
       (words) => store.setDraft(KEY, before.current + words),
@@ -79,6 +82,7 @@ export default function Tell() {
         if (error === 'denied') toast(S.tell.micDenied);
       },
     );
+    starting.current = false;
     if (stop) {
       stopRef.current = stop;
       setListening(true);
@@ -135,7 +139,7 @@ export default function Tell() {
           <Pressable
             accessibilityLabel={listening ? S.tell.stop : S.tell.speak}
             accessibilityHint={canListen ? undefined : S.tell.keyboardHint}
-            onPress={() => mic().catch(() => setListening(false))}
+            onPress={() => mic().catch(() => ((starting.current = false), setListening(false)))}
             style={{ width: 76, height: 76, borderRadius: 38, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center' }}
           >
             <SymbolView name={listening ? 'stop.fill' : 'mic.fill'} size={30} tintColor={p.onAccent} />

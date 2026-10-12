@@ -16,7 +16,10 @@ type Recognizer = {
 const native = requireOptionalNativeModule<Recognizer>('ExpoSpeechRecognition');
 export const canListen = !!native;
 
-/** Starts listening; `onText` gets the words so far (and the final ones), `onEnd` when it stops. Returns stop. */
+/**
+ * Starts listening; `onText` gets the words so far (and the final ones), `onEnd` when it stops. Returns stop — after
+ * which nothing more is delivered (a late final result can't bring back words already used or cleared).
+ */
 export async function listen(onText: (text: string, final: boolean) => void, onEnd: (error?: string) => void): Promise<(() => void) | null> {
   if (!native) return null;
   const perm = await native.requestPermissionsAsync();
@@ -24,14 +27,31 @@ export async function listen(onText: (text: string, final: boolean) => void, onE
     onEnd('denied');
     return null;
   }
-  const subs = [
-    native.addListener('result', (e) => onText(e.results?.[0]?.transcript ?? '', !!e.isFinal)),
-    native.addListener('error', (e) => onEnd(e.error ?? 'error')),
-    native.addListener('end', () => {
-      subs.forEach((s) => s.remove());
-      onEnd();
-    }),
-  ];
-  native.start({ lang: 'en-US', interimResults: true, requiresOnDeviceRecognition: false, addsPunctuation: true });
-  return () => native.stop();
+  let active = true;
+  const subs: { remove(): void }[] = [];
+  const finish = (error?: string) => {
+    if (!active) return;
+    active = false;
+    subs.forEach((x) => x.remove());
+    onEnd(error);
+  };
+  subs.push(
+    native.addListener('result', (e) => active && onText(e.results?.[0]?.transcript ?? '', !!e.isFinal)),
+    native.addListener('error', (e) => finish(e.error ?? 'error')),
+    native.addListener('end', () => finish()),
+  );
+  try {
+    native.start({ lang: 'en-US', interimResults: true, requiresOnDeviceRecognition: false, addsPunctuation: true });
+  } catch {
+    finish('error');
+    return null;
+  }
+  return () => {
+    finish();
+    try {
+      native.stop();
+    } catch {
+      // already stopped
+    }
+  };
 }

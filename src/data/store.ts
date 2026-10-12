@@ -790,13 +790,24 @@ export function createStore(
         pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
       };
       const travel = Object.values(state.schedules).find((x) => x.folderId === folder.id);
+      // Never a time the folder already has (saying a rota again), nor the same one twice in one plan.
+      const sig = (x: { recur: string; date: string | null; days: number[]; startMinute: number | null; durationMinutes: number | null }) =>
+        `${x.recur}|${x.date}|${[...x.days].sort().join(',')}|${x.startMinute}|${x.durationMinutes}`;
+      const have = new Set(Object.values(state.schedules).filter((x) => x.folderId === folder.id).map(sig));
+      const fresh = plan.schedules.filter((x) => {
+        const k = sig(x);
+        if (have.has(k)) return false;
+        have.add(k);
+        return true;
+      });
+      if (existing && !fresh.length && !plan.lines.length && !(spaceId && !(state.folderSpaces[folder.id] ?? []).includes(spaceId))) return null;
       const after = blocksOf(folder.id);
       let pos = after.length ? after[after.length - 1].position : 0;
       const ok = store.mutate(label, (tx) => {
         if (newSpace) tx.put('spaces', spaceRow(newSpace));
         if (!existing) tx.put('folders', folderRow(folder));
         if (spaceId && !(state.folderSpaces[folder.id] ?? []).includes(spaceId)) tx.put('folder_spaces', { folder_id: folder.id, space_id: spaceId });
-        for (const sc of plan.schedules)
+        for (const sc of fresh)
           tx.put('schedules', scheduleRow({
             travelMinutes: travel?.travelMinutes ?? null, travelSource: travel?.travelSource ?? null,
             ...sc, id: newId(t), folderId: folder.id,

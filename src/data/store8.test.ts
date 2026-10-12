@@ -67,3 +67,14 @@ test('a folder can hold several times: remove one, resize one, travel time for a
   assert.equal(Object.keys(s.getState().schedules).length, 2);
   assert.equal(s.removeSchedule('gone'), false);
 });
+
+test('a plan never adds a time the folder already has (saying the rota again), nor the same one twice', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const f = s.createFolder({ title: 'Work' })!;
+  s.applyPlan({ folder: { id: f.id }, schedules: [shift('2026-10-13', 540, 1020)], lines: [] }, 'Told Budge');
+  const r = s.applyPlan({ folder: { id: f.id }, schedules: [shift('2026-10-13', 540, 1020), shift('2026-10-15', 540, 1020), shift('2026-10-15', 540, 1020)], lines: [] }, 'Told Budge');
+  assert.ok(r);
+  assert.deepEqual(Object.values(s.getState().schedules).map((x) => x.date).sort(), ['2026-10-13', '2026-10-15']);
+  // Nothing new at all: nothing done.
+  assert.equal(s.applyPlan({ folder: { id: f.id }, schedules: [shift('2026-10-13', 540, 1020)], lines: [] }, 'Told Budge'), null);
+});
