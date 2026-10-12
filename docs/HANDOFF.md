@@ -1,19 +1,58 @@
 # Budge 2 — handoff
 
-Last updated: 2026-10-11. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+Last updated: 2026-10-12. Start a new session with: **"Read docs/HANDOFF.md and continue."**
 
 Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own, X, Facebook,
 Instagram, Things 3, Linear, Superhuman, Airbnb, Headspace, Duolingo, Spotify, Notion). Same
 product and rules as Budge; a separate app. Founder: Noah.
 
-## Right now — read this first (2026-10-11)
+## Right now — read this first (2026-10-12)
 
-**Phases 1–5, polish 1, done-folder history, the introduction and backlogs 2–5 are all on `main`** (pushed).
-380 tests. Backlogs 2–5 (What's new 0.9.0) were built in a cloud session on 2026-10-11, so **they are not on the
+**Phases 1–5, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). 418 tests.
+What's new is **0.10.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
-`npm ci` (new module: `expo-local-authentication`), then restart the dev server (below). Run `npx expo-doctor` there
-too: the cloud session couldn't reach Expo's servers, so 2 of its 21 checks went unchecked (19 passed).
+`npm ci` (new modules since the phone last updated: `expo-local-authentication`, `expo-calendar`), then restart the
+dev server (below). Run `npx expo-doctor` there too: the cloud sessions couldn't reach Expo's servers, so 2 of its
+21 checks went unchecked (19 passed). (`expo-calendar` was installed with `EXPO_OFFLINE=1 npx expo install`, which
+uses the SDK's own bundled version list: `~57.0.5`.)
+
+### Where Budge 2 stands against the catalogue (2026-10-12)
+
+Of the 325 strengths in the catalogue, 30 are rejected (they break Budge's rules), leaving **295 to have**:
+- **All 262 rows tagged P1–P5 are settled** (`docs/AUDIT-P5.md`: 0 Partial, 0 Gap). 247 built, 8 N/A, 7 Deferred
+  with a recorded reason (founder's art, founder's call, or a ruling).
+- **Of the 33 "Later" rows, 7 are built** (calendar events, Reminders import, templates ×2, weekly look, tags-as-filters)
+  and 1 is N/A (iPad). **26 remain, every one gated:**
+  - **Development build** (free; TestFlight needs the $99/yr Apple Developer account): widgets ×3, Live Activities,
+    App Intents / Siri / Shortcuts, share extension.
+  - **Backend** (its own Supabase project — ask about cost first): Sign in with Apple, sync ×3, consistent across
+    devices ×2, shared Spaces / groups / collaboration / sharing / wishlists, comments, version history, PMF survey.
+  - **Founder's character art**: characters with emotion, inclusive cast, buddies (+ the Field Guide's words).
+  - **AI that talks** ("Budge computes; the model talks"): writing help, summaries, narration, AI in the page.
+  - **Founder's call**: the long-journey "path" view.
+- In short: **everything buildable in Expo Go without a backend is built** (~85% of the 295). The next real step is
+  a **development build**, then the backend, then the art.
+
+Backlogs 6–9, built (phone check: `docs/PHONE-CHECK-B6-9.md`; one independent review across all four, its Important
+finding — the Reminders import always failing — and all Minors fixed):
+- **Home**: order (Most recent / Newest made / A–Z) and a color filter that composes with the Space (`homeSections`
+  view, kv `home.view`); cards glide where they go (Reanimated layout transitions, none on load / scope change);
+  drag to select several in Select (`sweep`); a Search pill once the title scrolls away (`Screen` `compactAction`);
+  drag the orb onto a Space chip to capture there (`orbTargets`, Orb `sendHome`, Capture `space` param).
+- **Spaces have symbols** — **migration 4** (`spaces.symbol`, nullable). `OLDEST_IMPORT = 3` in `transfer.ts`:
+  exports from version 3 still import (only nullable columns were added since). Exports carry the database's own
+  version. A migration that changes or drops a column must move `OLDEST_IMPORT` up.
+- **Today**: week peek (`weekPeek`), unseen dot on new Updates and Updates grouped by folder (`groupByFolder` among
+  the top 5; `about` on each Update), symbol + color per part of the day (`DAY_PART`, `legible`), the orb's "done"
+  glow (`orbDone`), gesture tips once (`tips.seen`).
+- **Phone calendar, read-only** (Settings → Show my calendar; kv `calendar.events`, phone-local): Today's "From
+  your calendar" and Day view (timed as grey blocks, all-day as a strip). Uses **`expo-calendar/legacy`** — the new
+  API is stubbed in Expo Go.
+- **Templates** (`templates.v1`; save from a folder, chips in empty Capture) and **Reminders import** (Settings → Your
+  data), both through `store.createFolderWith` (one undo entry).
+- **Sunday look at the week** (touch kind `weekly`, Sundays 6pm, only when something is on; Settings → Touches).
+- **Performance budgets** in the tests (`src/data/perf.test.ts`); **every user-facing line is in `strings.ts`**.
 
 Backlog 5, built (phone check: `docs/PHONE-CHECK-B5.md`; independently reviewed, Important findings fixed):
 - **Fold headings in a folder**: `src/logic/folder/fold.ts` (tested), kv `folds.v1` {folderId: headingIds}; a line
@@ -64,7 +103,7 @@ cover anyway).
 from outside: `curl -s -H "expo-platform: ios" https://ismysdu-darthdaddy-8082.exp.direct/` returns the manifest.
 Expo project: **@darthdaddy/budge-2** (founder opens it from Expo Go → Development servers).
 
-**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`, `docs/PHONE-CHECK-B5.md`) — he's said
+**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`, `docs/PHONE-CHECK-B5.md`, `docs/PHONE-CHECK-B6-9.md`) — the founder has said
 "looks good / move forward" throughout; nothing outstanding reported.
 
 **How we've worked (keep doing it):** founder says "go / move forward" → plan briefly → build test-first →
@@ -72,9 +111,10 @@ all four checks → fresh independent review (opus subagent) for anything touchi
 Minors to a "deferred" list in the ledger) → merge to `main` → make sure the phone gets it (bundle via the tunnel) →
 plain-words summary. Ledgers: `.superpowers/sdd/*` (git-ignored, in the main checkout).
 
-**Backlog next:** `docs/AUDIT-P5.md` — 13 Partial / 5 Gap rows left. The agreed-next list is done; pick from the remaining rows. Also the review "deferred minors" in the ledgers. Later: Supabase for Budge 2 (its own project — ask
-first: cost), Sign in with Apple, a development build (widgets, Live Activities, share extension), TestFlight (needs the
-Apple Developer account), the founder's character art, the three-month reflection (needs folder history).
+**Backlog next:** nothing buildable is left in the catalogue without a development build, a backend or the founder's
+art (see "Where Budge 2 stands" above). Next phase, recommended: **the development build** (expo-dev-client, then
+widgets / Live Activities / Shortcuts / share extension). Then Supabase (ask first: cost), Sign in with Apple, TestFlight
+(Apple Developer account), the founder's character art, the three-month reflection (needs folder history).
 
 ## Where things are
 
