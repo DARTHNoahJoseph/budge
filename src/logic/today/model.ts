@@ -69,7 +69,8 @@ export function todayModel(input: {
       .filter((a) => a.date === today || (a.date === null && (a.days.length === 0 || a.days.includes(dow))))
       .map(({ folderId, title }) => ({ folderId, title })),
     nextUp: pending.find((b) => b.endMinute > nowMin) ?? null,
-    updates: groupByFolder(payload.allUpdates).slice(0, MAX_SHEETS),
+    // The most urgent first (as ranked), then grouped among those shown — a group is never cut, nothing urgent pushed out.
+    updates: groupByFolder(payload.allUpdates.slice(0, MAX_SHEETS)),
     // A miss that still needs a decision keeps the day open.
     ended: day.blocks.length > 0 && pending.length === 0 && !day.blocks.some((b) => b.status === 'missed' && b.recovery.length > 0),
     tomorrow: { count: tomorrowPending.length, first: tomorrowPending[0] ? formatMinute(tomorrowPending[0].startMinute) : null },

@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { ActionSheetIOS, Alert, Linking, TextInput, View } from 'react-native';
+import { ActionSheetIOS, Alert, AppState, Linking, TextInput, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { SymbolView } from 'expo-symbols';
 import * as Sharing from 'expo-sharing';
@@ -81,9 +81,15 @@ export default function Settings() {
 
   const calOn = kv[EVENTS_KEY] === 'on';
   const [calPerm, setCalPerm] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
+  // Read again on coming back from iPhone Settings (access may have changed there).
+  const [back, setBack] = useState(0);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => st === 'active' && setBack((n) => n + 1));
+    return () => sub.remove();
+  }, []);
   useEffect(() => {
     if (calOn) Calendar.getCalendarPermissionsAsync().then((r) => setCalPerm(r.status === 'granted' ? 'granted' : r.canAskAgain ? 'undetermined' : 'denied')).catch(() => {});
-  }, [calOn, kv]);
+  }, [calOn, kv, back]);
   async function setCalendar(on: boolean) {
     if (!on) return store.setKv(EVENTS_KEY, 'off');
     const r = await askForCalendar();
@@ -103,7 +109,8 @@ export default function Settings() {
     ActionSheetIOS.showActionSheetWithOptions({ title: S.reminders.pick, options: [...lists.map((l) => l.title), S.cancel], cancelButtonIndex: lists.length }, (i) => {
       const list = lists[i];
       if (!list) return;
-      Calendar.getRemindersAsync([list.id], Calendar.ReminderStatus.INCOMPLETE, null, null)
+      // Every reminder in the list (a status filter needs dates, which would drop undated ones); completed ones are skipped below.
+      Calendar.getRemindersAsync([list.id], null, null, null)
         .then((rs) => {
           const lines = remindersToLines(rs);
           if (!lines.length) return toast(S.reminders.empty(list.title));
@@ -359,11 +366,8 @@ export default function Settings() {
 
         {show(S.calendarKeywords) ? (
           <Group title={S.fromCalendar} help={calPerm === 'denied' && calOn ? S.calendarDenied : S.showCalendarHelp}>
-            {calPerm === 'denied' && calOn ? (
-              <ActionRow first label={S.settingsCopy.openIphoneSettings} onPress={() => Linking.openSettings()} />
-            ) : (
-              <SwitchRow first label={S.showCalendar} value={calOn} onChange={(v) => setCalendar(v).catch(() => {})} />
-            )}
+            <SwitchRow first label={S.showCalendar} value={calOn} onChange={(v) => setCalendar(v).catch(() => {})} />
+            {calPerm === 'denied' && calOn ? <ActionRow label={S.settingsCopy.openIphoneSettings} onPress={() => Linking.openSettings()} /> : null}
           </Group>
         ) : null}
 

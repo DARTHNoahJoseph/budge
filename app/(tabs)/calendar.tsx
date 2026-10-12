@@ -112,7 +112,7 @@ export default function Calendar() {
       <GestureDetector gesture={gestures}>
         <View style={{ flex: 1, paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.m }}>
           {level === 'day' ? (
-            <DayView blocks={[...(byDay[day] ?? []), ...eventBlocks(phoneEvents[day] ?? [])]} isToday={day === today} nowMinute={nowMinute} width={inner} onOpen={open} onCreate={day >= today ? create : undefined} onResize={resize} />
+            <DayView allDay={(phoneEvents[day] ?? []).filter((e) => e.allDay).map((e) => e.title)} blocks={[...(byDay[day] ?? []), ...eventBlocks(phoneEvents[day] ?? [])]} isToday={day === today} nowMinute={nowMinute} width={inner} onOpen={open} onCreate={day >= today ? create : undefined} onResize={resize} />
           ) : level === 'week' ? (
             <WeekView days={week} byDay={byDay} today={today} selected={day} nowMinute={nowMinute} width={inner} onSelect={setDay} onOpen={open} />
           ) : (

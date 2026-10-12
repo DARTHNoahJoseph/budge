@@ -16,7 +16,7 @@
  * transaction) and the store opens read-only: everything readable, every
  * change refused.
  */
-import { LATEST, migrate } from './schema';
+import { LATEST, migrate, userVersion } from './schema';
 import { newId } from './ids';
 import { TABLES, rowKey, type Row, type Snapshot, type Table } from './rows';
 import { LOCAL_KV, TRANSFER_TABLES, checkImport } from './transfer';
@@ -751,7 +751,8 @@ export function createStore(
       for (const t of TABLES) out[t] = [...tables[t].values()];
       out.kv = db.all<Row>('select key, value from kv');
       out.drafts = db.all<Row>('select key, body, updated_at from drafts');
-      return { app: 'budge-2', version: LATEST, exportedAt: new Date(now()).toISOString(), tables: out };
+      // The version the rows actually have (a read-only older database exports as what it is).
+      return { app: 'budge-2', version: userVersion(db), exportedAt: new Date(now()).toISOString(), tables: out };
     },
 
     importAll(file) {

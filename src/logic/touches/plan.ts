@@ -75,7 +75,9 @@ export function planTouches(input: { engine: ReturnType<typeof toEngine>; profil
   if (prefs.weekly) {
     // The next Sunday (today, if it's Sunday): a look at Monday–Sunday after it. Only when something is on.
     const today = localDateKey(0, now);
-    const sunday = addDays(today, (7 - weekdayOf(today)) % 7);
+    const thisSunday = addDays(today, (7 - weekdayOf(today)) % 7);
+    // Sunday evening already past: next Sunday's (planning only runs when the app does — never skip a week).
+    const sunday = at(thisSunday, WEEKLY_MINUTE).getTime() <= now.getTime() ? addDays(thisSunday, 7) : thisSunday;
     const week = Array.from({ length: 7 }, (_, i) => addDays(sunday, i + 1));
     const ahead = expandSchedules(engine.schedules, engine.stored, week[0], 7).filter((b) => b.status === 'pending' && goals.has(b.goalId));
     if (ahead.length) {

@@ -129,3 +129,10 @@ test('touch prefs: the weekly look is on unless turned off', () => {
   assert.equal(parseTouchPrefs(undefined).weekly, true);
   assert.equal(parseTouchPrefs('{"weekly":false}').weekly, false);
 });
+
+test('on a Sunday after 6pm, the weekly look is for next Sunday (never a skipped week)', () => {
+  const sundayNight = new Date(2026, 9, 11, 19, 0); // Sun 11 Oct 19:00
+  const t = plan({ gym: folder('gym', 'Gym') }, { a: sched('a', 'gym', { recur: 'weekly', days: [1], date: null }) }, {}, DEFAULT_TOUCH_PREFS, sundayNight);
+  const w = t.filter((x) => x.kind === 'weekly');
+  assert.deepEqual(w.map((x) => x.id), ['weekly:2026-10-18']);
+});

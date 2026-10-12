@@ -232,6 +232,8 @@ export default function Home() {
     .activateAfterLongPress(300)
     .runOnJS(true)
     .onStart(async (e) => {
+      // Nothing is selected from the last sweep's positions while this one measures.
+      sweepRows.current = [];
       sweepFrom.current = { y: e.absoluteY, picked };
       lastSwept.current = '';
       const ids = Object.keys(cardViews.current);

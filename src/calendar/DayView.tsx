@@ -17,8 +17,9 @@ import { S } from '../strings';
 const GUTTER = 52;
 
 export function DayView({
-  blocks, isToday, nowMinute, width, onOpen, onCreate, onResize,
+  blocks, isToday, nowMinute, width, onOpen, onCreate, onResize, allDay = [],
 }: {
+  /** All-day events from the phone's calendar: a quiet strip above the hours (read-only). */ allDay?: string[];
   blocks: CalBlock[]; isToday: boolean; nowMinute: number; width: number;
   onOpen: (folderId: string) => void; /** Absent on days already past: nothing new starts there. */ onCreate?: (start: number, end: number) => void;
   /** Drag a point's bottom edge to change how long it is. */ onResize?: (folderId: string, minutes: number) => void;
@@ -64,6 +65,15 @@ export function DayView({
 
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 160 }}>
+      {allDay.length ? (
+        <View accessible accessibilityLabel={`${S.allDay}: ${allDay.join(', ')}, ${S.fromCalendar}`} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs, marginLeft: GUTTER, marginBottom: SPACE.s }}>
+          {allDay.map((t, i) => (
+            <View key={i} style={{ backgroundColor: p.surfaceSunken, borderLeftWidth: 3, borderLeftColor: p.inkFaint, borderRadius: RADIUS.s - 4, paddingHorizontal: SPACE.s, paddingVertical: 2 }}>
+              <Text variant="footnote" color="inkSoft" numberOfLines={1}>{t}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
       <GestureDetector gesture={create}>
         <View style={{ height: height + SPACE.l }} accessible={false}>
           {hours.map((m) => (

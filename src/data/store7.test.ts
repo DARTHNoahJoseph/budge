@@ -87,3 +87,8 @@ test('a folder made with its lines can go straight into Spaces (ones that exist)
   s.undo();
   assert.equal(s.getState().folderSpaces[f.id], undefined);
 });
+
+test('an export says the version its rows really have', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  assert.equal(s.exportAll().version, LATEST);
+});
