@@ -81,6 +81,11 @@ your calendar (`src/logic/board/starters.ts`, `src/board/StartCards.tsx`); each 
 active (installs over the air, no 7-day re-install, and TestFlight from the same account). Until then, Phase 7's code
 can be prepared on a branch (and tried with Xcode on the Mac if wanted).
 
+**Shared Spaces (founder's idea, 2026-10-14):** spec in `docs/superpowers/specs/2026-10-14-shared-spaces.md` —
+share a Space with other people; everyone adds, edits, ticks and checks in. Needs the backend (Phase 8, after the
+development build). Four founder decisions listed in the spec (Supabase free tier OK?, roles, assigning points,
+group size).
+
 **Phase 7 (the development build) is prepared on branch `phase-7`** — not merged, so `main` keeps running in Expo Go
 until the first EAS build works. Read `phase-7`'s handoff for the details; the founder's steps are
 `docs/FIRST-EAS-BUILD.md` (Apple Developer account expected the week of 2026-10-19). Already on `main` and working in
