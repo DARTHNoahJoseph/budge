@@ -30,7 +30,6 @@ import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 // Rubik Black: the closest open-licensed match to the B in the Budge wordmark
 // (Milker, which is personal-use only).
 import { useFonts, Rubik_900Black } from '@expo-google-fonts/rubik';
-import { CHARACTER as character } from '../design/palette';
 import { SPRINGS } from '../design/motion';
 import { haptic } from '../design/haptics';
 import { useTheme } from '../ui/ThemeProvider';
@@ -51,7 +50,6 @@ import {
 
 /** How much bigger the orb is as the loading screen. */
 const HERO_SCALE = 2.4;
-const DOT_COLORS = [character.nudge, character.mudge, character.budge, character.hudge, character.judge];
 
 export interface OrbProps {
   size: number;
@@ -138,7 +136,9 @@ export function Orb({
   sendHome,
 }: OrbProps) {
   const [fontsLoaded] = useFonts({ Rubik_900Black });
-  const palette = useTheme().p;
+  const { p: palette, gravity } = useTheme();
+  // The five dots are the five characters — or the colorway's five shades (Settings → Look).
+  const dotColors = gravity.map((g) => g.fill);
   const box = interactive ? touchSize(size) : size;
   const sphere = size / 1.5;
   const sphereR = sphere / 2;
@@ -249,7 +249,7 @@ export function Orb({
   const art = (
     <Animated.View style={[{ width: box, height: box }, body]} pointerEvents="none">
       {DOTS.map((d, i) => (
-        <OrbDot key={`b${i}`} dot={d} color={DOT_COLORS[i]} time={time} sphereR={sphereR} layer="back" box={box} />
+        <OrbDot key={`b${i}`} dot={d} color={dotColors[i]} time={time} sphereR={sphereR} layer="back" box={box} />
       ))}
       {/* The nucleus: the B itself, with a soft glow behind it. */}
       <Animated.View
@@ -298,7 +298,7 @@ export function Orb({
         </Text>
       </View>
       {DOTS.map((d, i) => (
-        <OrbDot key={`f${i}`} dot={d} color={DOT_COLORS[i]} time={time} sphereR={sphereR} layer="front" box={box} />
+        <OrbDot key={`f${i}`} dot={d} color={dotColors[i]} time={time} sphereR={sphereR} layer="front" box={box} />
       ))}
     </Animated.View>
   );

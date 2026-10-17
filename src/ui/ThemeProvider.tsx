@@ -2,19 +2,23 @@ import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'r
 import { Appearance, useColorScheme } from 'react-native';
 import * as SystemUI from 'expo-system-ui';
 import { PALETTES, type Palette, type ThemeName } from '../design/palette';
+import { gravityShades, paletteFor, parseColorway, type ColorwayId, type Shade } from '../design/colorway';
 import { FONTS, TYPE, type TypeVariant } from '../design/type';
 import { faceOf, parseTextPrefs, scaleOf, type TextPrefs } from '../logic/theme/textPrefs';
 import { useStoreState } from '../data/StoreProvider';
 
 export type ThemeChoice = 'system' | ThemeName;
-type Theme = { name: ThemeName; p: Palette; text: TextPrefs };
+type Theme = { name: ThemeName; colorway: ColorwayId; p: Palette; gravity: Shade[]; text: TextPrefs };
 
-const ThemeContext = createContext<Theme>({ name: 'light', p: PALETTES.light, text: parseTextPrefs(null) });
+const ThemeContext = createContext<Theme>({
+  name: 'light', colorway: 'original', p: PALETTES.light, gravity: gravityShades('light', 'original'), text: parseTextPrefs(null),
+});
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const choice = (useStoreState((s) => s.kv['theme']) ?? 'system') as ThemeChoice;
   const scheme = useColorScheme();
   const name: ThemeName = choice === 'system' ? (scheme === 'dark' ? 'dark' : 'light') : choice;
+  const colorway = parseColorway(useStoreState((s) => s.kv['colorway']));
   const textRaw = useStoreState((s) => s.kv['text.v1']);
   const text = useMemo(() => {
     try {
@@ -23,7 +27,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       return parseTextPrefs(null);
     }
   }, [textRaw]);
-  const theme = useMemo(() => ({ name, p: PALETTES[name], text }), [name, text]);
+  const theme = useMemo(() => ({ name, colorway, p: paletteFor(name, colorway), gravity: gravityShades(name, colorway), text }), [name, colorway, text]);
   useEffect(() => {
     SystemUI.setBackgroundColorAsync(theme.p.ground).catch(() => {});
   }, [theme]);

@@ -43,7 +43,7 @@ decide, AI only phrases); **nothing leaves the phone** until there is a backend 
 ## Right now — read this first (2026-10-12)
 
 **Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). 448 tests.
-What's new is **0.11.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
+What's new is **0.11.0** on `main` (0.12.0 on `colorways`). Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
 `npm ci` (new modules since the phone last updated: `expo-local-authentication`, `expo-calendar`), then restart the
@@ -71,6 +71,19 @@ split on the colon) and all Important/Minor findings fixed.
 - **Listening** — `src/voice/speech.ts` looks up `ExpoSpeechRecognition` at runtime. **In Expo Go there is none**, so
   the sheet opens the keyboard and the person taps the keyboard's own mic. In a development build with
   `expo-speech-recognition` installed, Budge's mic listens itself — no code change needed.
+
+**Colorways (founder's ask, 2026-10-17; branch `colorways`):** Settings → Color — Original (Budge's teal, exactly
+`PALETTES`) plus black, white, gray, brown, red, orange, blue, pink, purple. A colorway washes its hue into the grounds,
+surfaces and inks and takes it as the accent; light / dark / true black stay their own choice, so every colorway has
+all three (true black stays `#000`). `src/design/colorway.ts` builds each palette and fits every token to contrast;
+`colorway.test.ts` holds all 30 colorway × theme palettes to Original's WCAG floors (body AAA, secondary AA, accent
+≥ 3:1, text on accent AA). Gravity (Nudge → Judge, the folder picker and the orb's five dots) becomes five shades of
+the colorway at 3 → 13.5:1 against a surface, lightest to strongest (dim to bright on dark), with black or white text
+picked per shade (AA). Original keeps the characters' colors. Kept on purpose: Space/folder colors, day-part symbols
+and done/attention/stop don't change (they carry their own meaning). kv `colorway`. Qualities: Q9 (shaped to you),
+Q10 (every colorway contrast-tested in every theme), Q3 (still one accent). Phone check: `docs/PHONE-CHECK-COLOR.md`.
+Founder calls open: Black and White are close in dark mode (both white-on-near-black; White's ground is a lighter
+iOS gray); merge them, or keep both?
 
 **Home "Ways to start"** (founder: "the home page is empty", 2026-10-12): while Home has fewer than 6 folders, cards
 that each do the thing — Tell Budge, catch a thought, make a Space, start from a template, see your day, bring in

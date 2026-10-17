@@ -34,6 +34,8 @@ import { remindersToLines } from '../src/logic/folder/reminders';
 import { lockMethod } from '../src/logic/app/lock';
 import { Chip, Pressable, Screen, Text, ToastHost, toast, undoToast, useTheme, type ThemeChoice } from '../src/ui';
 import { haptic } from '../src/design/haptics';
+import { COLORWAYS, parseColorway } from '../src/design/colorway';
+import { CHARACTER } from '../src/design/palette';
 import { FONTS, TYPE } from '../src/design/type';
 import { RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
@@ -59,6 +61,7 @@ export default function Settings() {
   );
   const [nF, nB, nS, nSc, nO] = counts.split(',').map(Number);
   const theme = (kv['theme'] ?? 'system') as ThemeChoice;
+  const colorway = parseColorway(kv['colorway']);
   const text = parseTextPrefs(json(kv['text.v1']));
   const orb = parseOrbPrefs(json(kv[ORB_KEY]));
   const touches = parseTouchPrefs(kv['touches.v1']);
@@ -279,6 +282,37 @@ export default function Settings() {
                 </Pressable>
               </Row>
             ))}
+          </Group>
+        ) : null}
+
+        {show(S.colorwayTitle, S.settingsCopy.colorwaySearch) ? (
+          <Group title={S.colorwayTitle} help={colorway === 'original' ? S.colorwayHelpOriginal : S.colorwayHelp(S.colorways[colorway])}>
+            <Row first>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACE.xs }}>
+                {COLORWAYS.map((c) => {
+                  const on = c.id === colorway;
+                  return (
+                    <Pressable
+                      key={c.id}
+                      accessibilityLabel={S.colorways[c.id]}
+                      accessibilityState={{ selected: on }}
+                      haptic="select"
+                      onPress={() => store.setKv('colorway', c.id)}
+                      style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <View
+                        style={{
+                          width: 30, height: 30, borderRadius: 15, backgroundColor: c.seed ?? CHARACTER.budge,
+                          borderWidth: on ? 2.5 : 0.5, borderColor: on ? p.ink : p.line, alignItems: 'center', justifyContent: 'center',
+                        }}
+                      >
+                        {c.id === 'original' ? <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: CHARACTER.nudge }} /> : null}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </Row>
           </Group>
         ) : null}
 
