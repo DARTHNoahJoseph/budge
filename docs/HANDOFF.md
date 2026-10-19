@@ -77,13 +77,18 @@ that each do the thing — Tell Budge, catch a thought, make a Space, start from
 your calendar (`src/logic/board/starters.ts`, `src/board/StartCards.tsx`); each goes once done; "Hide these" for good
 (kv `starters.hidden`). Capture offers four starter templates until you save your own (`STARTER_TEMPLATES`).
 
-**Apple Developer account: expected the week of 2026-10-19** (founder). Plan: build Phase 7 with **EAS** once it's
+**Apple Developer account: active 2026-10-19** (founder). Plan: build Phase 7 with **EAS** once it's
 active (installs over the air, no 7-day re-install, and TestFlight from the same account). Until then, Phase 7's code
 can be prepared on a branch (and tried with Xcode on the Mac if wanted).
 
-### Phase 7 — the development build (prepared 2026-10-12, branch `phase-7`, **not merged until the first EAS build works**)
+**Shared Spaces (founder's idea, 2026-10-14):** spec in `docs/superpowers/specs/2026-10-14-shared-spaces.md` —
+share a Space with other people; everyone adds, edits, ticks and checks in. Needs the backend (Phase 8, after the
+development build). Four founder decisions listed in the spec (Supabase free tier OK?, roles, assigning points,
+group size).
 
-Founder OK'd the rule change and EAS (Apple Developer account expected the week of 2026-10-19). On `phase-7`:
+### Phase 7 — the development build (prepared 2026-10-12; Apple Developer account active 2026-10-19; branch `phase-7`, **not merged until the first EAS build works**)
+
+Founder OK'd the rule change and EAS (Apple Developer account **active 2026-10-19**). On `phase-7`:
 - **Needs the development build** (not in Expo Go): `expo-dev-client`, `expo-speech-recognition` (Tell Budge
   listens itself), `expo-widgets` (+ `@expo/ui`: the "Budge 2 — Next" widget — small, medium, Lock Screen — and the
   "BudgeNow" Live Activity), `expo-share-intent` (share sheet → Capture). All installed with

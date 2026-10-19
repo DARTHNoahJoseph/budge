@@ -6,7 +6,7 @@ extension (`expo-share-intent`). `eas.json` has the profiles. You only run the s
 
 ## Once (about 20 minutes)
 
-1. Join the Apple Developer Program (developer.apple.com → Account). Wait for the "active" email.
+1. ~~Join the Apple Developer Program~~ — done, active 2026-10-19.
 2. In `~/Documents/budge-2`:
    ```
    git fetch && git checkout phase-7 && npm ci
@@ -30,6 +30,22 @@ A new build is needed only when a native module or `app.json` plugin changes (I'
 ## Check it
 
 `docs/PHONE-CHECK-P7.md`. Then tell me, and `phase-7` merges to `main`.
+
+## TestFlight (after the phone check passes — optional, about 30 minutes the first time)
+
+TestFlight puts Budge 2 on your phone (and anyone you invite) like an App Store app, no dev server needed.
+
+1. In App Store Connect (appstoreconnect.apple.com) → Apps → **+** → New App: name "Budge 2", bundle ID
+   `com.darthnoahjoseph.budge2`, SKU `budge2`. (If the name is taken, pick another — the name on the phone stays
+   "Budge 2".)
+2. On the Mac:
+   ```
+   eas build --profile production --platform ios
+   eas submit --platform ios --latest
+   ```
+   `eas submit` asks to sign in to Apple and makes an App Store Connect API key itself — say yes.
+3. ~10–30 min later the build shows in App Store Connect → TestFlight. Install the **TestFlight** app on the iPhone;
+   you're an internal tester automatically. Add family/friends under TestFlight → Internal Testing (up to 100).
 
 ## Until then
 
