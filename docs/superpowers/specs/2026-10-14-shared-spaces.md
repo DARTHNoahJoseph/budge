@@ -40,8 +40,8 @@ anything — undo and offline still work), Q8 (calm — no pings for every chang
 
 ## Decisions for the founder — answered 2026-10-19
 
-1. **Supabase cost:** yes, Budge 2's own project on the free tier. (Blocked: the founder's account already has 2
-   active free projects — Budge's `budge-prod`/`budge-dev` — the free limit. See HANDOFF.)
+1. **Supabase cost:** yes, Budge 2's own project on the free tier. Created 2026-10-19: `budge-2`, ref `cjqqpokymxlrwvbjlllr`
+   (us-west-1); Budge's `budge-dev` paused to stay within the free limit.
 2. **Roles:** owner + editors only (everyone can edit). No view-only members for now.
 3. **Assigning points to a person:** **in the first version.** A point may carry `assigned_to` (a member); assigned
    points show on Today only for that person, unassigned on everyone's.
