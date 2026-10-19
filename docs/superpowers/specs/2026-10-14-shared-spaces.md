@@ -38,13 +38,14 @@ anything — undo and offline still work), Q8 (calm — no pings for every chang
 - **Security review** (CLAUDE.md: backend and security get a full independent review): RLS policies, invite codes,
   what leaves the phone, deleting an account deletes its data.
 
-## Decisions for the founder
+## Decisions for the founder — answered 2026-10-19
 
-1. **Supabase cost:** the free tier covers early testing (2 projects, 500 MB, 50k monthly users); Pro is $25/month
-   when there are real users. OK to create Budge 2's own project on the free tier?
-2. **Roles:** owner + editors only to start (everyone can edit), or add view-only members too?
-3. **Assigning points to a person** ("Sam — pick up the kids"): in the first version, or later?
-4. **Size:** small groups (family, a team of up to ~10) to start?
+1. **Supabase cost:** yes, Budge 2's own project on the free tier. (Blocked: the founder's account already has 2
+   active free projects — Budge's `budge-prod`/`budge-dev` — the free limit. See HANDOFF.)
+2. **Roles:** owner + editors only (everyone can edit). No view-only members for now.
+3. **Assigning points to a person:** **in the first version.** A point may carry `assigned_to` (a member); assigned
+   points show on Today only for that person, unassigned on everyone's.
+4. **Size:** small groups, **up to 10 members** per Space (enforced on the server).
 
 ## Order of work
 

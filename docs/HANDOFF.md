@@ -83,8 +83,9 @@ can be prepared on a branch (and tried with Xcode on the Mac if wanted).
 
 **Shared Spaces (founder's idea, 2026-10-14):** spec in `docs/superpowers/specs/2026-10-14-shared-spaces.md` —
 share a Space with other people; everyone adds, edits, ticks and checks in. Needs the backend (Phase 8, after the
-development build). Four founder decisions listed in the spec (Supabase free tier OK?, roles, assigning points,
-group size).
+development build). **Founder decided 2026-10-19:** own Supabase project on the free tier; owner + editors; assigning
+points to a person in the first version; up to 10 members. **Blocked:** the free plan allows 2 active projects and the
+founder's are both Budge's (`budge-prod`, `budge-dev`) — creating `budge-2` was refused; founder to choose.
 
 ### Phase 7 — the development build (prepared 2026-10-12; Apple Developer account active 2026-10-19; branch `phase-7`, **not merged until the first EAS build works**)
 
