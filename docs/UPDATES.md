@@ -25,6 +25,13 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-20
 
+- **Research: shared Spaces in team workflows** — `docs/research/reports/Shared spaces in team workflows.md`. How
+  shared Spaces can keep families, teams and companies on top of work together; 12 ranked things to build (owner
+  "Anyone" + "I'll take it", two update lanes, private "new since you looked", invite/leave rules, quiet hours…) and a
+  never-build list (per-person stats, read receipts, "last active", nag buttons). Next: a spec for you to approve.
+- **Spec updated** (`ecbe5a5`): "Completed" instead of "Mark done"; a Delete folder button at the bottom that needs a
+  double tap; Supabase change approved (founder) — it'll be applied as part of the build.
+
 - **Spec written, waiting on your approval: the folder page, Notes, and one urgency** —
   `docs/superpowers/specs/2026-10-20-folder-page-and-notes.md`. Page order: top row, urgency, Spaces, habit/task,
   title, schedule, Notes, icon. Dated notes (tap to show the time, tap to hide), checklist steps inside Notes, urgency
