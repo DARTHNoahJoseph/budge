@@ -88,12 +88,32 @@ points to a person in the first version; up to 10 members. **Budge 2's Supabase 
 `cjqqpokymxlrwvbjlllr`, us-west-1, free tier, created 2026-10-19 (empty). To make room, Budge's `budge-dev` was
 paused (founder approved; restore it from the Supabase dashboard if Budge needs it — that pauses nothing else, but
 two active free projects is the limit). Never touch `budge-prod`.
-**Phase 8 (branch `phase-8`, from `phase-7`):** the shared Spaces schema is **applied to `budge-2`** (2026-10-20,
-migration `shared_spaces`) after two independent security reviews (all Important findings fixed and tested).
-`npm run test:server` runs it on a local Postgres shaped like Supabase. Supabase's security advisor shows 3 expected
-WARNs (join_space, is_member, is_owner callable when signed in — by design: they only answer about yourself).
-Founder step still to do: Supabase dashboard → Authentication → Sign In / Providers → Apple → enable, Client IDs
-`com.darthnoahjoseph.budge2` (no secret needed for the native sign-in).
+### Phase 8 — shared Spaces (branch `phase-8`, from `phase-7`; in progress)
+
+**Server** (`supabase/migrations/`, both applied to `budge-2`): `shared_spaces` (2026-10-20) and
+`owner_reads_new_space`. Two independent security reviews, every Important finding fixed and tested.
+`npm run test:server` runs them on a local Postgres shaped like Supabase (as owner, editor, outsider, signed out; plus an
+overlapping-commit sync test). Supabase's security advisor: 3 expected WARNs (join_space, is_member, is_owner are
+callable when signed in — by design; they only answer about yourself). Note: the Supabase MCP `apply_migration` hangs on
+statements it counts as destructive (`drop …`) — use `alter …` where possible.
+
+**Phone** (all queued and saved in one transaction; private Spaces never leave the phone):
+- `src/data/schema.ts` migration 5: `outbox`, `assigned_to` on schedules/occurrences. `store.ts`: every action
+  (undo too) queues what it sends via the `outgoing` hook; `applyRemote` (not undoable, not sent back);
+  sync state in kv `sync.*` (never exported; reset by import / Delete everything).
+- `src/logic/sync/outgoing.ts` + `incoming.ts` (pure, tested): a folder's server home is its first shared Space;
+  your unsent edits win over a pull; tombstones; leaving removes the Space from your phone, stopping sharing keeps it.
+- `src/sync/engine.ts` (push then pull; two-phone tests against a fake server), `remote.ts` (supabase-js, Sign in with
+  Apple, session in the Keychain), `flows.ts`; `StoreProvider` runs sync on open, return, 1.5 s after an edit, every
+  minute. UI: Spaces → … → Share / Invite someone / Stop sharing / Leave; "Join a shared space" box; `budge2://join/<code>`.
+- **Not yet:** assigning a point to someone (data is there; picker + Today filter to build), "who added it" initials,
+  gathered Updates ("Sam added Groceries"), deleting your account in the app (Edge Function), handing a Space over,
+  quotas, live updates (private Broadcast). Phone check with two phones after the development build.
+- **Needs the development build:** Sign in with Apple (`expo-apple-authentication`; in Expo Go Apple's token is for
+  Expo Go, which Supabase rejects) — so sharing is tried on the dev build.
+
+**Founder steps for sharing** (once): Supabase dashboard → project `budge-2` → Authentication → Sign In / Providers →
+**Apple** → enable; Client IDs: `com.darthnoahjoseph.budge2`; save (no secret key needed for the in-app sign-in).
 
 ### Phase 7 — the development build (prepared 2026-10-12; Apple Developer account active 2026-10-19; branch `phase-7`, **not merged until the first EAS build works**)
 
