@@ -111,6 +111,13 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .day { font-size: 12px; font-weight: 600; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .06em; margin-top: 4px; }
 .notes { display: grid; gap: 6px; }
 .n { background: var(--ground); border-radius: 14px; padding: 10px 12px; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; display: grid; gap: 4px; }
+.n { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 14px;
+  background: var(--surface); box-shadow: 0 6px 20px var(--tab-shade), 0 0 0 1px var(--line); animation: roll .22s ease; font-weight: 600; font-size: 14px; }
+.askbtns { display: flex; gap: 6px; }
+.ask button { border: 0; border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+.askno { background: var(--ground); color: var(--ink-soft); }
+.askyes { background: var(--accent); color: #fff; }
 .n .row { display: flex; gap: 10px; align-items: flex-start; }
 .n .box { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--ink-faint); flex: none; margin-top: 1px; display: grid; place-items: center; color: #fff; font-size: 13px; }
 .n .box.on { background: var(--accent); border-color: var(--accent); }
@@ -175,6 +182,7 @@ const TABS = [
   { id: 'notes', label: 'Notes', icon: SVG('<path d="M6 3.5h9l4 4v13H6z"/><path d="M15 3.5v4h4M9 12h7M9 15.5h7M9 9h3"/>') },
 ];
 let cur = null, open = null, shownTs = null, stepMode = false, delArmed = null;
+let holdAsk = null; // the note whose "Make it a subtask?" is showing
 let calView = 'week', calAt = new Date('2026-10-20T12:00'); // the week or month on screen in the Schedule tab
 
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -280,10 +288,12 @@ function renderPanel() {
     order.forEach(([n, i]) => { const l = dayLabel(new Date(n.at)); if (!groups.length || groups[groups.length - 1].l !== l) groups.push({ l, items: [] }); groups[groups.length - 1].items.push([n, i]); });
     const ph = f.kind === 'habit' ? 'How did it go?' : f.kind === 'task' ? "What's next on this?" : 'Add a note…';
     html += section('notes', `
-      <form class="add" id="addForm"><span class="plus" aria-hidden="true">+</span><input id="noteInput" placeholder="${ph}" aria-label="Add a note: ${ph}" autocomplete="off" enterkeyhint="done"><button class="stepbtn" type="button" id="stepBtn" aria-pressed="${stepMode}">☐ Step</button></form>
+      <form class="add" id="addForm"><span class="plus" aria-hidden="true">+</span><input id="noteInput" placeholder="${ph}" aria-label="Add a note: ${ph}" autocomplete="off" enterkeyhint="done"><button class="stepbtn" type="button" id="stepBtn" aria-pressed="${stepMode}">☐ Subtask</button></form>
       <div class="notes">${groups.map((g) => `<div class="day" role="heading" aria-level="3">${g.l}</div>${g.items.map(([n, i]) => `
-        <button class="n" type="button" data-note="${i}" aria-label="${esc(n.t)}. ${timeLabel(new Date(n.at))}"><span class="row">${n.step ? `<span class="box ${n.done ? 'on' : ''}" data-tick="${i}">${n.done ? '✓' : ''}</span>` : ''}<span>${esc(n.t)}</span></span>${shownTs === i ? `<span class="ts">${timeLabel(new Date(n.at))}</span>` : ''}</button>`).join('')}`).join('') || '<p class="muted">No notes yet. The first one goes above.</p>'}</div>
-      <p class="hint">Tap a note to see when it was written; tap again to hide it.</p>`);
+        <button class="n" type="button" data-note="${i}" aria-label="${esc(n.t)}. ${timeLabel(new Date(n.at))}"><span class="row">${n.step ? `<span class="box ${n.done ? 'on' : ''}" data-tick="${i}">${n.done ? '✓' : ''}</span>` : ''}<span>${esc(n.t)}</span></span>${shownTs === i ? `<span class="ts">${timeLabel(new Date(n.at))}</span>` : ''}</button>${holdAsk === i ? `
+        <div class="ask" role="group" aria-label="${n.step ? 'Make it a note again?' : 'Make it a subtask?'}"><span>${n.step ? 'Make it a note again?' : 'Make it a subtask?'}</span>
+          <span class="askbtns"><button type="button" class="askno" data-askno>Cancel</button><button type="button" class="askyes" data-askyes="${i}">${n.step ? 'Make note' : 'Make subtask'}</button></span></div>` : ''}`).join('')}`).join('') || '<p class="muted">No notes yet. The first one goes above.</p>'}</div>
+      <p class="hint">Tap a note to see when it was written; tap again to hide it. Hold a note to make it a subtask.</p>`);
   }
   document.getElementById('panel').innerHTML = html;
 }
@@ -303,7 +313,9 @@ sheet.addEventListener('click', (e) => {
   const u = e.target.closest('[data-urg]'); if (u) { cur.urgency = cur.urgency === u.dataset.urg ? null : u.dataset.urg; render(); return; }
   const k = e.target.closest('[data-kind]'); if (k) { cur.kind = cur.kind === k.dataset.kind ? null : k.dataset.kind; render(); return; }
   const tick = e.target.closest('[data-tick]'); if (tick) { const n = cur.notes[+tick.dataset.tick]; n.done = !n.done; render(); return; }
-  const n = e.target.closest('[data-note]'); if (n) { const i = +n.dataset.note; shownTs = shownTs === i ? null : i; renderPanel(); return; }
+  if (e.target.closest('[data-askno]')) { holdAsk = null; renderPanel(); return; }
+  const yes = e.target.closest('[data-askyes]'); if (yes) { const nn = cur.notes[+yes.dataset.askyes]; nn.step = !nn.step; if (!nn.step) nn.done = false; holdAsk = null; renderPanel(); return; }
+  const n = e.target.closest('[data-note]'); if (n) { if (heldJustNow) { heldJustNow = false; return; } const i = +n.dataset.note; shownTs = shownTs === i ? null : i; renderPanel(); return; }
   if (e.target.id === 'stepBtn') { stepMode = !stepMode; e.target.setAttribute('aria-pressed', stepMode); return; }
   if (e.target.id === 'del') {
     if (delArmed) { clearTimeout(delArmed); delArmed = null; folders.splice(folders.indexOf(cur), 1); closeFolder(); return; }
@@ -317,6 +329,16 @@ sheet.addEventListener('submit', (e) => {
   cur.notes.push({ t, at, step: stepMode }); render();
   const again = document.getElementById('noteInput'); again && again.focus();
 });
+// Hold a note (about half a second) to ask "Make it a subtask?".
+let holdTimer = null, heldJustNow = false;
+sheet.addEventListener('pointerdown', (e) => {
+  const n = e.target.closest('[data-note]'); if (!n || e.target.closest('[data-tick]')) return;
+  heldJustNow = false; clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => { heldJustNow = true; holdAsk = +n.dataset.note; shownTs = null; if (navigator.vibrate) navigator.vibrate(10); renderPanel(); }, 500);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => sheet.addEventListener(ev, () => clearTimeout(holdTimer)));
+sheet.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-note]')) e.preventDefault(); });
+
 // Swipe down on the card's top to close it (the card follows the finger).
 (() => {
   const zone = document.getElementById('dragzone'); let y0 = null, dy = 0;
