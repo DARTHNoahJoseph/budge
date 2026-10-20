@@ -35,7 +35,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   (switches to "Your order", with "Newest first" to go back); Habit or task is now a button at the card's top right
   (two circling arrows = habit, a check = task). Tapping it fans the choices out like the orb (30 ms apart, no bounce);
   every folder starts at "not set". The folder button: Claude's artifact-chip tile widened to hold the folder's info — a soft shade of the urgency color
-  with a fine edge, the icon in the full color (folder, or habit/task once set), the title and latest note inside; the tabs stay neutral. The habit/task fan behaves like the orb's: icon and name, no
+  with a fine edge, shaped like a folder (a tab rises from its top left); inside, the title and latest note, plus the
+  habit/task icon in the full color once set; the tabs stay neutral. The habit/task fan behaves like the orb's: icon and name, no
   circles, a soft glow under the finger; tap to open, or press and slide onto a choice and let go.
   For your OK before the spec is updated.
 
