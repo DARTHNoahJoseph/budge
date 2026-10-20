@@ -76,6 +76,14 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE schedules ADD COLUMN assigned_to TEXT;
   ALTER TABLE occurrences ADD COLUMN assigned_to TEXT;
   `,
+  // 6 — Budge 1's character color was its urgency. Folders imported from Budge 1 before the import set it (id `b1:…`,
+  // no urgency yet, one of the five character colors — CHARACTER in src/design/palette.ts) get it: Nudge 1 … Judge 5.
+  // Urgency someone set, and folders made in Budge 2, are left as they are. Only fills a column, so exports still import.
+  `
+  UPDATE folders SET gravity = CASE upper(color)
+    WHEN '#C9962E' THEN 1 WHEN '#3FAE58' THEN 2 WHEN '#1E8F76' THEN 3 WHEN '#1FA6C9' THEN 4 WHEN '#C9453A' THEN 5 END
+  WHERE id LIKE 'b1:%' AND gravity IS NULL AND upper(color) IN ('#C9962E', '#3FAE58', '#1E8F76', '#1FA6C9', '#C9453A');
+  `,
 ];
 
 export const LATEST = MIGRATIONS.length;

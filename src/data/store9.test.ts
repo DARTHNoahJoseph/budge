@@ -110,7 +110,7 @@ test('a version-4 phone migrates to 5 keeping everything; points can carry who t
   db.run("insert into folders (id, title, created_at, touched_at) values ('f1', 'Kept', 1, 1)");
   db.run("insert into schedules (id, folder_id, recur) values ('s1', 'f1', 'weekly')");
   const s = createStore(db);
-  assert.equal(LATEST, 5);
+  assert.ok(LATEST >= 5);
   assert.equal(s.getState().folders.f1.title, 'Kept');
   db.run("update schedules set assigned_to = 'u1' where id = 's1'");
   assert.equal(db.get<{ a: string }>("select assigned_to as a from schedules where id = 's1'")!.a, 'u1');
