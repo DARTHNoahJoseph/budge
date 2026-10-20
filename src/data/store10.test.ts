@@ -270,3 +270,19 @@ test('budge1Imported reads bad JSON as empty', () => {
   s.setKv('import.budge1.ids', 'not json');
   assert.equal(s.budge1Imported().size, 0);
 });
+
+test('an import step rebased by the server\'s change still undoes its kv after a relaunch', () => {
+  const file = tempDb();
+  const s = createStore(openNodeSql(file));
+  assert.ok(s.importBudge1(planFor(s, smallBoard())));
+  // The server removes one of the imported rows: the import's undo step is rebased and written again.
+  assert.ok(s.applyRemote([{ table: 'blocks', key: 'b1:i1:n1', row: null }]));
+  assert.equal(s.undoLabel(), 'Import from Budge 1');
+  const again = createStore(openNodeSql(file));
+  assert.deepEqual([...again.budge1Imported()], ['i1']);
+  assert.equal(again.undo(), 'Import from Budge 1');
+  const st = again.getState();
+  assert.deepEqual([Object.keys(st.folders), Object.keys(st.blocks), Object.keys(st.spaces)], [[], [], []]);
+  assert.equal('import.budge1.ids' in st.kv, false);
+  assert.equal(again.budge1Imported().size, 0);
+});
