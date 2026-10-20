@@ -36,6 +36,14 @@ const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+/** Budge 1 colors a thing by character name ('hudge'); here a color is a hex. Unknown → null. */
+const colorOf = (v: unknown): string | null => {
+  const s = str(v)?.trim();
+  if (!s) return null;
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s;
+  const k = s.toLowerCase();
+  return k in CHARACTER ? CHARACTER[k as keyof typeof CHARACTER] : null;
+};
 const ms = (v: unknown): number | null => {
   const t = typeof v === 'string' ? Date.parse(v) : NaN;
   return Number.isFinite(t) ? t : null;
@@ -160,7 +168,7 @@ export function planBudge1(input: PlanInput): Plan {
     const position = last === null ? STEP : last + STEP;
     last = position;
     const id = freeId.get(sid)!;
-    rows.push({ table: 'spaces', row: { id, name: taken ? S.budge1.spaceFromBudge1(name) : name, color: str(board.spaces[sid].color) ?? CHARACTER.budge, position, symbol: null } });
+    rows.push({ table: 'spaces', row: { id, name: taken ? S.budge1.spaceFromBudge1(name) : name, color: colorOf(board.spaces[sid].color) ?? CHARACTER.budge, position, symbol: null } });
     target.set(sid, id);
     summary.spacesMade += 1;
   }
@@ -175,7 +183,7 @@ export function planBudge1(input: PlanInput): Plan {
     rows.push({
       table: 'folders',
       row: {
-        id: fid, title, color: str(idea.color), symbol: null, gravity: null, pinned: 0, pin_order: null,
+        id: fid, title, color: colorOf(idea.color), symbol: null, gravity: null, pinned: 0, pin_order: null,
         created_at: created ?? updated ?? now, touched_at: updated ?? created ?? now,
         completed_at: done ? (ms(idea.completedAt) ?? updated ?? now) : null, deleted_at: null,
       },

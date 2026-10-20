@@ -4,6 +4,7 @@ import { planBudge1, type Plan, type PlanInput } from './plan';
 import type { B1Board, B1Idea, B1Schedule } from './read';
 import type { Row, Table } from '../../data/rows';
 import { S } from '../../strings';
+import { CHARACTER } from '../../design/palette';
 
 const NOW = Date.parse('2026-10-20T12:00:00.000Z');
 
@@ -261,6 +262,19 @@ test('spaces: never a shared space', () => {
   assert.deepEqual(rowsOf(p, 'folder_spaces'), [{ folder_id: 'b1:i1', space_id: 'b1s:s1' }]);
   assert.equal(p.summary.spacesMade, 1);
   assert.equal(p.summary.spacesMatched, 0);
+});
+
+test('colors: Budge 1 stores a character name; it becomes that character’s color here', () => {
+  const p = planBudge1(input(board(
+    { i1: { color: 'hudge', spaces: ['s1'] }, i2: { color: 'JUDGE' }, i3: { color: 'purple' }, i4: { color: '#ABCDEF' }, i5: { color: 'red; x' } },
+    { spaces: { s1: { name: 'Art', color: 'mudge' } } },
+  )));
+  assert.equal(folder(p, 'b1:i1')?.color, CHARACTER.hudge);
+  assert.equal(folder(p, 'b1:i2')?.color, CHARACTER.judge);
+  assert.equal(folder(p, 'b1:i3')?.color, null, 'an unknown name is no color');
+  assert.equal(folder(p, 'b1:i4')?.color, '#ABCDEF', 'a hex color is kept');
+  assert.equal(folder(p, 'b1:i5')?.color, null);
+  assert.equal(rowsOf(p, 'spaces')[0].color, CHARACTER.mudge);
 });
 
 // A newer export of a board already imported: one more idea in the same Budge 1 space.
