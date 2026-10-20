@@ -65,11 +65,9 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 /* Depth: with a tab open, its page lies over the other tabs, so they sit slightly in shadow. */
 .rail.has-open .tab:not([aria-selected="true"]) { box-shadow: inset -10px 0 12px -8px var(--tab-shade); background: color-mix(in srgb, var(--sunken) 88%, var(--ink) 12%); }
 .tab[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--tabc, var(--accent)), -2px 2px 10px var(--tab-shade); }
-/* Shades of the folder's color: each tab a little deeper than the one above, like colored dividers.
-   --fc is the folder's urgency color (the accent when it has none); --shade steps by tab. */
+/* The tabs take the folder's urgency: its color, in a shade as deep as the urgency is high
+   (Nudge the lightest … Judge the deepest). --fc is the urgency color, --shade its depth. */
 .rail .tab { background: color-mix(in srgb, var(--fc) var(--shade), var(--sunken)); color: color-mix(in srgb, var(--fc) 70%, var(--ink)); }
-.rail .tab:nth-child(1) { --shade: 14%; } .rail .tab:nth-child(2) { --shade: 22%; }
-.rail .tab:nth-child(3) { --shade: 30%; } .rail .tab:nth-child(4) { --shade: 38%; }
 .rail.has-open .tab:not([aria-selected="true"]) { background: color-mix(in srgb, color-mix(in srgb, var(--fc) var(--shade), var(--sunken)) 86%, var(--ink) 14%); }
 .rail .tab[aria-selected="true"] { --tabc: var(--fc); background: var(--surface); color: var(--fc); }
 @media (prefers-reduced-motion: reduce) { .tab, .tab svg { transition-duration: .2s; } }
@@ -268,7 +266,9 @@ function renderRail() {
     rail.innerHTML = TABS.map((t) => `<button class="tab" role="tab" type="button" data-tab="${t.id}">${t.icon}<span class="dot" hidden></span></button>`).join('');
   }
   rail.classList.toggle('has-open', !!open);
-  rail.style.setProperty('--fc', cur.urgency ? cssVar(cur.urgency) : 'var(--accent)');
+  rail.style.setProperty('--fc', cur.urgency ? cssVar(cur.urgency) : 'var(--ink-faint)');
+  // How deep the shade is follows the urgency: Nudge 12% … Judge 44%; none set: a faint grey.
+  rail.style.setProperty('--shade', `${cur.urgency ? 12 + 8 * URG.findIndex((u) => u.k === cur.urgency) : 10}%`);
   rail.querySelectorAll('.tab').forEach((b) => {
     const t = TABS.find((x) => x.id === b.dataset.tab);
     b.setAttribute('aria-selected', String(open === t.id));
