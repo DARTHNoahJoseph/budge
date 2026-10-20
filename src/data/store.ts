@@ -85,7 +85,10 @@ export interface Store {
   getState(): State;
   subscribe(cb: () => void): () => void;
   isReadOnly(): boolean;
-  /** opts.kv: settings written in the same transaction; its undo step puts back what they were (a key that wasn't there goes). */
+  /**
+   * opts.kv: settings written in the same transaction; its undo step puts back what they were (a key that wasn't there goes).
+   * For this phone's own keys only (never sync state); an undo step carrying kv is expected to contain only inserts.
+   */
   mutate(
     label: string,
     fn: (tx: Tx, state: State) => void,
@@ -165,7 +168,11 @@ export interface Store {
   exportAll(): { app: 'budge-2'; version: number; exportedAt: string; tables: Record<string, Row[]> };
   /** Replaces everything with an export from Budge 2 (this version or older). All or nothing; clears undo. */
   importAll(file: unknown): { ok: true } | { ok: false; reason: string };
-  /** Adds a Budge 1 plan's rows as one undo step (the imported-ids setting goes with it). False, nothing changed, if there are no rows or the write didn't hold. */
+  /**
+   * Adds a Budge 1 plan's rows as one undo step (the imported-ids setting goes with it). Insert-only: false, nothing
+   * changed, if any row is already here (it never overwrites — or sends — anything), if there are no rows, or if the
+   * write didn't hold.
+   */
   importBudge1(plan: Plan): boolean;
   /** Budge 1 idea ids already imported ("daylogs" once the board log is in). */
   budge1Imported(): Set<string>;
@@ -1085,7 +1092,7 @@ export function createStore(
     },
 
     importBudge1(plan) {
-      if (!plan.rows.length) return false;
+      if (!plan.rows.length || plan.rows.some((r) => tables[r.table].has(rowKey(r.table, r.row)))) return false;
       return store.mutate(
         'Import from Budge 1',
         (tx) => { for (const r of plan.rows) tx.put(r.table, r.row); },

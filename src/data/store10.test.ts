@@ -97,12 +97,12 @@ import type { B1Board } from '../logic/budge1/read';
 import { syncHook } from '../sync/engine';
 
 const NOW = Date.parse('2026-10-20T12:00:00.000Z');
-const planFor = (s: ReturnType<typeof createStore>, board: B1Board): Plan => {
+const planFor = (s: ReturnType<typeof createStore>, board: B1Board, shared: ReadonlySet<string> = new Set()): Plan => {
   const st = s.getState();
   return planBudge1({
     board, today: '2026-10-20', now: NOW,
     spaces: Object.values(st.spaces).map((x) => ({ id: x.id, name: x.name, position: x.position })),
-    shared: new Set(), imported: s.budge1Imported(), existing: new Set(Object.keys(st.folders)),
+    shared, imported: s.budge1Imported(), existing: new Set(Object.keys(st.folders)),
   });
 };
 const smallBoard = (): B1Board => ({
@@ -185,6 +185,60 @@ test('nothing imported is queued for the server', () => {
   s.donePushes(Number.MAX_SAFE_INTEGER);
   assert.ok(s.importBudge1(planFor(s, smallBoard())));
   assert.deepEqual(s.pendingPushes(100), []);
+  // Control: the hook is live — the same folder put into the shared space is queued.
+  assert.ok(s.addToSpace(['b1:i1'], home.id));
+  assert.ok(s.pendingPushes(100).length > 0);
+});
+
+// A newer export of the same board: one more idea in the same Budge 1 space.
+const newerBoard = (): B1Board => {
+  const b = smallBoard();
+  b.ideas.i2 = { title: 'Swim', spaces: ['sp1'] };
+  return b;
+};
+
+test('re-import after the imported space was renamed adds to it and leaves it as it is', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  assert.ok(s.importBudge1(planFor(s, smallBoard())));
+  const sp = s.getState().spaces['b1s:sp1'];
+  assert.ok(s.mutate('rename', (tx) => tx.put('spaces', { id: sp.id, name: 'Gym', color: '#123456', position: sp.position, symbol: null })));
+  assert.ok(s.importBudge1(planFor(s, newerBoard())));
+  const st = s.getState();
+  assert.deepEqual([st.spaces['b1s:sp1'].name, st.spaces['b1s:sp1'].color, st.spaces['b1s:sp1'].position], ['Gym', '#123456', sp.position]);
+  assert.deepEqual(Object.keys(st.spaces), ['b1s:sp1']);
+  assert.deepEqual(st.folderSpaces['b1:i2'], ['b1s:sp1']);
+});
+
+test('re-import after the imported space was shared never touches it and queues nothing', () => {
+  const shared = new Map<string, string>();
+  const s = createStore(openNodeSql(':memory:'), { outgoing: syncHook(() => shared) });
+  assert.ok(s.importBudge1(planFor(s, smallBoard())));
+  shared.set('b1s:sp1', 'srv-1');
+  s.donePushes(Number.MAX_SAFE_INTEGER);
+  const before = s.getState().spaces['b1s:sp1'];
+  assert.ok(s.importBudge1(planFor(s, newerBoard(), new Set(shared.keys()))));
+  const st = s.getState();
+  assert.deepEqual(st.spaces['b1s:sp1'], before);
+  assert.deepEqual(st.folderSpaces['b1:i2'], ['b1s:sp1~2']);
+  assert.equal(st.spaces['b1s:sp1~2'].name, 'Fitness (Budge 1)');
+  assert.deepEqual(s.pendingPushes(100), []);
+  // Control: a normal edit into that shared space is queued.
+  assert.ok(s.addToSpace(['b1:i2'], 'b1s:sp1'));
+  assert.ok(s.pendingPushes(100).some((p) => p.spaceId === 'b1s:sp1' && p.id === 'b1:i2'));
+});
+
+test('importBudge1 only inserts: a plan with a row already here changes nothing', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const sp = s.createSpace('Fitness', '#111111')!;
+  const label = s.undoLabel();
+  const p = planFor(s, newerBoard());
+  p.rows.push({ table: 'spaces', row: { id: sp.id, name: 'Overwritten', color: '#000000', position: 1, symbol: null } });
+  assert.equal(s.importBudge1(p), false);
+  const st = s.getState();
+  assert.equal(st.spaces[sp.id].name, 'Fitness');
+  assert.deepEqual(Object.keys(st.folders), []);
+  assert.equal(s.budge1Imported().size, 0);
+  assert.equal(s.undoLabel(), label);
 });
 
 test('a failed write changes nothing', () => {

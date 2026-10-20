@@ -250,6 +250,38 @@ test('spaces: never a shared space', () => {
   assert.equal(p.summary.spacesMatched, 0);
 });
 
+// A newer export of a board already imported: one more idea in the same Budge 1 space.
+const newer = () => board({ i1: { title: 'Run', spaces: ['sp1'] }, i2: { title: 'Swim', spaces: ['sp1'] } }, { spaces: { sp1: { name: 'Fitness', color: '#00ff00' } } });
+
+test('spaces: re-import uses the space it made before, even renamed, and leaves it as it is', () => {
+  const p = planBudge1(input(newer(), {
+    spaces: [{ id: 'b1s:sp1', name: 'Gym', position: 1024 }], imported: new Set(['i1']), existing: new Set(['b1:i1']),
+  }));
+  assert.deepEqual(rowsOf(p, 'spaces'), []);
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), [{ folder_id: 'b1:i2', space_id: 'b1s:sp1' }]);
+  assert.equal(p.summary.spacesMatched, 1);
+  assert.equal(p.summary.spacesMade, 0);
+});
+
+test('spaces: re-import after the space it made was shared makes a fresh one with a new id', () => {
+  const p = planBudge1(input(newer(), {
+    spaces: [{ id: 'b1s:sp1', name: 'Fitness', position: 1024 }], shared: new Set(['b1s:sp1']), imported: new Set(['i1']), existing: new Set(['b1:i1']),
+  }));
+  assert.deepEqual(rowsOf(p, 'spaces'), [{ id: 'b1s:sp1~2', name: 'Fitness (Budge 1)', color: '#00ff00', position: 2048, symbol: null }]);
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), [{ folder_id: 'b1:i2', space_id: 'b1s:sp1~2' }]);
+  assert.equal(p.summary.spacesMade, 1);
+  assert.equal(p.rows.some((r) => r.row.id === 'b1s:sp1' || r.row.space_id === 'b1s:sp1'), false);
+});
+
+test('spaces: the fresh id skips ids already taken by shared spaces, and reuses an unshared one', () => {
+  const taken = [{ id: 'b1s:sp1', name: 'Gym', position: 1024 }, { id: 'b1s:sp1~2', name: 'Pool', position: 2048 }];
+  const fresh = planBudge1(input(newer(), { spaces: taken, shared: new Set(['b1s:sp1', 'b1s:sp1~2']), imported: new Set(['i1']) }));
+  assert.deepEqual(rowsOf(fresh, 'spaces').map((s) => [s.id, s.name]), [['b1s:sp1~3', 'Fitness']]);
+  const reuse = planBudge1(input(newer(), { spaces: taken, shared: new Set(['b1s:sp1']), imported: new Set(['i1']) }));
+  assert.deepEqual(rowsOf(reuse, 'spaces'), []);
+  assert.deepEqual(rowsOf(reuse, 'folder_spaces'), [{ folder_id: 'b1:i2', space_id: 'b1s:sp1~2' }]);
+});
+
 test('spaces: no match makes new spaces after Budge 2’s, in Budge 1 order', () => {
   const p = planBudge1(input(board(
     { i1: { spaces: ['a', 'b'] }, i2: { spaces: ['c'] } },

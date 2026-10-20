@@ -116,7 +116,8 @@ export function planBudge1(input: PlanInput): Plan {
     } else ideas.push([id, idea]);
   }
 
-  // Spaces: a Budge 1 space (with a name) used by an incoming idea → an unshared Budge 2 space of that name, else a new one.
+  // Spaces: a Budge 1 space (with a name) used by an incoming idea → the unshared space an earlier import made for it,
+  // else an unshared Budge 2 space of that name, else a new one.
   const spaceName = (sid: unknown): string | null => {
     const sp = typeof sid === 'string' && Object.prototype.hasOwnProperty.call(board.spaces, sid) ? board.spaces[sid] : null;
     const name = sp ? str(sp.name)?.trim() : null;
@@ -128,14 +129,22 @@ export function planBudge1(input: PlanInput): Plan {
   }
   const target = new Map<string, string>(); // Budge 1 space id → Budge 2 space id
   const toMake: string[] = [];
+  const freeId = new Map<string, string>(); // Budge 1 space id → the id a new space for it gets
+  const have = new Set(input.spaces.map((s) => s.id));
   for (const sid of used) {
+    // The space an earlier import made (`b1s:<sid>`, or `~2`, `~3`… after that one was shared), even if renamed since;
+    // a shared one is passed over, never written to.
+    let id = `b1s:${sid}`;
+    for (let n = 2; have.has(id) && shared.has(id); n++) id = `b1s:${sid}~${n}`;
     const name = fold(spaceName(sid)!);
-    const same = input.spaces.filter((s) => fold(s.name) === name);
-    const open = same.find((s) => !shared.has(s.id));
+    const open = have.has(id) ? id : input.spaces.find((s) => fold(s.name) === name && !shared.has(s.id))?.id;
     if (open) {
-      target.set(sid, open.id);
+      target.set(sid, open);
       summary.spacesMatched += 1;
-    } else toMake.push(sid);
+    } else {
+      toMake.push(sid);
+      freeId.set(sid, id);
+    }
   }
   const order = (sid: string) => {
     const o = board.spaces[sid].order;
@@ -148,7 +157,7 @@ export function planBudge1(input: PlanInput): Plan {
     const taken = input.spaces.some((s) => fold(s.name) === fold(name)); // only by shared spaces, or it would have matched
     const position = last === null ? STEP : last + STEP;
     last = position;
-    const id = `b1s:${sid}`;
+    const id = freeId.get(sid)!;
     rows.push({ table: 'spaces', row: { id, name: taken ? S.budge1.spaceFromBudge1(name) : name, color: str(board.spaces[sid].color) ?? CHARACTER.budge, position, symbol: null } });
     target.set(sid, id);
     summary.spacesMade += 1;
