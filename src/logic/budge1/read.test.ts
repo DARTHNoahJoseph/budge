@@ -51,3 +51,17 @@ test('a minimal valid file reads, with spaces defaulting to empty', () => {
     assert.deepEqual(r.board.daylogs, { '2026-10-01': { text: 'hi' } });
   }
 });
+
+test('a non-object day log or space entry is dropped, not fatal; a non-object idea is still damaged', () => {
+  const r = readBudge1(file({}, {
+    ideas: { a: { title: 'Gym' } },
+    daylogs: { '2026-10-01': { text: 'hi' }, '2026-10-02': 'oops', '2026-10-03': null, '2026-10-04': [] },
+    spaces: { s1: { name: 'Fitness' }, s2: 7, s3: null },
+  }));
+  assert.ok(r.ok);
+  if (r.ok) {
+    assert.deepEqual(r.board.daylogs, { '2026-10-01': { text: 'hi' } });
+    assert.deepEqual(r.board.spaces, { s1: { name: 'Fitness' } });
+  }
+  fails(file({}, { ideas: { a: { title: 'Gym' }, b: 'x' } }), S.budge1.damaged);
+});

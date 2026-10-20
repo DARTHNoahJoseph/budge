@@ -121,8 +121,8 @@ export function planBudge1(input: PlanInput): Plan {
   // Spaces: a Budge 1 space (with a name) used by an incoming idea → the unshared space an earlier import made for it,
   // else an unshared Budge 2 space of that name, else a new one.
   const spaceName = (sid: unknown): string | null => {
-    const sp = typeof sid === 'string' && Object.prototype.hasOwnProperty.call(board.spaces, sid) ? board.spaces[sid] : null;
-    const name = sp ? str(sp.name)?.trim() : null;
+    const sp: unknown = typeof sid === 'string' && Object.prototype.hasOwnProperty.call(board.spaces, sid) ? board.spaces[sid] : null;
+    const name = isObj(sp) ? str(sp.name)?.trim() : null;
     return name ? name : null;
   };
   const used = new Set<string>();
@@ -238,8 +238,8 @@ export function planBudge1(input: PlanInput): Plan {
   // The board's daily log: one folder, Home only.
   const LOG_FOLDER = `b1:${DAYLOGS}`;
   if (!imported.has(DAYLOGS) && !existing.has(LOG_FOLDER)) {
-    const days = Object.entries(board.daylogs)
-      .map(([date, e]) => ({ date: ymd(date), text: str(e.text)?.trim() ?? '' }))
+    const days = Object.entries(board.daylogs as Record<string, unknown>)
+      .map(([date, e]) => ({ date: ymd(date), text: (isObj(e) ? str(e.text)?.trim() : null) ?? '' }))
       .filter((e): e is { date: [number, number, number]; text: string } => !!e.date && !!e.text)
       .sort((a, b) => cmp(key(...a.date), key(...b.date)));
     if (days.length) {

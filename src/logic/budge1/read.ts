@@ -17,6 +17,8 @@ export type ReadResult = { ok: true; board: B1Board } | { ok: false; message: st
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const allObjects = (v: Obj) => Object.values(v).every(isObj);
+/** Only the entries that are objects (a stray day log or space entry is dropped; ideas stay strict). */
+const objectsOnly = (v: Obj): Record<string, Obj> => Object.fromEntries(Object.entries(v).filter(([, e]) => isObj(e))) as Record<string, Obj>;
 const fail = (message: string): ReadResult => ({ ok: false, message });
 
 export function readBudge1(text: string): ReadResult {
@@ -38,6 +40,6 @@ export function readBudge1(text: string): ReadResult {
   const { ideas, daylogs } = board;
   const spaces = board.spaces === undefined ? {} : board.spaces;
   if (!isObj(ideas) || !isObj(daylogs) || !isObj(spaces)) return fail(S.budge1.damaged);
-  if (!allObjects(ideas) || !allObjects(daylogs) || !allObjects(spaces)) return fail(S.budge1.damaged);
-  return { ok: true, board: { ideas: ideas as B1Board['ideas'], daylogs: daylogs as B1Board['daylogs'], spaces: spaces as B1Board['spaces'] } };
+  if (!allObjects(ideas)) return fail(S.budge1.damaged);
+  return { ok: true, board: { ideas: ideas as B1Board['ideas'], daylogs: objectsOnly(daylogs), spaces: objectsOnly(spaces) } };
 }

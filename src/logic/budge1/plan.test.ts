@@ -220,6 +220,16 @@ test('board daily log', () => {
   assert.equal(again.summary.logFolder, false);
 });
 
+test('non-object day log and space entries are ignored', () => {
+  const b = board({ i1: { spaces: ['bad', 'ok', 'odd'] } }, {
+    daylogs: { '2026-10-01': 'x', '2026-10-02': { text: 'two' }, '2026-10-03': null },
+    spaces: { bad: null, ok: { name: 'Gym' }, odd: 5 },
+  } as unknown as Partial<B1Board>);
+  const p = planBudge1(input(b));
+  assert.deepEqual(blocksOf(p, 'b1:daylogs').map((r) => r.id), ['b1:daylogs:2026-10-02']);
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), [{ folder_id: 'b1:i1', space_id: 'b1s:ok' }]);
+});
+
 test('no board daily log folder when there are no days', () => {
   const p = planBudge1(input(board({}, { daylogs: { '2026-10-01': { text: '' } } })));
   assert.deepEqual(p.rows, []);
