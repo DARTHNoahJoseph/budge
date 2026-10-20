@@ -84,7 +84,12 @@ export interface Store {
   getState(): State;
   subscribe(cb: () => void): () => void;
   isReadOnly(): boolean;
-  mutate(label: string, fn: (tx: Tx, state: State) => void, opts?: { coalesce?: string; also?: () => void; next?: (s: State) => State; record?: boolean }): boolean;
+  /** opts.kv: settings written in the same transaction; its undo step puts back what they were (a key that wasn't there goes). */
+  mutate(
+    label: string,
+    fn: (tx: Tx, state: State) => void,
+    opts?: { coalesce?: string; also?: () => void; next?: (s: State) => State; record?: boolean; kv?: Record<string, string> },
+  ): boolean;
   /**
    * Undoes the newest action; returns its label, or null if there's nothing to undo (or it couldn't be written).
    * With a mark (from undoMark right after an action), it only undoes if that action is still the newest — a
@@ -210,7 +215,21 @@ function sameRow(a: Row | null, b: Row | null): boolean {
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
 }
 
-type Entry = { seq: number; label: string; snaps: Snapshot[]; coalesce?: string; at: number };
+/** A kv key's value before an undoable change (null: it wasn't there). */
+type KvSnap = { key: string; before: string | null };
+type Entry = { seq: number; label: string; snaps: Snapshot[]; coalesce?: string; at: number; kv?: KvSnap[] };
+/** An undo entry as the undo table stores it (older rows have no kv). */
+const entryOp = (e: Omit<Entry, 'seq'>): string =>
+  JSON.stringify({ label: e.label, snaps: e.snaps, coalesce: e.coalesce, at: e.at, ...(e.kv?.length ? { kv: e.kv } : {}) });
+/** kv with these keys set (null: removed). */
+function withKv(kv: Record<string, string>, set: KvSnap[]): Record<string, string> {
+  const out = { ...kv };
+  for (const { key, before } of set) {
+    if (before === null) delete out[key];
+    else out[key] = before;
+  }
+  return out;
+}
 type Tables = Record<Table, Map<string, Row>>;
 
 /** The phone's rows at one moment, as shared-Space sync reads them. */
@@ -519,20 +538,31 @@ export function createStore(
     }
   }
 
-  function record(label: string, snaps: Snapshot[], coalesce?: string): () => void {
+  function writeKv(key: string, value: string | null): void {
+    if (value === null) db.run('delete from kv where key = ?', [key]);
+    else db.run('insert into kv (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', [key, value]);
+  }
+
+  function record(label: string, snaps: Snapshot[], coalesce?: string, kv: KvSnap[] = []): () => void {
     // Runs inside the transaction: add (or extend) the undo entry.
     return () => {
       const top = undoStack[undoStack.length - 1];
       const t = now();
       if (coalesce && top && top.coalesce === coalesce && t - top.at < COALESCE_MS) {
         const have = new Set(top.snaps.map((s) => `${s.table}\u0001${s.key}`));
-        const merged = { ...top, at: t, snaps: [...top.snaps, ...snaps.filter((s) => !have.has(`${s.table}\u0001${s.key}`))] };
-        db.run('update undo set op = ? where seq = ?', [JSON.stringify({ label, snaps: merged.snaps, coalesce, at: t }), top.seq]);
+        const haveKv = new Set((top.kv ?? []).map((k) => k.key));
+        const mergedKv = [...(top.kv ?? []), ...kv.filter((k) => !haveKv.has(k.key))];
+        const merged: Entry = {
+          ...top, at: t,
+          snaps: [...top.snaps, ...snaps.filter((s) => !have.has(`${s.table}\u0001${s.key}`))],
+          ...(mergedKv.length ? { kv: mergedKv } : {}),
+        };
+        db.run('update undo set op = ? where seq = ?', [entryOp({ ...merged, label, coalesce }), top.seq]);
         pending = () => (undoStack[undoStack.length - 1] = merged);
         return;
       }
-      const entry = { label, snaps, coalesce, at: t };
-      db.run('insert into undo (op) values (?)', [JSON.stringify(entry)]);
+      const entry = { label, snaps, coalesce, at: t, ...(kv.length ? { kv } : {}) };
+      db.run('insert into undo (op) values (?)', [entryOp(entry)]);
       const seq = db.get<{ seq: number }>('select last_insert_rowid() as seq')!.seq;
       db.run('delete from undo where seq not in (select seq from undo order by seq desc limit ?)', [UNDO_LIMIT]);
       pending = () => {
@@ -569,15 +599,24 @@ export function createStore(
         opts.onError?.(e instanceof Error ? e : new Error(String(e)));
         return false;
       }
-      if (!changes.length && !o.also) return true;
+      const kvSet = Object.entries(o.kv ?? {});
+      if (!changes.length && !o.also && !kvSet.length) return true;
+      const kvBefore: KvSnap[] = kvSet.map(([key]) => ({ key, before: state.kv[key] ?? null }));
+      const next = kvSet.length
+        ? (s: State) => {
+            const shown = { ...s, kv: { ...s.kv, ...o.kv } };
+            return o.next ? o.next(shown) : shown;
+          }
+        : o.next;
       pending = null;
       const snaps = apply(
         changes,
         (taken) => {
-          if (taken.length && o.record !== false) record(label, taken, o.coalesce)();
+          for (const [k, v] of kvSet) writeKv(k, v);
+          if ((taken.length || kvBefore.length) && o.record !== false) record(label, taken, o.coalesce, kvBefore)();
           o.also?.();
         },
-        o.next,
+        next,
       );
       if (!snaps) {
         pending = null;
@@ -594,9 +633,14 @@ export function createStore(
       const top = undoStack[undoStack.length - 1];
       if (!top) return null;
       if (mark !== undefined && mark !== top.seq) return null;
+      const kv = top.kv ?? [];
       const ok = apply(
         top.snaps.map((s) => ({ table: s.table, key: s.key, row: s.before })),
-        () => db.run('delete from undo where seq = ?', [top.seq]),
+        () => {
+          for (const k of kv) writeKv(k.key, k.before);
+          db.run('delete from undo where seq = ?', [top.seq]);
+        },
+        kv.length ? (s) => ({ ...s, kv: withKv(s.kv, kv) }) : undefined,
       );
       if (!ok) return null;
       undoStack.pop();
@@ -693,7 +737,8 @@ export function createStore(
       for (const e of undoStack) for (const sn of e.snaps) if (sn.before?.folder_id === id) own(sn.table, sn.key);
       const mine = (sn: Snapshot) =>
         owned.has(`${sn.table}\u0001${sn.key}`) || (sn.table === 'folder_spaces' && sn.key.startsWith(`${id}\u0000`));
-      const drop = undoStack.filter((e) => e.snaps.every(mine));
+      // (A step that also changed settings stays: its undo still has those to put back.)
+      const drop = undoStack.filter((e) => !e.kv?.length && e.snaps.every(mine));
       store.mutate('Discarded', (tx, st) => removeFolder(tx, st, id), {
         record: false,
         also: () => drop.forEach((e) => db.run('delete from undo where seq = ?', [e.seq])),
@@ -980,7 +1025,7 @@ export function createStore(
       const ok = apply(real, () => {
         for (const [k, v] of Object.entries(newKv)) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
         for (const e of rebased) {
-          if (e.snaps.length) db.run('update undo set op = ? where seq = ?', [JSON.stringify({ label: e.label, snaps: e.snaps, coalesce: e.coalesce, at: e.at }), e.seq]);
+          if (e.snaps.length) db.run('update undo set op = ? where seq = ?', [entryOp(e), e.seq]);
           else db.run('delete from undo where seq = ?', [e.seq]);
         }
         for (const p of pushes) enqueue(p);
