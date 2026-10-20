@@ -44,6 +44,12 @@ const colorOf = (v: unknown): string | null => {
   const k = s.toLowerCase();
   return k in CHARACTER ? CHARACTER[k as keyof typeof CHARACTER] : null;
 };
+/** Budge 1's character name was also how much the idea mattered: Nudge 1 … Judge 5 here. Anything else: none. */
+const URGENCY = ['nudge', 'mudge', 'budge', 'hudge', 'judge'];
+const gravityOf = (v: unknown): number | null => {
+  const i = URGENCY.indexOf(str(v)?.trim().toLowerCase() ?? '');
+  return i < 0 ? null : i + 1;
+};
 const ms = (v: unknown): number | null => {
   const t = typeof v === 'string' ? Date.parse(v) : NaN;
   return Number.isFinite(t) ? t : null;
@@ -183,7 +189,7 @@ export function planBudge1(input: PlanInput): Plan {
     rows.push({
       table: 'folders',
       row: {
-        id: fid, title, color: colorOf(idea.color), symbol: null, gravity: null, pinned: 0, pin_order: null,
+        id: fid, title, color: colorOf(idea.color), symbol: null, gravity: gravityOf(idea.color), pinned: 0, pin_order: null,
         created_at: created ?? updated ?? now, touched_at: updated ?? created ?? now,
         completed_at: done ? (ms(idea.completedAt) ?? updated ?? now) : null, deleted_at: null,
       },

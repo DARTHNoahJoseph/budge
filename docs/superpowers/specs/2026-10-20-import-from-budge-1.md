@@ -56,10 +56,12 @@ ids already imported. Output: the rows to insert, the new imported-id set, and a
 The imported-id set (kv `import.budge1.ids`, JSON array of Budge 1 idea ids plus `daylogs`) is how a
 re-import skips what's already come across — including folders deleted since, which must not come back.
 
-**Folders.** One per idea not yet imported. Title (blank → "Untitled"), color as is (a non-string is
+**Folders.** One per idea not yet imported. Title (blank → "Untitled"), color as below (a non-string is
 dropped), `created_at` from `createdAt`, `touched_at` from `updatedAt` (else `createdAt`, else now), so the
 list keeps Budge 1's recency. `completed` → `completed_at` from `completedAt` (else `updatedAt`, else now).
-Gravity null, not pinned, no symbol. `kind` (habit/task) is dropped: Budge 2 has nothing like it.
+Budge 1's color is a character name (`nudge` … `judge`): it becomes that character's hex color *and* the
+folder's gravity (Nudge 1 … Judge 5; founder, 2026-10-20); a hex color is kept with no gravity; anything else gives
+neither. Not pinned, no symbol. `kind` (habit/task) is dropped: Budge 2 has nothing like it.
 
 **Notes → blocks.** `notes` split on blank lines; each non-empty paragraph is one `text` block, in order.
 

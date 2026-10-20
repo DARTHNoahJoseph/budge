@@ -277,6 +277,13 @@ test('colors: Budge 1 stores a character name; it becomes that character’s col
   assert.equal(rowsOf(p, 'spaces')[0].color, CHARACTER.mudge);
 });
 
+test('urgency: a Budge 1 character name is also its urgency here (Nudge 1 … Judge 5); anything else has none', () => {
+  const p = planBudge1(input(board({
+    a: { color: 'nudge' }, b: { color: 'mudge' }, c: { color: 'Budge' }, d: { color: 'hudge' }, e: { color: 'judge' }, f: { color: '#ABCDEF' }, g: {},
+  })));
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((k) => folder(p, `b1:${k}`)?.gravity), [1, 2, 3, 4, 5, null, null]);
+});
+
 // A newer export of a board already imported: one more idea in the same Budge 1 space.
 const newer = () => board({ i1: { title: 'Run', spaces: ['sp1'] }, i2: { title: 'Swim', spaces: ['sp1'] } }, { spaces: { sp1: { name: 'Fitness', color: '#00ff00' } } });
 
