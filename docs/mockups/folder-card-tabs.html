@@ -286,7 +286,7 @@ function renderPanel() {
     const order = f.notes.map((n, i) => [n, i]).sort((a, b) => b[0].at.localeCompare(a[0].at));
     const groups = [];
     order.forEach(([n, i]) => { const l = dayLabel(new Date(n.at)); if (!groups.length || groups[groups.length - 1].l !== l) groups.push({ l, items: [] }); groups[groups.length - 1].items.push([n, i]); });
-    const ph = f.kind === 'habit' ? 'How did it go?' : f.kind === 'task' ? "What's next on this?" : 'Add a note…';
+    const ph = 'Add note';
     html += section('notes', `
       <form class="add" id="addForm"><span class="plus" aria-hidden="true">+</span><input id="noteInput" placeholder="${ph}" aria-label="Add a note: ${ph}" autocomplete="off" enterkeyhint="done"><button class="stepbtn" type="button" id="stepBtn" aria-pressed="${stepMode}">☐ Subtask</button></form>
       <div class="notes">${groups.map((g) => `<div class="day" role="heading" aria-level="3">${g.l}</div>${g.items.map(([n, i]) => `
