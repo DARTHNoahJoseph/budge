@@ -25,11 +25,13 @@ body { background: var(--ground); color: var(--ink); font-family: var(--font); f
 h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter-spacing: -0.02em; margin: 6px 0 14px; }
 .list { display: grid; gap: 8px; }
 .fcard { display: flex; gap: 12px; align-items: stretch; background: var(--surface); border-radius: 14px; padding: 12px 14px 12px 0; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; width: 100%; }
-/* The folder button: the artifact-chip tile, widened to hold the folder's info — a soft shade of the urgency color
-   with a fine edge in it, the icon in the full color, then the title and latest note. */
-.fcard { padding: 12px 14px; align-items: center; border-radius: 16px;
-  background: color-mix(in srgb, var(--tc) 16%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 24%, transparent); }
-.fcard .tile { width: 28px; height: 28px; flex: none; display: grid; place-items: center; color: var(--tc); }
+/* The folder button has the folder icon's own look, at full size: a rounded outline in the full urgency color, a
+   tab on the top left whose right side slopes down, and a soft shade of the color inside. The shape is drawn to
+   each button's size (drawFolder), so the outline stays the same weight however wide or tall it is. */
+.fcard { position: relative; padding: 22px 16px 14px; align-items: center; border-radius: 0; background: transparent; isolation: isolate; }
+.fcard .shape { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; overflow: visible; pointer-events: none; }
+.fcard .shape path { fill: color-mix(in srgb, var(--tc) 12%, var(--surface)); stroke: var(--tc); stroke-width: 1.8; stroke-linejoin: round; }
+.fcard .tile { width: 26px; height: 26px; flex: none; display: grid; place-items: center; color: var(--tc); }
 .fcard .tile svg { width: 24px; height: 24px; }
 .fcard .txt { min-width: 0; display: grid; gap: 2px; }
 .fcard .t { font-weight: 600; font-size: 16px; }
@@ -250,12 +252,26 @@ function renderList() {
   const sorted = [...folders].sort((a, b) => order(b) - order(a));
   document.getElementById('list').innerHTML = sorted.map((f) => {
     const last = f.notes[f.notes.length - 1];
-    // Like an artifact chip: a small rounded tile in a soft shade of the urgency color, its icon in the full color.
     const tc = f.urgency ? cssVar(f.urgency) : 'var(--ink-faint)';
-    return `<button class="fcard" data-i="${folders.indexOf(f)}" type="button" style="--tc:${tc}"><span class="tile" aria-hidden="true">${f.kind ? KIND[f.kind].icon : FOLDER}</span>
+    return `<button class="fcard" data-i="${folders.indexOf(f)}" type="button" style="--tc:${tc}"><svg class="shape" aria-hidden="true"><path/></svg>${f.kind ? `<span class="tile" aria-hidden="true">${KIND[f.kind].icon}</span>` : ''}
       <span class="txt"><span class="t">${esc(f.title)}</span><span class="s">${last ? esc(last.t) : (f.schedule || 'No notes yet')}</span></span></button>`;
   }).join('');
+  document.querySelectorAll('#list .fcard').forEach(drawFolder);
 }
+
+// The folder icon's outline, drawn to a button's size: rounded body, a tab on the top left (its right side sloping
+// down to the body), the stroke kept inside the edges.
+function drawFolder(btn) {
+  const w = btn.offsetWidth, h = btn.offsetHeight, s = 0.9; // half the stroke
+  const T = 10, r = 14, rt = 7, tab = Math.min(Math.round(w * 0.36), 150), slope = 10;
+  const d = [
+    `M ${s} ${h - s - r}`, `V ${s + rt}`, `Q ${s} ${s} ${s + rt} ${s}`, `H ${tab}`, `L ${tab + slope} ${T}`,
+    `H ${w - s - r}`, `Q ${w - s} ${T} ${w - s} ${T + r}`, `V ${h - s - r}`, `Q ${w - s} ${h - s} ${w - s - r} ${h - s}`,
+    `H ${s + r}`, `Q ${s} ${h - s} ${s} ${h - s - r}`, 'Z',
+  ].join(' ');
+  const svg = btn.querySelector('.shape'); svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.querySelector('path').setAttribute('d', d);
+}
+window.addEventListener('resize', () => document.querySelectorAll('#list .fcard').forEach(drawFolder));
 
 function value(id) {
   const f = cur;
