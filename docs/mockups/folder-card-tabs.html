@@ -8,15 +8,15 @@
   --nudge: #C9962E; --mudge: #3FAE58; --budge: #1E8F76; --hudge: #1FA6C9; --judge: #C9453A;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
-  --glass-ink: #0C201C;
+  --glass-ink: #0C201C; --tab-shade: rgba(12, 32, 28, 0.16);
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --ground: #0B1614; --surface: #0F1E1A; --sunken: #081210; --ink: #EAEFEC; --ink-soft: #A9BDB6; --ink-faint: #6E8079;
-  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --glass-ink: #EAEFEC; --stop: #E5776D; color-scheme: dark;
+  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --glass-ink: #EAEFEC; --tab-shade: rgba(0, 0, 0, 0.45); --stop: #E5776D; color-scheme: dark;
 } }
 :root[data-theme="dark"] {
   --ground: #0B1614; --surface: #0F1E1A; --sunken: #081210; --ink: #EAEFEC; --ink-soft: #A9BDB6; --ink-faint: #6E8079;
-  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --glass-ink: #EAEFEC; --stop: #E5776D; color-scheme: dark;
+  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --glass-ink: #EAEFEC; --tab-shade: rgba(0, 0, 0, 0.45); --stop: #E5776D; color-scheme: dark;
 }
 html, body { height: 100%; }
 body { background: var(--ground); color: var(--ink); font-family: var(--font); font-size: 15px; -webkit-font-smoothing: antialiased; }
@@ -64,8 +64,11 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .tab[aria-selected="true"] { background: var(--surface); color: var(--tabc, var(--accent)); margin-right: -1px; z-index: 1;
   box-shadow: inset 3px 0 0 var(--tabc, var(--accent)); }
 .tab[aria-selected="true"] svg { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--tabc, var(--accent)) 55%, transparent)); transform: scale(1.06); }
+/* Depth: with a tab open, its page lies over the other tabs, so they sit slightly in shadow. */
+.rail.has-open .tab:not([aria-selected="true"]) { box-shadow: inset -10px 0 12px -8px var(--tab-shade); background: color-mix(in srgb, var(--sunken) 88%, var(--ink) 12%); }
+.tab[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--tabc, var(--accent)), -2px 2px 10px var(--tab-shade); }
 @media (prefers-reduced-motion: reduce) { .tab, .tab svg { transition-duration: .2s; } }
-.panel { border-left: 1px solid var(--line); padding: 8px 16px 16px; overflow-y: auto; min-width: 0; display: grid; align-content: start; gap: 12px; }
+.panel { padding: 8px 16px 16px; overflow-y: auto; min-width: 0; display: grid; align-content: start; gap: 12px; }
 .title { font-family: var(--font-display); font-size: 24px; font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; margin: 2px 0 0; }
 .sumrow { display: grid; gap: 2px; }
 .ov { display: grid; gap: 8px; }
@@ -200,6 +203,7 @@ function renderRail() {
     rail.dataset.f = key;
     rail.innerHTML = TABS.map((t) => `<button class="tab" role="tab" type="button" data-tab="${t.id}">${t.icon}<span class="dot" hidden></span></button>`).join('');
   }
+  rail.classList.toggle('has-open', !!open);
   rail.querySelectorAll('.tab').forEach((b) => {
     const t = TABS.find((x) => x.id === b.dataset.tab);
     b.setAttribute('aria-selected', String(open === t.id));
