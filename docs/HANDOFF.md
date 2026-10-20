@@ -42,7 +42,7 @@ decide, AI only phrases); **nothing leaves the phone** until there is a backend 
 
 ## Right now — read this first (2026-10-12)
 
-**Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). 448 tests.
+**Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). 582 tests.
 What's new is **0.11.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
@@ -331,7 +331,7 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
   Reconciled with iOS on launch / foreground / 2 s after changes (`src/touches/`), only `b2:` notifications.
   Asked once, in context, on Today after the first timed folder.
 - **Settings**: look; typeface + text size (ported prefs, applied in `Text`); orb size with live preview; touches;
-  your day; What Budge knows; Export / Import (all or nothing, Budge 2 files only, automatic backup first) /
+  your day; What Budge knows; Export / Import (all or nothing, Budge 2 files only, automatic backup first) / Import from Budge 1 (adds alongside, never into shared Spaces, one Undo; `src/logic/budge1/read.ts` + `plan.ts`, `store.importBudge1`, `mutate`'s `kv` option whose undo restores the settings it changed) /
   Delete everything (two steps, the only thing without Undo); What's new. Searchable.
 - **First run**: hello → first folder (or an example) → your day; people who already have folders skip it.
   "What's new" once per version.

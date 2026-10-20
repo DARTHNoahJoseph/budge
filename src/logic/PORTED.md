@@ -29,3 +29,7 @@ Copied once from `~/Documents/budge-app/src/` at commit `3a6520b` on 2026-10-09.
 - `src/logic/updates/fromSchedule.test.ts` ← `budge-app/src/updates/fromSchedule.test.ts`
 - `src/logic/updates/fromSchedule.ts` ← `budge-app/src/updates/fromSchedule.ts`
 - `src/logic/updates/types.ts` ← `budge-app/src/updates/types.ts`
+
+## Read, not copied (2026-10-20)
+
+`src/idealog/transfer.ts` and `src/idealog/map.ts` at `3a6520b`, the format only; `src/logic/budge1/` is Budge 2's own code.
