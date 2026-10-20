@@ -11,7 +11,7 @@ import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { File } from 'expo-file-system';
-import { useStore, useStoreState } from '../src/data/StoreProvider';
+import { useSharedSpaceIds, useStore, useStoreState } from '../src/data/StoreProvider';
 import { ORB_KEY } from '../src/orb/OrbLayer';
 import { Orb } from '../src/orb/Orb';
 import { parseOrbPrefs } from '../src/logic/orb/prefs';
@@ -22,6 +22,8 @@ import { profileFrom } from '../src/logic/today/adapter';
 import { formatMinute } from '../src/logic/services/time';
 import { ask, cancelAll, permission } from '../src/touches/scheduler';
 import { checkImport } from '../src/data/transfer';
+import { readBudge1 } from '../src/logic/budge1/read';
+import { planBudge1 } from '../src/logic/budge1/plan';
 import { deleteAllCopies, listBeforeImport, writeBeforeImport, writeExport, writeMarkdown } from '../src/settings/files';
 import { toMarkdown } from '../src/logic/export/markdown';
 import { localDateKey } from '../src/logic/services/time';
@@ -56,6 +58,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export default function Settings() {
   const store = useStore();
+  const sharedSpaceIds = useSharedSpaceIds();
   const router = useRouter();
   const { p } = useTheme();
   const [q, setQ] = useState('');
@@ -208,6 +211,49 @@ export default function Settings() {
       haptic('success');
       toast(S.toasts.imported);
     } else toast(r.reason);
+  }
+
+  function planFor(board: Parameters<typeof planBudge1>[0]['board']) {
+    const st = store.getState();
+    return planBudge1({
+      board,
+      today: localDateKey(),
+      now: Date.now(),
+      spaces: Object.values(st.spaces).map((s) => ({ id: s.id, name: s.name, position: s.position })),
+      shared: sharedSpaceIds(),
+      imported: store.budge1Imported(),
+      existing: new Set(Object.keys(st.folders)),
+    });
+  }
+
+  async function importBudge1Now() {
+    const pick = await DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true });
+    if (pick.canceled || !pick.assets?.[0]) return;
+    const read = readBudge1(await new File(pick.assets[0].uri).text());
+    if (!read.ok) return toast(read.message);
+    const first = planFor(read.board);
+    if (!first.rows.length) return toast(S.budge1.nothingNew);
+    Alert.alert(S.budge1.title, S.budge1.summary(first.summary), [
+      { text: S.cancel, style: 'cancel' },
+      {
+        text: S.budge1.import,
+        onPress: () => {
+          try {
+            // Re-plan: things may have changed while the sheet was open.
+            const plan = planFor(read.board);
+            if (!plan.rows.length) return toast(S.budge1.nothingNew);
+            // A copy of what's here now, first — so the import can always be walked back (Your data → Restore).
+            writeBeforeImport(store.exportAll());
+            if (store.importBudge1(plan)) {
+              haptic('success');
+              undoToast(store, S.budge1.done(plan.summary.folders));
+            } else toast(S.toasts.importFailed);
+          } catch {
+            toast(S.toasts.importFailed);
+          }
+        },
+      },
+    ]);
   }
 
   function restoreNow() {
@@ -398,6 +444,7 @@ export default function Settings() {
             <ActionRow label={S.exportMarkdown} onPress={() => exportMarkdownNow().catch(() => toast(S.toasts.exportFailed))} />
             <ActionRow label={S.settingsCopy.importABudgeExport} onPress={() => importNow().catch(() => toast(S.toasts.importFailed))} />
             <ActionRow label={S.reminders.action} onPress={() => importReminders().catch(() => toast(S.reminders.failed))} />
+            <ActionRow label={S.budge1.action} onPress={() => importBudge1Now().catch(() => toast(S.toasts.importFailed))} />
             {restorable ? <ActionRow label={S.settingsCopy.restoreFromBeforeThe2} onPress={restoreNow} /> : null}
             <ActionRow danger label={S.settingsCopy.deleteEverything2} onPress={deleteNow} />
           </Group>

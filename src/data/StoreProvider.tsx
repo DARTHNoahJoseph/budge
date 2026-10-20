@@ -9,7 +9,7 @@ import { remote, restore } from '../sync/remote';
 import { toast } from '../ui/toastBus';
 import { S } from '../strings';
 
-const StoreContext = createContext<{ store: Store; sync: Sync; anyShared: () => boolean } | null>(null);
+const StoreContext = createContext<{ store: Store; sync: Sync; anyShared: () => boolean; sharedSpaceIds: () => ReadonlySet<string> } | null>(null);
 
 // A failing disk would fail every keystroke; say so once every few seconds, not on every key.
 let lastError = 0;
@@ -20,7 +20,7 @@ function saveFailed() {
   toast(S.saveFailed);
 }
 
-function open(): { store: Store; sync: Sync; anyShared: () => boolean } {
+function open(): { store: Store; sync: Sync; anyShared: () => boolean; sharedSpaceIds: () => ReadonlySet<string> } {
   const { sql, safe } = openExpoSql();
   let readOnly = false;
   // No backup, no migration: an unsafe database opens read-only as it is.
@@ -34,7 +34,7 @@ function open(): { store: Store; sync: Sync; anyShared: () => boolean } {
   });
   if (readOnly || store.isReadOnly()) setTimeout(() => toast(S.readOnly), 1600);
   const sync = createSync(store, remote, (ids) => (shared = ids));
-  return { store, sync, anyShared: () => shared.size > 0 };
+  return { store, sync, anyShared: () => shared.size > 0, sharedSpaceIds: () => new Set(shared.keys()) };
 }
 
 const EVERY_MS = 60_000;
@@ -85,6 +85,13 @@ export function useSync(): Sync {
   const s = useContext(StoreContext);
   if (!s) throw new Error('useSync outside StoreProvider');
   return s.sync;
+}
+
+/** The ids of this phone's Spaces that are shared (read at the moment of the call). */
+export function useSharedSpaceIds(): () => ReadonlySet<string> {
+  const s = useContext(StoreContext);
+  if (!s) throw new Error('useSharedSpaceIds outside StoreProvider');
+  return s.sharedSpaceIds;
 }
 
 /**

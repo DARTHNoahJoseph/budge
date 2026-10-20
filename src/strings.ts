@@ -1,3 +1,5 @@
+import type { Summary } from './logic/budge1/plan';
+
 /** Every user-facing line in Budge 2, in one place (ready for other languages; easy to hold to the voice rules). */
 export const S = {
   appName: 'Budge 2',
@@ -258,6 +260,33 @@ export const S = {
     dailyLogTitle: 'Budge 1 daily log',
     /** A new space whose name a shared space already has. */
     spaceFromBudge1: (name: string) => `${name} (Budge 1)`,
+    action: 'Import from Budge 1',
+    title: 'Import from Budge 1?',
+    import: 'Import',
+    nothingNew: 'Everything in this file is already here.',
+    done: (n: number) => `Imported ${n} folders from Budge 1.`,
+    monthlyNote: "Check these — monthly isn't in Budge 2 yet, so each is set for its next date:",
+    droppedNote: (titles: string) => `Couldn't read a schedule for: ${titles}`,
+    /** The confirmation's body: a line per non-zero count, then the monthly and unreadable-schedule notes. */
+    summary: (s: Summary): string => {
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const day = (key: string) => {
+        const [, m, d] = key.split('-').map(Number);
+        return `${months[m - 1]} ${d}`;
+      };
+      const lines: string[] = [];
+      if (s.folders) lines.push(`${s.folders} ${s.folders === 1 ? 'folder' : 'folders'}${s.done ? ` (${s.done} done)` : ''}`);
+      if (s.spacesMatched || s.spacesMade) {
+        lines.push([s.spacesMatched ? `${s.spacesMatched} ${s.spacesMatched === 1 ? 'space' : 'spaces'} matched` : '', s.spacesMade ? `${s.spacesMade} new` : ''].filter(Boolean).join(', '));
+      }
+      if (s.schedules) lines.push(`${s.schedules} ${s.schedules === 1 ? 'schedule' : 'schedules'}`);
+      if (s.logDays) lines.push(`${s.logDays} ${s.logDays === 1 ? 'day' : 'days'} of daily log`);
+      if (s.skipped) lines.push(`${s.skipped} already here, skipped`);
+      const out = [lines.join('\n')];
+      if (s.monthly.length) out.push([S.budge1.monthlyNote, ...s.monthly.map((m) => `• ${m.title} — ${day(m.date)}`)].join('\n'));
+      if (s.dropped.length) out.push(S.budge1.droppedNote(s.dropped.join(', ')));
+      return out.filter(Boolean).join('\n\n');
+    },
   },
   tips: {
     todaySwipe: 'Swipe a point right for done, left for not today. Tap it for more.',
@@ -304,7 +333,7 @@ export const S = {
     allOfItStays: "All of it stays on this phone. Nothing is sent anywhere — there's no account and no server.",
     lockFaceIdTouch: "lock face id touch passcode privacy unlock",
     lock: "Lock",
-    dataExportImportDelete: "data export import delete backup",
+    dataExportImportDelete: "data export import delete backup budge 1",
     yourData: "Your data",
     exportEverything: "Export everything",
     importABudgeExport: "Import a Budge 2 export",
