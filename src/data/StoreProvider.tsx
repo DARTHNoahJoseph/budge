@@ -4,12 +4,12 @@ import { openExpoSql } from './sqlExpo';
 import { createStore, type State, type Store } from './store';
 import { memoSelect } from './memo';
 import { outgoing, type SharedMap } from '../logic/sync/outgoing';
-import { createSync, readState, type Sync } from '../sync/engine';
+import { createSync, type Sync } from '../sync/engine';
 import { remote, restore } from '../sync/remote';
 import { toast } from '../ui/toastBus';
 import { S } from '../strings';
 
-const StoreContext = createContext<{ store: Store; sync: Sync } | null>(null);
+const StoreContext = createContext<{ store: Store; sync: Sync; anyShared: () => boolean } | null>(null);
 
 // A failing disk would fail every keystroke; say so once every few seconds, not on every key.
 let lastError = 0;
@@ -20,7 +20,7 @@ function saveFailed() {
   toast(S.saveFailed);
 }
 
-function open(): { store: Store; sync: Sync } {
+function open(): { store: Store; sync: Sync; anyShared: () => boolean } {
   const { sql, safe } = openExpoSql();
   let readOnly = false;
   // No backup, no migration: an unsafe database opens read-only as it is.
@@ -34,14 +34,14 @@ function open(): { store: Store; sync: Sync } {
   });
   if (readOnly || store.isReadOnly()) setTimeout(() => toast(S.readOnly), 1600);
   const sync = createSync(store, remote, (ids) => (shared = ids));
-  return { store, sync };
+  return { store, sync, anyShared: () => shared.size > 0 };
 }
 
 const EVERY_MS = 60_000;
 const AFTER_EDIT_MS = 1500;
 
 /** Sync runs on open, on coming back, shortly after an edit to a shared Space, and every minute while open. */
-function useSyncLoop(store: Store, sync: Sync) {
+function useSyncLoop(store: Store, sync: Sync, anyShared: () => boolean) {
   useEffect(() => {
     let alive = true;
     let soon: ReturnType<typeof setTimeout> | null = null;
@@ -52,7 +52,7 @@ function useSyncLoop(store: Store, sync: Sync) {
     const every = setInterval(run, EVERY_MS);
     const app = AppState.addEventListener('change', (st) => st === 'active' && run());
     const edits = store.subscribe(() => {
-      if (soon || !Object.keys(readState(store.getState().kv).spaces).length || !store.pendingPushes(1).length) return;
+      if (soon || !anyShared() || !store.pendingPushes(1).length) return;
       soon = setTimeout(() => {
         soon = null;
         run();
@@ -65,12 +65,12 @@ function useSyncLoop(store: Store, sync: Sync) {
       app.remove();
       edits();
     };
-  }, [store, sync]);
+  }, [store, sync, anyShared]);
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [opened] = useState(open);
-  useSyncLoop(opened.store, opened.sync);
+  useSyncLoop(opened.store, opened.sync, opened.anyShared);
   return <StoreContext.Provider value={opened}>{children}</StoreContext.Provider>;
 }
 

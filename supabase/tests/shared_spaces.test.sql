@@ -255,3 +255,12 @@ insert into public.folders (space_id, id, title, created_at, touched_at) select 
   on conflict (space_id, id) do update set title = excluded.title;
 select t.is((select count(*) from public.folders where id = 'folderupsrt' and title = 'two'), 1, 'upsert updates');
 reset role;
+
+-- ── A phone tags the Space it shares; the tag comes back in the pull ───────────────────────────────────────────
+insert into auth.users (id) values ('00000000-0000-0000-0000-000000000098');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000098', false);
+insert into public.spaces (name, color, client_ref) values ('Tagged', 't', 'ref-123');
+select t.is((select count(*) from jsonb_array_elements(public.pull('0')->'spaces') x where x->>'client_ref' = 'ref-123'), 1, 'tag comes back');
+select t.fails($$update public.spaces set client_ref = 'other' where name = 'Tagged'$$, 'tag can''t be changed');
+reset role;

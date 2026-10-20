@@ -77,9 +77,10 @@ export async function signInWithApple(): Promise<{ ok: true; name: string } | { 
   }
 }
 
+/** Signs out on this phone at once (sync stops before the network answers; nothing comes back down). */
 export async function signOut(): Promise<void> {
-  await supabase().auth.signOut();
   me = null;
+  await supabase().auth.signOut({ scope: 'local' });
 }
 
 function check<T>(r: { data: T; error: unknown }): T {
@@ -96,7 +97,7 @@ export const remote: Remote = {
     check(await supabase().from(table).upsert(rows, { onConflict: 'space_id,id' }));
   },
   async patch(table, spaceId, id, fields) {
-    check(await supabase().from(table).update(fields).eq('space_id', spaceId).eq('id', id));
+    return (check(await supabase().from(table).update(fields).eq('space_id', spaceId).eq('id', id).select('id')) as unknown[]).length;
   },
   async tombstone(table, spaceId, ids) {
     check(await supabase().from(table).update({ deleted_at: new Date().toISOString() }).eq('space_id', spaceId).in('id', ids));

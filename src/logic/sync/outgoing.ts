@@ -121,7 +121,7 @@ export function outgoing(
       const row = now ?? was;
       if (!row) continue;
       const f = folderOf(table, row);
-      if (moved.has(f)) continue; // sent above, whole or as the folder's tombstone
+      if (moved.has(f) && now) continue; // sent above, whole (a deleted line still gets its own tombstone)
       space = now ? homeAfter(f) : homeBefore(f);
     }
     if (space === null) continue;
@@ -136,4 +136,25 @@ export function outgoing(
   }
 
   return [...out.values()];
+}
+
+/**
+ * When the set of shared Spaces changes (a Space shared, no longer shared, left, or a lost share found), a folder's
+ * home can change without the folder itself changing: it's then gone from its old home (if that's still shared) and
+ * sent whole to its new one. `folders` are the folders to look at (those in any Space of either map).
+ */
+export function rehome(view: View, folders: Iterable<string>, was: SharedMap, now: SharedMap): Push[] {
+  const out: Push[] = [];
+  for (const f of folders) {
+    const spaces = view.spacesOf(f);
+    const from = homeSpace(spaces, was);
+    const to = homeSpace(spaces, now);
+    if (from === to && (from === null || was.get(from) === now.get(from))) continue;
+    if (from !== null && now.has(from) && from !== to) out.push({ kind: 'tombstone', table: 'folders', id: f, spaceId: from, row: null });
+    const folder = view.get('folders', f);
+    if (to === null || !folder) continue;
+    out.push({ kind: 'whole', table: 'folders', id: f, spaceId: to, row: serverRow('folders', folder) });
+    for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: to, row: serverRow(ch.table, ch.row, view) });
+  }
+  return out;
 }

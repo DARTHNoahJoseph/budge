@@ -20,10 +20,10 @@ export interface SyncState {
   /** Phone Space id → its server id, and whether this person owns it. */
   spaces: Record<string, { server: string; owner: boolean }>;
   /**
-   * A Space this phone was sharing when it last heard nothing back: if the server made it anyway, the first Space
-   * it owns that this phone doesn't know is that one (not a new one).
+   * A Space this phone was sharing when it last heard nothing back, and the tag it gave it: if the server made it
+   * anyway, the Space with that tag is this one (not a new one).
    */
-  sharing?: string;
+  sharing?: { space: string; ref: string };
 }
 export const EMPTY_SYNC: SyncState = { cursor: '0', spaces: {} };
 
@@ -77,7 +77,10 @@ export function incoming(
   /** `${table}\u0001${id}` → the fields still waiting to be sent, or 'all'. */
   waiting: Waiting,
   nextSpacePosition: number,
-): { changes: Change[]; state: SyncState; members: Member[] } {
+  /** Spaces this phone just left itself: they go, even with edits still waiting. */
+  leaving: ReadonlySet<string> = new Set(),
+): { changes: Change[]; state: SyncState; members: Member[]; revive: { table: SyncTable; id: string }[] } {
+  const revive: { table: SyncTable; id: string }[] = [];
   const changes = new Map<string, Change>();
   const set = (table: Table, key: string, row: Row | null) => changes.set(`${table}\u0001${key}`, { table, key, row });
   const held = (table: string, id: string) => waiting.get(`${table}\u0001${id}`);
@@ -102,8 +105,9 @@ export function incoming(
   for (const s of pull.spaces) {
     const server = String(s.id);
     let id = toPhone.get(server);
-    if (id === undefined && s.owner_id === me && next.sharing && phone.get('spaces', next.sharing) && !state.spaces[next.sharing]) {
-      id = next.sharing; // the share whose answer was lost
+    const lost = next.sharing;
+    if (id === undefined && lost && s.client_ref === lost.ref && s.owner_id === me && phone.get('spaces', lost.space) && !state.spaces[lost.space]) {
+      id = lost.space; // the share whose answer was lost
       delete next.sharing;
     }
     id ??= server;
@@ -130,7 +134,7 @@ export function incoming(
     if (s.owner) continue; // you shared it: it stays on your phone, private again
     let kept = false;
     for (const f of phone.foldersIn(id)) {
-      if (hasWaiting(f)) kept = true; // unsent work stays, in the Space (private now)
+      if (!leaving.has(id) && hasWaiting(f)) kept = true; // unsent work stays, in the Space (private now)
       else dropFolder(f, id);
     }
     if (!kept) set('spaces', id, null);
@@ -142,7 +146,10 @@ export function incoming(
     const space = toPhone.get(String(r.space_id));
     if (space === undefined || isWaiting('folders', id)) continue;
     if (r.deleted_at !== null && r.deleted_at !== undefined) {
-      if (phone.get('folders', id)) dropFolder(id, space);
+      if (!phone.get('folders', id)) continue;
+      // Deleted there while this phone has edits for it still to send: it stays, and comes back for everyone.
+      if (hasWaiting(id)) revive.push({ table: 'folders', id });
+      else dropFolder(id, space);
       continue;
     }
     const have = phone.get('folders', id);
@@ -157,7 +164,9 @@ export function incoming(
       if (toPhone.get(String(r.space_id)) === undefined || isWaiting(table, id)) continue;
       const folder = String(r.folder_id);
       if (r.deleted_at !== null && r.deleted_at !== undefined) {
-        if (phone.get(table, id)) set(table, id, null);
+        if (!phone.get(table, id)) continue;
+        if (held(table, id)) revive.push({ table, id });
+        else set(table, id, null);
         continue;
       }
       if (removed.has(folder) || (!live.has(folder) && !phone.get('folders', folder))) continue; // its folder is gone
@@ -172,5 +181,5 @@ export function incoming(
     name: String(m.display_name ?? ''),
   }));
 
-  return { changes: [...changes.values()], state: next, members };
+  return { changes: [...changes.values()], state: next, members, revive };
 }

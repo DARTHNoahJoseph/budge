@@ -62,7 +62,7 @@ test('a new line is sent whole; a deleted one as a tombstone', () => {
 test('deleting a shared folder with its lines tombstones each where it was', () => {
   const before = view({ folders: [folder('f1')], blocks: [block('b1', 'f1')] }, { f1: ['home'] });
   const out = outgoing([{ table: 'folders', key: 'f1' }, { table: 'blocks', key: 'b1' }, { table: 'folder_spaces', key: 'f1\u0000home' }], before, view({}, {}), shared);
-  assert.deepEqual(kinds(out), ['tombstone folders:f1@home']);
+  assert.deepEqual(kinds(out), ['tombstone folders:f1@home', 'tombstone blocks:b1@home']);
 });
 
 test('putting a folder into a shared Space sends it whole with everything in it', () => {

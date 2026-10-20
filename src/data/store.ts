@@ -161,9 +161,9 @@ export interface Store {
    * Shared Spaces: the server's changes, shown and saved like any others but not undoable and not sent back.
    * `kv` (sync state) is saved in the same transaction. Undo entries that remember those rows take the other person's
    * newer fields, so a later Undo puts back only what this phone changed. Rows that are already as given are left
-   * alone. False if the write didn't hold (or `generation` is out of date).
+   * alone. `pushes` are queued in the same transaction. False if the write didn't hold (or `generation` is out of date).
    */
-  applyRemote(changes: { table: Table; key: string; row: Row | null }[], kv?: Record<string, string>, generation?: number): boolean;
+  applyRemote(changes: { table: Table; key: string; row: Row | null }[], kv?: Record<string, string>, generation?: number, pushes?: Push[]): boolean;
   /**
    * Changes each time everything is replaced (an import, Delete everything): a pull begun before one isn't applied
    * after it.
@@ -418,22 +418,25 @@ export function createStore(
 
   /**
    * The undo entries that remember rows the server is about to change, with the other person's newer fields taken in
-   * (a row they removed is remembered as gone): Undo then puts back only what this phone changed. Returns copies.
+   * (a row they removed is remembered as gone): Undo then puts back only what this phone changed. A row this phone made
+   * that someone else has since changed is no longer this phone's to take away: Undo leaves it (an entry left with
+   * nothing to undo goes). Returns copies.
    */
   function rebaseUndo(changes: { table: Table; key: string; row: Row | null }[]): Entry[] {
     const byKey = new Map(changes.map((c) => [`${c.table}\u0001${c.key}`, c]));
     const out: Entry[] = [];
     for (const e of undoStack) {
       let touched = false;
-      const snaps = e.snaps.map((sn) => {
+      const snaps = e.snaps.flatMap((sn) => {
         const c = byKey.get(`${sn.table}\u0001${sn.key}`);
-        if (!c || sn.before === null) return sn;
+        if (!c) return [sn];
         touched = true;
-        if (c.row === null) return { ...sn, before: null };
+        if (sn.before === null) return c.row === null ? [sn] : [];
+        if (c.row === null) return [{ ...sn, before: null }];
         const current = tables[sn.table].get(sn.key) ?? {};
         const before = { ...sn.before };
         for (const [k, v] of Object.entries(c.row)) if (current[k] !== v) before[k] = v;
-        return { ...sn, before };
+        return [{ ...sn, before }];
       });
       if (touched) out.push({ ...e, snaps });
     }
@@ -939,21 +942,27 @@ export function createStore(
       return { app: 'budge-2', version: userVersion(db), exportedAt: new Date(now()).toISOString(), tables: out };
     },
 
-    applyRemote(changes, kv, gen) {
+    applyRemote(changes, kv, gen, pushes = []) {
       if (readOnly) return refuse();
       if (gen !== undefined && gen !== generation) return false;
       const real = changes.filter((c) => !sameRow(tables[c.table].get(c.key) ?? null, c.row));
       const newKv = Object.fromEntries(Object.entries(kv ?? {}).filter(([k, v]) => state.kv[k] !== v));
-      if (!real.length && !Object.keys(newKv).length) return true;
+      if (!real.length && !Object.keys(newKv).length && !pushes.length) return true;
       const rebased = rebaseUndo(real);
       const ok = apply(real, () => {
         for (const [k, v] of Object.entries(newKv)) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
-        for (const e of rebased) db.run('update undo set op = ? where seq = ?', [JSON.stringify({ label: e.label, snaps: e.snaps, coalesce: e.coalesce, at: e.at }), e.seq]);
+        for (const e of rebased) {
+          if (e.snaps.length) db.run('update undo set op = ? where seq = ?', [JSON.stringify({ label: e.label, snaps: e.snaps, coalesce: e.coalesce, at: e.at }), e.seq]);
+          else db.run('delete from undo where seq = ?', [e.seq]);
+        }
+        for (const p of pushes) enqueue(p);
       }, Object.keys(newKv).length ? (st) => ({ ...st, kv: { ...st.kv, ...newKv } }) : undefined, false);
       if (ok === null) return false;
       for (const e of rebased) {
         const i = undoStack.findIndex((x) => x.seq === e.seq);
-        if (i >= 0) undoStack[i] = e;
+        if (i < 0) continue;
+        if (e.snaps.length) undoStack[i] = e;
+        else undoStack.splice(i, 1);
       }
       return true;
     },

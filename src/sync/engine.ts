@@ -13,7 +13,7 @@
  */
 import type { Row } from '../data/rows';
 import type { Pending, Store } from '../data/store';
-import { homeSpace, serverRow, type Push, type SharedMap, type SyncTable } from '../logic/sync/outgoing';
+import { homeSpace, rehome, serverRow, type Push, type SharedMap, type SyncTable, type View } from '../logic/sync/outgoing';
 import { EMPTY_SYNC, incoming, waitingFrom, type Member, type Pulled, type SyncState } from '../logic/sync/incoming';
 
 export const SYNC_KEY = 'sync.v1';
@@ -27,11 +27,11 @@ export interface Remote {
   pull(cursor: string): Promise<Pulled>;
   /** Insert rows, or overwrite them whole (each carries its server space_id). */
   upsert(table: ContentTable, rows: Row[]): Promise<void>;
-  /** Change only these fields of one row. */
-  patch(table: ContentTable, spaceId: string, id: string, fields: Row): Promise<void>;
+  /** Change only these fields of one row; resolves how many rows that was (0: the server doesn't have it). */
+  patch(table: ContentTable, spaceId: string, id: string, fields: Row): Promise<number>;
   /** Mark rows deleted. */
   tombstone(table: ContentTable, spaceId: string, ids: string[]): Promise<void>;
-  createSpace(fields: { name: string; color: string; symbol: string | null }): Promise<string>;
+  createSpace(fields: { name: string; color: string; symbol: string | null; client_ref: string }): Promise<string>;
   updateSpace(id: string, fields: Row): Promise<void>;
   /** Owner only: stop sharing (everyone else's copy goes). */
   deleteSpace(id: string): Promise<void>;
@@ -87,6 +87,35 @@ export function fold(items: readonly Pending[]): Map<string, Push> {
   return out;
 }
 
+/** The folders in any Space of either state (the ones whose home could change between them). */
+function allFolders(view: View & { foldersIn(spaceId: string): readonly string[] }, a: SyncState, b: SyncState): string[] {
+  const out = new Set<string>();
+  for (const sp of new Set([...Object.keys(a.spaces), ...Object.keys(b.spaces)])) for (const f of view.foldersIn(sp)) out.add(f);
+  return [...out];
+}
+
+/** Rows deleted there that this phone still had edits for: sent whole again (a folder with everything in it). */
+function revived(view: View, rows: { table: SyncTable; id: string }[], shared: SharedMap): Push[] {
+  const out: Push[] = [];
+  for (const { table, id } of rows) {
+    const row = view.get(table, id);
+    if (!row) continue;
+    const f = String(table === 'folders' ? row.id : row.folder_id);
+    const home = homeSpace(view.spacesOf(f), shared);
+    if (home === null) continue;
+    out.push({ kind: 'whole', table, id, spaceId: home, row: serverRow(table, row, view) });
+    if (table === 'folders') for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
+  }
+  return out;
+}
+
+/** A random tag for a Space being shared. */
+function newRef(): string {
+  let r = '';
+  for (let i = 0; i < 24; i++) r += Math.floor(Math.random() * 36).toString(36);
+  return r;
+}
+
 export interface Sync {
   /** Pull, then send. Resolves false if it couldn't reach the server (everything stays queued). */
   now(): Promise<boolean>;
@@ -104,6 +133,7 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
   let running: Promise<boolean> | null = null;
   let queued: Promise<boolean> | null = null;
   const sharing = new Map<string, Promise<string>>();
+  const leaving = new Set<string>();
   const state = () => readState(store.getState().kv);
   onShared(sharedMap(state()));
 
@@ -146,7 +176,18 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
         const server = (p: Push) => spaces[p.spaceId].server;
         // A whole row is also back from the dead if it was deleted there (an Undo, or a folder back in the Space).
         await sendRows(t, items.filter((p) => p.kind === 'whole').map((p) => ({ ...p.row!, space_id: server(p), deleted_at: null })));
-        for (const p of items) if (p.kind === 'patch') await attempt(() => remote.patch(t, server(p), p.id, p.row!));
+        for (const p of items) {
+          if (p.kind !== 'patch') continue;
+          // A change for a row the server never got (its whole copy was lost or refused): send the row as it is now.
+          await attempt(async () => {
+            if ((await remote.patch(t, server(p), p.id, p.row!)) > 0) return;
+            const now = store.syncView().get(t, p.id);
+            const f = now && String(t === 'folders' ? now.id : now.folder_id);
+            if (now && f && homeSpace(store.syncView().spacesOf(f), sharedMap(state())) === p.spaceId) {
+              await sendRows(t, [{ ...serverRow(t, now, store.syncView()), space_id: server(p), deleted_at: null }]);
+            }
+          });
+        }
         const gone = new Map<string, string[]>();
         for (const p of items) if (p.kind === 'tombstone') gone.set(server(p), [...(gone.get(server(p)) ?? []), p.id]);
         for (const [space, ids] of gone) await attempt(() => remote.tombstone(t, space, ids));
@@ -163,8 +204,18 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
     const pulled = await remote.pull(before.cursor);
     const waiting = waitingFrom(store.pendingPushes(100000));
     const positions = Object.values(store.getState().spaces).map((s) => s.position);
-    const r = incoming(pulled, store.syncView(), state(), me, waiting, (positions.length ? Math.max(...positions) : 0) + 1);
-    if (store.applyRemote(r.changes, { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members) }, gen)) onShared(sharedMap(r.state));
+    const view = store.syncView();
+    const was = state();
+    const r = incoming(pulled, view, was, me, waiting, (positions.length ? Math.max(...positions) : 0) + 1, leaving);
+    // Writes this pull calls for, saved with it: folders whose home moved because the shared Spaces changed (those
+    // this pull itself brings or takes are its own), and rows deleted there that this phone still had edits for.
+    const touched = new Set(r.changes.filter((c) => c.table === 'folders' || c.table === 'folder_spaces').map((c) => c.key.split('\u0000')[0]));
+    const pushes = rehome(view, allFolders(view, was, r.state).filter((f) => !touched.has(f)), sharedMap(was), sharedMap(r.state));
+    pushes.push(...revived(view, r.revive, sharedMap(r.state)));
+    if (store.applyRemote(r.changes, { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members) }, gen, pushes)) {
+      leaving.clear();
+      onShared(sharedMap(r.state));
+    }
   }
 
   async function once(): Promise<boolean> {
@@ -186,28 +237,22 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
   async function share(spaceId: string): Promise<string> {
     if (!store.getState().spaces[spaceId]) throw new Error('No such Space');
     if (!state().spaces[spaceId]) {
-      // If an earlier try made the Space on the server but its answer was lost, the next pull finds it (incoming.ts
-      // matches an owned Space it doesn't know to this one) — so look before making another.
-      if (state().sharing === spaceId) await sync.now();
+      // If an earlier try made the Space on the server but its answer was lost, the next pull finds it by its tag
+      // (incoming.ts) — so look before making another.
+      if (state().sharing?.space === spaceId) await sync.now();
       if (!state().spaces[spaceId]) {
-        store.applyRemote([], { [SYNC_KEY]: JSON.stringify({ ...state(), sharing: spaceId }) });
+        const ref = newRef();
+        store.applyRemote([], { [SYNC_KEY]: JSON.stringify({ ...state(), sharing: { space: spaceId, ref } }) });
         const sp = store.getState().spaces[spaceId];
-        const server = await remote.createSpace({ name: sp.name, color: sp.color, symbol: sp.symbol });
-        const now = state();
-        const next: SyncState = { ...now, sharing: undefined, spaces: { ...now.spaces, [spaceId]: { server, owner: true } } };
-        // Everything whose home is now this Space goes up — queued in the same write as the link itself.
+        const server = await remote.createSpace({ name: sp.name, color: sp.color, symbol: sp.symbol, client_ref: ref });
+        const was = state();
+        const next: SyncState = { cursor: was.cursor, spaces: { ...was.spaces, [spaceId]: { server, owner: true } } };
+        // Everything whose home is now this Space goes up (and leaves the Space it lived in, if it moved) — queued in
+        // the same write as the link itself.
         const view = store.syncView();
-        const shared = sharedMap(next);
-        const pushes: Push[] = [];
-        for (const f of view.foldersIn(spaceId)) {
-          if (homeSpace(view.spacesOf(f), shared) !== spaceId) continue;
-          const folder = view.get('folders', f);
-          if (!folder) continue;
-          pushes.push({ kind: 'whole', table: 'folders', id: f, spaceId, row: serverRow('folders', folder) });
-          for (const ch of view.childrenOf(f)) pushes.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId, row: serverRow(ch.table, ch.row, view) });
-        }
+        const pushes = rehome(view, allFolders(view, was, next), sharedMap(was), sharedMap(next));
         if (!store.queuePushes(pushes, { [SYNC_KEY]: JSON.stringify(next) })) throw new Error('Couldn’t save');
-        onShared(shared);
+        onShared(sharedMap(next));
         await sync.now();
       }
     }
@@ -256,6 +301,7 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
       if (!s) return;
       if (s.owner) await remote.deleteSpace(s.server);
       else await remote.leave(s.server);
+      leaving.add(spaceId); // your own choice: it goes, even with edits still waiting
       await sync.now();
     },
   };
