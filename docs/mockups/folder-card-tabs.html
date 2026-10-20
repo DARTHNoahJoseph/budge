@@ -8,14 +8,15 @@
   --nudge: #C9962E; --mudge: #3FAE58; --budge: #1E8F76; --hudge: #1FA6C9; --judge: #C9453A;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  --glass: rgba(255, 255, 255, 0.34); --glass-edge: rgba(255, 255, 255, 0.55); --glass-hi: rgba(255, 255, 255, 0.7); --glass-ink: #0C201C;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --ground: #0B1614; --surface: #0F1E1A; --sunken: #081210; --ink: #EAEFEC; --ink-soft: #A9BDB6; --ink-faint: #6E8079;
-  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --stop: #E5776D; color-scheme: dark;
+  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --glass: rgba(20, 36, 32, 0.42); --glass-edge: rgba(255, 255, 255, 0.16); --glass-hi: rgba(255, 255, 255, 0.18); --glass-ink: #EAEFEC; --stop: #E5776D; color-scheme: dark;
 } }
 :root[data-theme="dark"] {
   --ground: #0B1614; --surface: #0F1E1A; --sunken: #081210; --ink: #EAEFEC; --ink-soft: #A9BDB6; --ink-faint: #6E8079;
-  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --stop: #E5776D; color-scheme: dark;
+  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --glass: rgba(20, 36, 32, 0.42); --glass-edge: rgba(255, 255, 255, 0.16); --glass-hi: rgba(255, 255, 255, 0.18); --glass-ink: #EAEFEC; --stop: #E5776D; color-scheme: dark;
 }
 html, body { height: 100%; }
 body { background: var(--ground); color: var(--ink); font-family: var(--font); font-size: 15px; -webkit-font-smoothing: antialiased; }
@@ -37,7 +38,17 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
   border-radius: 22px 22px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.18); transform: translateY(105%); transition: transform .38s cubic-bezier(.2,.9,.25,1);
   display: grid; grid-template-rows: auto 1fr; padding-bottom: env(safe-area-inset-bottom, 0px); }
 .sheet.on { transform: translateY(0); }
+/* Floating "Swipe down to close", liquid-glass style, just above the card */
+.glass { position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translateX(-50%); white-space: nowrap;
+  padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--glass-ink);
+  background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.8); backdrop-filter: blur(18px) saturate(1.8);
+  border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi), 0 6px 20px rgba(0,0,0,.18);
+  opacity: 0; transition: opacity .3s ease .15s; pointer-events: none; display: flex; gap: 6px; align-items: center; }
+.sheet.on .glass { opacity: 1; }
+.glass .chev { font-size: 11px; opacity: .8; }
 .grab { width: 36px; height: 5px; border-radius: 3px; background: var(--ink-faint); opacity: .45; margin: 8px auto 0; }
+.head, .grab { touch-action: none; }
+#dragzone { touch-action: none; cursor: grab; }
 .head { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px 0 16px; }
 .head button { background: none; border: 0; font: inherit; font-size: 16px; font-weight: 600; padding: 8px 2px; cursor: pointer; }
 .complete { color: var(--ink-soft); }
@@ -103,7 +114,8 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 
 <div class="scrim" id="scrim"></div>
 <section class="sheet" id="sheet" aria-modal="true" role="dialog" aria-labelledby="ftitle">
-  <div>
+  <div class="glass" aria-hidden="true"><span class="chev">⌄</span>Swipe down to close</div>
+  <div id="dragzone">
     <div class="grab"></div>
     <div class="head">
       <button class="complete" id="complete" type="button">Completed</button>
@@ -240,6 +252,14 @@ sheet.addEventListener('submit', (e) => {
   cur.notes.push({ t, at: d.toISOString().slice(0, 16), step: stepMode }); render();
   const again = document.getElementById('noteInput'); again && again.focus();
 });
+// Swipe down on the card's top to close it (the card follows the finger).
+(() => {
+  const zone = document.getElementById('dragzone'); let y0 = null, dy = 0;
+  zone.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; zone.setPointerCapture(e.pointerId); });
+  zone.addEventListener('pointermove', (e) => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); sheet.style.transform = `translateY(${dy}px)`; });
+  const end = () => { if (y0 === null) return; y0 = null; sheet.style.transition = ''; sheet.style.transform = ''; if (dy > 90) closeFolder(); };
+  zone.addEventListener('pointerup', end); zone.addEventListener('pointercancel', end);
+})();
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.classList.contains('on')) closeFolder(); });
 renderList();
 </script>
