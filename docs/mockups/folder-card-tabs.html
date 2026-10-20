@@ -25,7 +25,10 @@ body { background: var(--ground); color: var(--ink); font-family: var(--font); f
 h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter-spacing: -0.02em; margin: 6px 0 14px; }
 .list { display: grid; gap: 8px; }
 .fcard { display: flex; gap: 12px; align-items: stretch; background: var(--surface); border-radius: 14px; padding: 12px 14px 12px 0; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; width: 100%; }
-.fcard .bar { width: 4px; border-radius: 0 3px 3px 0; flex: none; }
+.fcard { padding-left: 12px; align-items: center; }
+.fcard .tile { width: 40px; height: 40px; flex: none; border-radius: 11px; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--tc) 16%, var(--surface)); color: var(--tc); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 22%, transparent); }
+.fcard .tile svg { width: 22px; height: 22px; }
 .fcard .txt { min-width: 0; display: grid; gap: 2px; }
 .fcard .t { font-weight: 600; font-size: 16px; }
 .fcard .s { font-size: 13px; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -222,6 +225,7 @@ const KIND = {
   task: { label: 'Task', icon: SVG('<circle cx="12" cy="12" r="8.5"/><path d="m8 12.3 2.8 2.8L16.2 9.5"/>') },
   none: { label: 'Not set', icon: SVG('<circle cx="12" cy="12" r="8.5" stroke-dasharray="2.5 3"/>') },
 };
+const FOLDER = SVG('<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>');
 const PIN = SVG('<path d="M9 4h6l-1 6 3 3H7l3-3-1-6Z"/><path d="M12 13v7"/>');
 let cur = null, open = null, shownTs = null, stepMode = false, delArmed = null;
 let holdAsk = null; // the note whose "Make it a subtask?" is showing
@@ -244,7 +248,9 @@ function renderList() {
   const sorted = [...folders].sort((a, b) => order(b) - order(a));
   document.getElementById('list').innerHTML = sorted.map((f) => {
     const last = f.notes[f.notes.length - 1];
-    return `<button class="fcard" data-i="${folders.indexOf(f)}" type="button"><span class="bar" style="background:${f.urgency ? cssVar(f.urgency) : 'var(--line)'}"></span>
+    // Like an artifact chip: a small rounded tile in a soft shade of the urgency color, its icon in the full color.
+    const tc = f.urgency ? cssVar(f.urgency) : 'var(--ink-faint)';
+    return `<button class="fcard" data-i="${folders.indexOf(f)}" type="button"><span class="tile" style="--tc:${tc}" aria-hidden="true">${f.kind ? KIND[f.kind].icon : FOLDER}</span>
       <span class="txt"><span class="t">${esc(f.title)}</span><span class="s">${last ? esc(last.t) : (f.schedule || 'No notes yet')}</span></span></button>`;
   }).join('');
 }
