@@ -34,8 +34,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   or month on top and arrows to move through it, the folder's days marked in its urgency color; hold a note to get "Make it a subtask?" (and back again); the notes box always says "Add note"; hold a note to pin it to the top (or make it a subtask); drag ≡ to reorder
   (switches to "Your order", with "Newest first" to go back); Habit or task is now a button at the card's top right
   (two circling arrows = habit, a check = task). Tapping it fans the choices out like the orb (30 ms apart, no bounce);
-  every folder starts at "not set". Home's folder cards are back to a light tint of their urgency color, deeper the more urgent (the solid fill was tried
-  and undone); the open card keeps a lighter tint; the tabs stay neutral. The habit/task fan behaves like the orb's: icon and name, no
+  every folder starts at "not set". Folder cards are back to the original: plain, with the urgency color on the left lip (tints and a solid fill were
+  tried and undone); the tabs stay neutral. The habit/task fan behaves like the orb's: icon and name, no
   circles, a soft glow under the finger; tap to open, or press and slide onto a choice and let go.
   For your OK before the spec is updated.
 
