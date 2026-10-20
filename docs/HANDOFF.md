@@ -133,6 +133,11 @@ Founder OK'd the rule change and EAS (Apple Developer account **active 2026-10-1
   listens itself), `expo-widgets` (+ `@expo/ui`: the "Budge 2 — Next" widget — small, medium, Lock Screen — and the
   "BudgeNow" Live Activity), `expo-share-intent` (share sheet → Capture). All installed with
   `EXPO_OFFLINE=1 npx expo install`; each also looks itself up at runtime, so nothing breaks where it's absent.
+- **Updates over the air (2026-10-20, founder):** `expo-updates` + EAS Update. Builds take their profile's channel
+  (`development`, `preview`, `production` in `eas.json`); `runtimeVersion` follows the app version (`app.json`
+  `version`). A JavaScript-only fix reaches installed builds with `eas update --channel preview --message "…"` — the
+  phone downloads it in the background and runs it on the next open. A new native module, or a new app version, needs
+  a new build (`eas build --profile preview --platform ios`).
 - What to show is pure and tested: `src/logic/widgets/glance.ts` (next point, the widget's timeline for the rest of
   the day, when a Live Activity runs: a point on now, or within an hour of a leave-by) and
   `src/logic/capture/shared.ts`. Wiring: `src/widgets/layouts.tsx` (SwiftUI via Expo UI, `'widget'` directive —

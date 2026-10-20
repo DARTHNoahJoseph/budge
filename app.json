@@ -12,7 +12,10 @@
       "config": {
         "usesNonExemptEncryption": false
       },
-      "usesAppleSignIn": true
+      "usesAppleSignIn": true,
+      "runtimeVersion": {
+        "policy": "appVersion"
+      }
     },
     "android": {
       "package": "com.darthnoahjoseph.budge2"
@@ -103,6 +106,9 @@
         "projectId": "c016e0e7-adb7-45a9-b2f1-9626412903c1"
       }
     },
-    "owner": "darthdaddy"
+    "owner": "darthdaddy",
+    "updates": {
+      "url": "https://u.expo.dev/c016e0e7-adb7-45a9-b2f1-9626412903c1"
+    }
   }
 }
