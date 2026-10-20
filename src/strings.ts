@@ -248,6 +248,13 @@ export const S = {
     turnOnPrompt: (method: string) => `Turn on ${method} for Budge 2`,
     turnOffPrompt: (method: string) => `Turn off ${method} for Budge 2`,
   },
+  budge1: {
+    unreadable: "This file can't be read. Nothing was changed.",
+    notBudge1: "This isn't a Budge 1 export. In Budge 1, use Settings → Export my board. Nothing was changed.",
+    isBudge2: 'This is a Budge 2 export — use Import a Budge 2 export instead. Nothing was changed.',
+    newer: 'This export is from a newer Budge. Nothing was changed.',
+    damaged: 'This Budge 1 export is damaged. Nothing was changed.',
+  },
   tips: {
     todaySwipe: 'Swipe a point right for done, left for not today. Tap it for more.',
     folderDrag: 'Hold a line by its ≡ and drag to move it.',
