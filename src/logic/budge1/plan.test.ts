@@ -210,11 +210,14 @@ test('board daily log', () => {
   ]);
   assert.deepEqual(rowsOf(p, 'folder_spaces'), []);
   assert.equal(p.summary.logDays, 2);
+  assert.equal(p.summary.logFolder, true);
+  assert.equal(p.summary.folders, 0, 'ideas only; the log folder is counted by logFolder');
   assert.deepEqual(p.imported, ['daylogs']);
 
   const again = planBudge1(input(board({}, { daylogs }), { imported: new Set(['daylogs']) }));
   assert.equal(folder(again, 'b1:daylogs'), undefined);
   assert.equal(again.summary.logDays, 0);
+  assert.equal(again.summary.logFolder, false);
 });
 
 test('no board daily log folder when there are no days', () => {
@@ -350,6 +353,6 @@ test('an empty board plans nothing', () => {
   const p = planBudge1(input(board()));
   assert.deepEqual(p, {
     rows: [], imported: [],
-    summary: { folders: 0, done: 0, spacesMatched: 0, spacesMade: 0, schedules: 0, logDays: 0, skipped: 0, monthly: [], dropped: [] },
+    summary: { folders: 0, done: 0, spacesMatched: 0, spacesMade: 0, schedules: 0, logDays: 0, logFolder: false, skipped: 0, monthly: [], dropped: [] },
   });
 });

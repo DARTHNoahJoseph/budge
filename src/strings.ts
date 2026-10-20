@@ -264,7 +264,11 @@ export const S = {
     title: 'Import from Budge 1?',
     import: 'Import',
     nothingNew: 'Everything in this file is already here.',
-    done: (n: number) => `Imported ${n} folders from Budge 1.`,
+    /** The import's toast: every folder made, the daily log one too. */
+    done: (s: Summary) => {
+      const n = s.folders + (s.logFolder ? 1 : 0);
+      return `Imported ${n} ${n === 1 ? 'folder' : 'folders'} from Budge 1.`;
+    },
     monthlyNote: "Check these — monthly isn't in Budge 2 yet, so each is set for its next date:",
     droppedNote: (titles: string) => `Couldn't read a schedule for: ${titles}`,
     /** The confirmation's body: a line per non-zero count, then the monthly and unreadable-schedule notes. */

@@ -23,6 +23,8 @@ export type PlanInput = {
 export type Summary = {
   folders: number; done: number; spacesMatched: number; spacesMade: number;
   schedules: number; logDays: number; skipped: number;
+  /** The board's daily log folder is made too (it isn't in `folders`, which counts ideas). */
+  logFolder: boolean;
   monthly: { title: string; date: string }[]; dropped: string[] /* folder titles */;
 };
 export type Plan = { rows: { table: Table; row: Row }[]; imported: string[] /* the new full kv array */; summary: Summary };
@@ -104,7 +106,7 @@ export function planBudge1(input: PlanInput): Plan {
   const { board, now, shared, imported, existing } = input;
   const today = ymd(input.today) ?? ymd(new Date(now).toISOString().slice(0, 10))!;
   const rows: Plan['rows'] = [];
-  const summary: Summary = { folders: 0, done: 0, spacesMatched: 0, spacesMade: 0, schedules: 0, logDays: 0, skipped: 0, monthly: [], dropped: [] };
+  const summary: Summary = { folders: 0, done: 0, spacesMatched: 0, spacesMade: 0, schedules: 0, logDays: 0, logFolder: false, skipped: 0, monthly: [], dropped: [] };
   const added: string[] = [];
 
   // Which ideas come across.
@@ -250,6 +252,7 @@ export function planBudge1(input: PlanInput): Plan {
         row: { id: `${LOG_FOLDER}:${key(...e.date)}`, folder_id: LOG_FOLDER, kind: 'text', body: `${label(e.date, today[0])} — ${e.text}`, checked: 0, position: pos(i) },
       }));
       summary.logDays = days.length;
+      summary.logFolder = true;
       added.push(DAYLOGS);
     }
   } else if (!imported.has(DAYLOGS)) added.push(DAYLOGS);

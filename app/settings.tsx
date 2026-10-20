@@ -246,7 +246,7 @@ export default function Settings() {
             writeBeforeImport(store.exportAll());
             if (store.importBudge1(plan)) {
               haptic('success');
-              undoToast(store, S.budge1.done(plan.summary.folders));
+              undoToast(store, S.budge1.done(plan.summary));
             } else toast(S.toasts.importFailed);
           } catch {
             toast(S.toasts.importFailed);
