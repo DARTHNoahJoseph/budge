@@ -122,6 +122,19 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .ordhead { display: flex; justify-content: space-between; align-items: center; }
 .reset { border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; cursor: pointer; padding: 0; }
 .askopt { background: var(--ground); color: var(--ink); font-weight: 600; }
+.kindwrap { position: relative; flex: none; z-index: 10; }
+.kfan { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+.kfan.open { pointer-events: auto; }
+.kopt { position: absolute; left: -30px; top: -30px; width: 60px; height: 60px; border-radius: 50%; border: 0; display: grid; place-items: center; align-content: center; gap: 1px;
+  background: var(--surface); color: var(--accent); font: inherit; font-size: 10px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 6px 18px var(--tab-shade), 0 0 0 1px var(--line);
+  opacity: 0; transform: translate(0, 0) scale(.4);
+  transition: transform .34s cubic-bezier(.2,.9,.25,1) var(--d), opacity .2s ease var(--d); }
+.kopt svg { width: 22px; height: 22px; }
+.kopt[data-kpick="none"] { color: var(--ink-faint); }
+.kopt.on { background: var(--accent); color: #fff; }
+.kfan.open .kopt { opacity: 1; transform: translate(var(--x), var(--y)) scale(1); }
+@media (prefers-reduced-motion: reduce) { .kopt { transition: opacity .2s ease; transform: translate(var(--x), var(--y)); } }
 .kindbtn { flex: none; display: grid; justify-items: center; gap: 2px; border: 0; background: var(--ground); color: var(--accent); border-radius: 14px; padding: 8px 10px 6px; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; margin-top: 2px; transition: color 1.15s ease, background-color 1.15s ease; }
 .kindbtn svg { width: 26px; height: 26px; }
 .kindbtn[data-kind="none"] { color: var(--ink-faint); }
@@ -159,7 +172,10 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
     <div class="grab"></div>
     <div class="head">
       <h1 class="title" id="ftitle"></h1>
-      <button class="kindbtn" id="kindBtn" type="button"></button>
+      <div class="kindwrap">
+        <button class="kindbtn" id="kindBtn" type="button" aria-expanded="false"></button>
+        <div class="kfan" id="kfan" aria-hidden="true"></div>
+      </div>
     </div>
   </div>
   <div class="body">
@@ -176,17 +192,17 @@ const URG = [
 ];
 const cssVar = (k) => `var(--${k})`;
 const folders = [
-  { title: 'Designers table @ soharlem', urgency: 'judge', kind: 'task', spaces: ['SoHarlem'], schedule: null,
+  { title: 'Designers table @ soharlem', urgency: 'judge', kind: null, spaces: ['SoHarlem'], schedule: null,
     notes: [
       { t: 'Talk to everyone: Vargas and gang', at: '2026-10-02T00:19', step: true, done: true },
       { t: 'About five cameras, three main sewers including me, 2 assistants', at: '2026-10-02T00:21' },
       { t: 'Co-manager, possibly Kai', at: '2026-10-09T16:20', step: true },
       { t: 'Invites need to go out. A creative-focused evening.', at: '2026-10-20T09:05' },
     ] },
-  { title: 'Sewing Club', urgency: 'nudge', kind: 'habit', spaces: ['SoHarlem'], schedule: 'Wednesdays · 7–11 pm', days: [3], once: null,
+  { title: 'Sewing Club', urgency: 'nudge', kind: null, spaces: ['SoHarlem'], schedule: 'Wednesdays · 7–11 pm', days: [3], once: null,
     notes: [{ t: 'Helped Marcus; we sewed his sweater together for the most part. One or two more sessions.', at: '2026-09-23T23:45' }] },
-  { title: 'Fix the tax form', urgency: 'judge', kind: 'task', spaces: [], schedule: 'Fri 24 Oct · 10 am', days: [], once: '2026-10-24', notes: [] },
-  { title: 'Gym', urgency: 'nudge', kind: 'habit', spaces: ['Gym'], schedule: 'Sun, Mon, Thu · 8–10 pm', days: [0, 1, 4], once: null, notes: [] },
+  { title: 'Fix the tax form', urgency: 'judge', kind: null, spaces: [], schedule: 'Fri 24 Oct · 10 am', days: [], once: '2026-10-24', notes: [] },
+  { title: 'Gym', urgency: 'nudge', kind: null, spaces: ['Gym'], schedule: 'Sun, Mon, Thu · 8–10 pm', days: [0, 1, 4], once: null, notes: [] },
 ];
 const SVG = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const TABS = [
@@ -332,19 +348,21 @@ function renderPanel() {
 }
 
 function render() { renderRail(); renderPanel(); }
-function openFolder(i) { calAt = new Date('2026-10-20T12:00'); document.getElementById('rail').dataset.f = ''; cur = folders[i]; open = 'notes'; shownTs = null; delArmed = null; holdAsk = null; render(); scrim.classList.add('on'); sheet.classList.add('on'); }
+function openFolder(i) { calAt = new Date('2026-10-20T12:00'); document.getElementById('rail').dataset.f = ''; cur = folders[i]; open = 'notes'; shownTs = null; delArmed = null; holdAsk = null; fanShut(); render(); scrim.classList.add('on'); sheet.classList.add('on'); }
 function closeFolder() { scrim.classList.remove('on'); sheet.classList.remove('on'); renderList(); }
 
 const scrim = document.getElementById('scrim'), sheet = document.getElementById('sheet');
 document.getElementById('list').addEventListener('click', (e) => { const b = e.target.closest('.fcard'); if (b) openFolder(+b.dataset.i); });
 scrim.addEventListener('click', closeFolder);
 sheet.addEventListener('click', (e) => {
+  if (kfanOpen && !e.target.closest('#kindBtn, [data-kpick]')) fanShut(); // tap anywhere else: the fan tucks back in
   const tab = e.target.closest('[data-tab]'); if (tab) { open = open === tab.dataset.tab && tab.classList.contains('tab') ? null : tab.dataset.tab; shownTs = null; render(); return; }
   if (e.target.closest('[data-close]')) { open = null; render(); return; }
   const cv = e.target.closest('[data-calview]'); if (cv) { calView = cv.dataset.calview; renderPanel(); return; }
   const cn = e.target.closest('[data-cal]'); if (cn) { const k = +cn.dataset.cal; if (calView === 'week') calAt.setDate(calAt.getDate() + 7 * k); else calAt = new Date(calAt.getFullYear(), calAt.getMonth() + k, 1); renderPanel(); return; }
   const u = e.target.closest('[data-urg]'); if (u) { cur.urgency = cur.urgency === u.dataset.urg ? null : u.dataset.urg; render(); return; }
-  if (e.target.closest('#kindBtn')) { cur.kind = { none: 'habit', habit: 'task', task: null }[cur.kind || 'none']; render(); return; }
+  const pick = e.target.closest('[data-kpick]'); if (pick) { const k = pick.dataset.kpick; cur.kind = k === 'none' ? null : k; fanShut(); render(); return; }
+  if (e.target.closest('#kindBtn')) { kfanOpen ? fanShut() : fanOut(); return; }
   const tick = e.target.closest('[data-tick]'); if (tick) { const n = cur.notes[+tick.dataset.tick]; n.done = !n.done; render(); return; }
   if (e.target.closest('[data-askno]')) { holdAsk = null; renderPanel(); return; }
   const st = e.target.closest('[data-askstep]'); if (st) { const nn = cur.notes[+st.dataset.askstep]; nn.step = !nn.step; if (!nn.step) nn.done = false; holdAsk = null; renderPanel(); return; }
@@ -375,6 +393,28 @@ sheet.addEventListener('pointerdown', (e) => {
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => sheet.addEventListener(ev, () => clearTimeout(holdTimer)));
 sheet.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-note]')) e.preventDefault(); });
+
+// Habit or task fans out like the orb: the choices spring out around the button, 30 ms apart; tap one, or anywhere
+// else, and they tuck back in.
+let kfanOpen = false;
+function fanOut() {
+  const fan = document.getElementById('kfan'), btn = document.getElementById('kindBtn');
+  const opts = [['habit', 'Habit'], ['task', 'Task'], ...(cur.kind ? [['none', 'Clear']] : [])];
+  // Spread from 9 o'clock down to 6 o'clock (the button sits at the card's top right).
+  const R = 78, a0 = 180, a1 = opts.length === 3 ? 270 : 245;
+  fan.innerHTML = opts.map(([k, label], i) => {
+    const a = (a0 + (a1 - a0) * (opts.length === 1 ? 0 : i / (opts.length - 1))) * Math.PI / 180;
+    const x = Math.round(Math.cos(a) * R), y = Math.round(-Math.sin(a) * R);
+    return `<button type="button" class="kopt${cur.kind === k ? ' on' : ''}" data-kpick="${k}" style="--x:${x}px;--y:${y}px;--d:${i * 30}ms" aria-label="${label}">${KIND[k].icon}<span>${label}</span></button>`;
+  }).join('');
+  fan.setAttribute('aria-hidden', 'false'); btn.setAttribute('aria-expanded', 'true');
+  requestAnimationFrame(() => requestAnimationFrame(() => fan.classList.add('open')));
+  kfanOpen = true;
+}
+function fanShut() {
+  const fan = document.getElementById('kfan'); fan.classList.remove('open'); fan.setAttribute('aria-hidden', 'true');
+  document.getElementById('kindBtn').setAttribute('aria-expanded', 'false'); kfanOpen = false;
+}
 
 // Drag ≡ to move a note up or down within its group (Pinned, or the rest). Dropping saves the folder's own order.
 (() => {
