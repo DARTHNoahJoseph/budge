@@ -11,7 +11,8 @@
       "bundleIdentifier": "com.darthnoahjoseph.budge2",
       "config": {
         "usesNonExemptEncryption": false
-      }
+      },
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.darthnoahjoseph.budge2"
@@ -90,7 +91,8 @@
           "disableAndroid": true
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-apple-authentication"
     ],
     "experiments": {
       "typedRoutes": true

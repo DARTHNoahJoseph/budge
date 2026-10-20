@@ -1,11 +1,15 @@
-import { createContext, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { openExpoSql } from './sqlExpo';
 import { createStore, type State, type Store } from './store';
 import { memoSelect } from './memo';
+import { outgoing } from '../logic/sync/outgoing';
+import { createSync, type Sync } from '../sync/engine';
+import { remote, restore } from '../sync/remote';
 import { toast } from '../ui/toastBus';
 import { S } from '../strings';
 
-const StoreContext = createContext<Store | null>(null);
+const StoreContext = createContext<{ store: Store; sync: Sync } | null>(null);
 
 // A failing disk would fail every keystroke; say so once every few seconds, not on every key.
 let lastError = 0;
@@ -16,25 +20,71 @@ function saveFailed() {
   toast(S.saveFailed);
 }
 
-function open(): Store {
+function open(): { store: Store; sync: Sync } {
   const { sql, safe } = openExpoSql();
   let readOnly = false;
   // No backup, no migration: an unsafe database opens read-only as it is.
   const db = safe ? sql : { ...sql, transaction: () => { throw new Error('read-only: no backup'); } };
-  const store = createStore(db, { onError: saveFailed, onReadOnly: () => (readOnly = true) });
+  // Shared Spaces: which of this phone's Spaces sync (the engine keeps it current; private ones never leave).
+  let shared = new Set<string>();
+  const store = createStore(db, {
+    onError: saveFailed,
+    onReadOnly: () => (readOnly = true),
+    outgoing: (changed, before, after) => (shared.size ? outgoing(changed, before, after, shared) : []),
+  });
   if (readOnly || store.isReadOnly()) setTimeout(() => toast(S.readOnly), 1600);
-  return store;
+  const sync = createSync(store, remote, (ids) => (shared = ids));
+  return { store, sync };
+}
+
+const EVERY_MS = 60_000;
+const AFTER_EDIT_MS = 1500;
+
+/** Sync runs on open, on coming back, shortly after an edit to a shared Space, and every minute while open. */
+function useSyncLoop(store: Store, sync: Sync) {
+  useEffect(() => {
+    let alive = true;
+    let soon: ReturnType<typeof setTimeout> | null = null;
+    const run = () => {
+      if (alive && AppState.currentState === 'active') void sync.now();
+    };
+    void restore().then(run, () => {});
+    const every = setInterval(run, EVERY_MS);
+    const app = AppState.addEventListener('change', (st) => st === 'active' && run());
+    const edits = store.subscribe(() => {
+      if (soon || !store.pendingPushes(1).length) return;
+      soon = setTimeout(() => {
+        soon = null;
+        run();
+      }, AFTER_EDIT_MS);
+    });
+    return () => {
+      alive = false;
+      clearInterval(every);
+      if (soon) clearTimeout(soon);
+      app.remove();
+      edits();
+    };
+  }, [store, sync]);
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [store] = useState(open);
-  return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;
+  const [opened] = useState(open);
+  useSyncLoop(opened.store, opened.sync);
+  return <StoreContext.Provider value={opened}>{children}</StoreContext.Provider>;
 }
 
 export function useStore(): Store {
   const s = useContext(StoreContext);
   if (!s) throw new Error('useStore outside StoreProvider');
-  return s;
+  return s.store;
+}
+
+/** Shared Spaces: share, invite, join, leave, sync now. */
+export function useSync(): Sync {
+  const s = useContext(StoreContext);
+  if (!s) throw new Error('useSync outside StoreProvider');
+  return s.sync;
 }
 
 /**
