@@ -84,6 +84,7 @@ export const S = {
   signInFailed: 'Signing in didn’t work. Try again in a moment.',
   shareNeedsBuild: 'Sharing works in the Budge 2 app itself, not in Expo Go.',
   offline: 'Can’t reach Budge’s server right now. Your changes are safe here and will go when it’s back.',
+  cantUndoShared: 'Someone else has changed it since — it can’t be undone now.',
   forWhom: (who: string) => `For ${who}`,
   everyone: 'everyone',
   me: 'me',

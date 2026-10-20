@@ -114,7 +114,7 @@ statements it counts as destructive (`drop …`) — use `alter …` where possi
   proved. `remote.ts` (supabase-js, Sign in with Apple, Keychain session), `flows.ts`.
 - **Assigning (founder: first version):** folder → a time → "For everyone / me / Sam" (`store.assignSchedule`,
   undoable). `toEngine(…, me)` leaves times assigned to someone else out of Today, Calendar, the widget and nudges.
-- **Reviews:** server ×2, phone ×3 so far (a 4th running at the time of writing) — every Critical/Important fixed,
+- **Reviews:** server ×2, phone ×4 — every Critical/Important fixed,
   each as a test.
 - **Not yet:** "who added it" initials, gathered Updates ("Sam added Groceries"), deleting your account in the app
   (Edge Function), handing a Space over, quotas, live updates (private Broadcast). Phone check with two phones after the

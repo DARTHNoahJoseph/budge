@@ -662,3 +662,63 @@ test('a change made just as someone deleted the row brings it back (never silent
   await olive.sync.now();
   assert.equal(olive.store.getState().blocks[b.id]?.body, 'typed just then');
 });
+
+// ── The fourth phone-side review's case (2026-10-20) ──────────────────────────────────────────────────────────
+
+test('a folder moved between two shared Spaces stays on the phone of someone in both — in either server order', async () => {
+  for (const reverse of [false, true]) {
+    const srv = new FakeServer();
+    const olive = phone(srv, 'u-olive');
+    const r = srv.remote('u-kim');
+    const pull = r.pull;
+    r.pull = async (c) => {
+      const p = await pull(c);
+      if (reverse) p.folders.reverse();
+      return p;
+    };
+    const kim = phone(srv, 'u-kim', r);
+    const a = olive.store.createSpace('A', '#111111')!;
+    const b = olive.store.createSpace('B', '#222222')!;
+    const f = olive.store.createFolderWith({ title: 'Trip', lines: [{ kind: 'text', body: 'passport' }], spaceIds: [b.id] }, 'Made')!;
+    await kim.sync.join(await olive.sync.share(a.id), 'Kim');
+    await kim.sync.join(await olive.sync.share(b.id), 'Kim');
+    olive.store.setFolderSpaces(f.id, [a.id]); // B → A
+    await olive.sync.now();
+    await kim.sync.now();
+    olive.store.setFolderSpaces(f.id, [b.id]); // A → B
+    await olive.sync.now();
+    await kim.sync.now();
+    assert.deepEqual(titles(kim.store), ['Trip'], reverse ? 'tombstone first' : 'live row first');
+    assert.deepEqual(Object.values(kim.store.getState().blocks).map((x) => x.body), ['passport']);
+  }
+});
+
+test('changing a time keeps who it’s for', () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const f = olive.store.createFolder({ title: 'Kids' })!;
+  olive.store.setSchedule(f.id, { recur: 'weekly', days: [1], date: null, startMinute: 900, durationMinutes: 30 });
+  const sid = Object.keys(olive.store.getState().schedules)[0];
+  olive.store.assignSchedule(sid, 'u-sam');
+  olive.store.setSchedule(f.id, { recur: 'weekly', days: [2], date: null, startMinute: 930, durationMinutes: 30 });
+  assert.deepEqual(Object.values(olive.store.getState().schedules).map((x) => [x.days, x.assignedTo]), [[[2], 'u-sam']]);
+});
+
+test('a retired Undo step is known as retired (the toast says why it can’t undo)', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolder({ title: 'L' })!;
+  olive.store.addToSpace([f.id], home.id);
+  await ed.sync.join(await olive.sync.share(home.id), 'Ed');
+  const b = olive.store.addBlock(f.id, 'text')!;
+  const mark = olive.store.undoMark();
+  assert.equal(olive.store.undoRetired(mark), false);
+  await olive.sync.now();
+  await ed.sync.now();
+  ed.store.updateBlock(b.id, { body: 'Ed’s' });
+  await ed.sync.now();
+  await olive.sync.now();
+  assert.equal(olive.store.undoRetired(mark), true);
+});

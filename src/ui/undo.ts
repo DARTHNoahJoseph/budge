@@ -10,6 +10,7 @@ export function undoToast(store: Store, msg: string): void {
     label: S.undo,
     onPress: () => {
       if (store.undo(mark)) haptic('light');
+      else if (store.undoRetired(mark)) toast(S.cantUndoShared);
     },
   });
 }

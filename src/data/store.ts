@@ -92,6 +92,8 @@ export interface Store {
    */
   undo(mark?: number | null): string | null;
   undoMark(): number | null;
+  /** Whether that Undo step was retired because someone else changed what it made (shared Spaces). */
+  undoRetired(mark: number | null): boolean;
   /** What Undo would undo right now (for "Undo Marked done?"), or null. */
   undoLabel(): string | null;
   /** How long ago (ms) the newest undoable action was, or null. */
@@ -420,6 +422,8 @@ export function createStore(
   }
 
   let generation = 0;
+  /** Undo steps retired by someone else's change (this session; for the toast's explanation). */
+  const retired = new Set<number>();
 
   /**
    * The undo entries that remember rows the server is about to change, with the other person's newer fields taken in
@@ -600,6 +604,7 @@ export function createStore(
     },
     canUndo: () => undoStack.length > 0,
     undoMark: () => undoStack[undoStack.length - 1]?.seq ?? null,
+    undoRetired: (mark) => mark !== null && retired.has(mark),
     undoLabel: () => undoStack[undoStack.length - 1]?.label ?? null,
     undoAge: () => {
       const top = undoStack[undoStack.length - 1];
@@ -837,11 +842,11 @@ export function createStore(
       if (!s && !existing.length) return false;
       return store.mutate(s ? 'Scheduled' : 'Removed the schedule', (tx) => {
         for (const x of existing) tx.remove('schedules', { id: x.id });
-        // A new schedule keeps the travel time the user already gave for this folder.
+        // A new schedule keeps the travel time the user already gave for this folder, and who it's for.
         const keep = existing[0];
         if (s)
           tx.put('schedules', scheduleRow({
-            travelMinutes: keep?.travelMinutes ?? null, travelSource: keep?.travelSource ?? null,
+            travelMinutes: keep?.travelMinutes ?? null, travelSource: keep?.travelSource ?? null, assignedTo: keep?.assignedTo ?? null,
             ...s, id: newId(now()), folderId,
           }));
         touch(tx, folderId);
@@ -985,7 +990,10 @@ export function createStore(
         const i = undoStack.findIndex((x) => x.seq === e.seq);
         if (i < 0) continue;
         if (e.snaps.length) undoStack[i] = e;
-        else undoStack.splice(i, 1);
+        else {
+          undoStack.splice(i, 1);
+          retired.add(e.seq);
+        }
       }
       return true;
     },

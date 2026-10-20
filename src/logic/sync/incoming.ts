@@ -118,9 +118,16 @@ export function incoming(
     set('spaces', id, keep('spaces', id, { id, name: s.name, color: s.color, symbol: s.symbol ?? null, position: have ? have.position : position++ }));
   }
 
+  // Folders this pull has live in a Space here: a tombstone for one of them elsewhere (it moved) only unlinks it there,
+  // whatever order the server listed them in (fourth review, 2026-10-20).
+  const arriving = new Set(
+    pull.folders.filter((r) => (r.deleted_at === null || r.deleted_at === undefined) && toPhone.has(String(r.space_id))).map((r) => String(r.id)),
+  );
+
   // Folders and their lines leave together.
   const dropFolder = (folderId: string, spaceId: string) => {
     set('folder_spaces', link(folderId, spaceId), null);
+    if (arriving.has(folderId)) return; // it lives on, in the Space it moved to
     if (phone.spacesOf(folderId).some((s) => s !== spaceId)) return; // still in one of this phone's other Spaces
     removed.add(folderId);
     set('folders', folderId, null);
@@ -141,7 +148,9 @@ export function incoming(
   }
 
   const live = new Set<string>(); // folders that exist after this pull
-  for (const r of pull.folders) {
+  const dead = (r: Row) => r.deleted_at !== null && r.deleted_at !== undefined;
+  // Live rows first, so a moved folder's new link is in place before its old Space's tombstone is read.
+  for (const r of [...pull.folders.filter((x) => !dead(x)), ...pull.folders.filter(dead)]) {
     const id = String(r.id);
     const space = toPhone.get(String(r.space_id));
     if (space === undefined || isWaiting('folders', id)) continue;

@@ -211,8 +211,8 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
             const now = view.get(t, p.id);
             const f = now && String(t === 'folders' ? now.id : now.folder_id);
             const homes = readHomes(store.getState().kv);
-            if (!now || !f || homeSpace(view.spacesOf(f), sharedMap(state()), homes.get(f)) !== p.spaceId) return;
-            // A folder brings its lines with it.
+            if (!now || !f || homeSpace(view.spacesOf(f), sharedMap(state()), homes.get(f)) === null) return;
+            // Sent whole to where it lives now (which may not be where the change was queued); a folder brings its lines.
             for (const w of revived(view, [{ table: t, id: p.id }], sharedMap(state()), homes)) {
               await sendRows(w.table as ContentTable, [{ ...w.row!, space_id: spaces[w.spaceId].server, deleted_at: null }]);
             }
