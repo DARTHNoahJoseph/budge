@@ -34,8 +34,9 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   or month on top and arrows to move through it, the folder's days marked in its urgency color; hold a note to get "Make it a subtask?" (and back again); the notes box always says "Add note"; hold a note to pin it to the top (or make it a subtask); drag ≡ to reorder
   (switches to "Your order", with "Newest first" to go back); Habit or task is now a button at the card's top right
   (two circling arrows = habit, a check = task). Tapping it fans the choices out like the orb (30 ms apart, no bounce);
-  every folder starts at "not set". The folders themselves (Home cards and the open card) take their urgency color, in a shade as deep as the urgency
-  (Nudge lightest … Judge deepest; none set: plain); the tabs stay neutral.
+  every folder starts at "not set". Home's folder cards are filled with their urgency color like the Calendar's blocks (90%, white text; none set: plain);
+  the open card keeps a light tint; the tabs stay neutral. The habit/task fan behaves like the orb's: icon and name, no
+  circles, a soft glow under the finger; tap to open, or press and slide onto a choice and let go.
   For your OK before the spec is updated.
 
 - **Research: shared Spaces in team workflows** — `docs/research/reports/Shared spaces in team workflows.md`. How
