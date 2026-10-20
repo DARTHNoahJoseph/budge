@@ -1,0 +1,323 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planBudge1, type Plan, type PlanInput } from './plan';
+import type { B1Board, B1Idea, B1Schedule } from './read';
+import type { Row, Table } from '../../data/rows';
+import { S } from '../../strings';
+
+const NOW = Date.parse('2026-10-20T12:00:00.000Z');
+
+const board = (ideas: Record<string, B1Idea> = {}, more: Partial<B1Board> = {}): B1Board => ({
+  ideas,
+  daylogs: {},
+  spaces: {},
+  ...more,
+});
+const input = (b: B1Board, over: Partial<PlanInput> = {}): PlanInput => ({
+  board: b,
+  today: '2026-10-20',
+  now: NOW,
+  spaces: [],
+  shared: new Set(),
+  imported: new Set(),
+  existing: new Set(),
+  ...over,
+});
+const rowsOf = (p: Plan, table: Table): Row[] => p.rows.filter((r) => r.table === table).map((r) => r.row);
+const folder = (p: Plan, id: string) => rowsOf(p, 'folders').find((r) => r.id === id);
+const blocksOf = (p: Plan, folderId: string) => rowsOf(p, 'blocks').filter((r) => r.folder_id === folderId);
+const schedulesOf = (p: Plan) => rowsOf(p, 'schedules');
+const oneSchedule = (s: B1Schedule, today = '2026-10-20') => {
+  const p = planBudge1(input(board({ i1: { title: 'Run', schedules: [s] } }), { today }));
+  return { p, rows: schedulesOf(p) };
+};
+
+test('an idea becomes a folder with Budge 2 columns', () => {
+  const p = planBudge1(input(board({ i1: { title: 'Run', color: '#ff0000', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-02-01T00:00:00.000Z' } })));
+  assert.deepEqual(folder(p, 'b1:i1'), {
+    id: 'b1:i1', title: 'Run', color: '#ff0000', symbol: null, gravity: null, pinned: 0, pin_order: null,
+    created_at: Date.parse('2026-01-01T00:00:00.000Z'), touched_at: Date.parse('2026-02-01T00:00:00.000Z'),
+    completed_at: null, deleted_at: null,
+  });
+  assert.equal(p.summary.folders, 1);
+  assert.equal(p.summary.done, 0);
+});
+
+test('notes paragraphs become text blocks', () => {
+  const p = planBudge1(input(board({ i1: { notes: 'a\n\nb\n\n\nc' } })));
+  assert.deepEqual(blocksOf(p, 'b1:i1'), [
+    { id: 'b1:i1:n0', folder_id: 'b1:i1', kind: 'text', body: 'a', checked: 0, position: 1024 },
+    { id: 'b1:i1:n1', folder_id: 'b1:i1', kind: 'text', body: 'b', checked: 0, position: 2048 },
+    { id: 'b1:i1:n2', folder_id: 'b1:i1', kind: 'text', body: 'c', checked: 0, position: 3072 },
+  ]);
+});
+
+test('day log after notes, oldest first', () => {
+  const p = planBudge1(input(board({ i1: { notes: 'n', dayLog: [
+    { date: '2026-10-03', text: 'x' },
+    { date: '2025-01-02', text: 'y' },
+    { date: '2026-10-03', text: '' },
+  ] } })));
+  assert.deepEqual(blocksOf(p, 'b1:i1').map((b) => [b.id, b.kind, b.body, b.position]), [
+    ['b1:i1:n0', 'text', 'n', 1024],
+    ['b1:i1:lh', 'heading', S.budge1.logHeading, 2048],
+    ['b1:i1:l0', 'text', 'Jan 2, 2025 — y', 3072],
+    ['b1:i1:l1', 'text', 'Oct 3 — x', 4096],
+  ]);
+});
+
+test('day log entries on the same date keep createdAt order', () => {
+  const p = planBudge1(input(board({ i1: { dayLog: [
+    { date: '2026-10-03', text: 'later', createdAt: '2026-10-03T10:00:00Z' },
+    { date: '2026-10-03', text: 'earlier', createdAt: '2026-10-03T09:00:00Z' },
+  ] } })));
+  assert.deepEqual(blocksOf(p, 'b1:i1').map((b) => b.body), [S.budge1.logHeading, 'Oct 3 — earlier', 'Oct 3 — later']);
+});
+
+const sched = (r: Row) => ({ recur: r.recur, days: r.days, date: r.date, start: r.start_minute, duration: r.duration_minutes });
+
+test('schedule: daily 09:00–09:30 is every day of the week', () => {
+  const { rows } = oneSchedule({ recur: 'daily', time: '09:00', endTime: '09:30' });
+  assert.deepEqual(rows.map(sched), [{ recur: 'weekly', days: '0,1,2,3,4,5,6', date: null, start: 540, duration: 30 }]);
+});
+
+test('schedule: weekly days are de-duplicated, 0–6 only, sorted', () => {
+  const { rows } = oneSchedule({ recur: 'weekly', days: [3, 1, 1, 9, 'x'] });
+  assert.equal(rows[0].recur, 'weekly');
+  assert.equal(rows[0].days, '1,3');
+});
+
+test('schedule: weekly with no days but a date is that weekday', () => {
+  const { rows } = oneSchedule({ recur: 'weekly', date: '2026-10-22' });
+  assert.deepEqual(rows.map(sched), [{ recur: 'weekly', days: '4', date: null, start: null, duration: null }]);
+});
+
+test('schedule: an end time past midnight wraps', () => {
+  const { rows } = oneSchedule({ recur: 'once', date: '2026-11-01', time: '22:00', endTime: '01:00' });
+  assert.deepEqual(rows.map(sched), [{ recur: 'once', days: '', date: '2026-11-01', start: 1320, duration: 180 }]);
+});
+
+test('schedule: no recur with a date and no time is an untimed one-off', () => {
+  const { rows } = oneSchedule({ date: '2026-11-01' });
+  assert.deepEqual(rows.map(sched), [{ recur: 'once', days: '', date: '2026-11-01', start: null, duration: null }]);
+});
+
+test('schedule: a start with no, zero or unreadable end lasts 60 minutes', () => {
+  for (const endTime of [undefined, '10:00', '25:00']) {
+    const { rows } = oneSchedule({ recur: 'once', date: '2026-11-01', time: '10:00', endTime });
+    assert.equal(rows[0].start_minute, 600);
+    assert.equal(rows[0].duration_minutes, 60, String(endTime));
+  }
+});
+
+test('schedule: an unreadable time is untimed', () => {
+  const { rows } = oneSchedule({ recur: 'once', date: '2026-11-01', time: '24:00', endTime: '25:00' });
+  assert.equal(rows[0].start_minute, null);
+  assert.equal(rows[0].duration_minutes, null);
+});
+
+test('schedule: monthly on the 31st becomes the next one-off this month', () => {
+  const { p, rows } = oneSchedule({ recur: 'monthly', date: '2026-01-31' });
+  assert.deepEqual(rows.map(sched), [{ recur: 'once', days: '', date: '2026-10-31', start: null, duration: null }]);
+  assert.deepEqual(p.summary.monthly, [{ title: 'Run', date: '2026-10-31' }]);
+});
+
+test('schedule: monthly on the 31st after it has passed clamps to next month’s last day', () => {
+  const { rows } = oneSchedule({ recur: 'monthly', date: '2026-01-31' }, '2026-11-05');
+  assert.equal(rows[0].date, '2026-11-30');
+});
+
+test('schedule: monthly earlier in the month than today goes to next month, across a year', () => {
+  const { rows } = oneSchedule({ recur: 'monthly', date: '2026-01-02' }, '2026-12-20');
+  assert.equal(rows[0].date, '2027-01-02');
+});
+
+test('schedule: weekly with no days and no date is dropped and listed', () => {
+  const { p, rows } = oneSchedule({ recur: 'weekly' });
+  assert.deepEqual(rows, []);
+  assert.deepEqual(p.summary.dropped, ['Run']);
+  assert.equal(p.summary.schedules, 0);
+});
+
+test('schedule: once with no date, unknown recur and a non-object are dropped', () => {
+  const p = planBudge1(input(board({ i1: { title: 'Run', schedules: [{ recur: 'once' }, { recur: 'yearly', date: '2026-11-01' }, 'x', { date: '2026-02-30' }] } })));
+  assert.deepEqual(schedulesOf(p), []);
+  assert.deepEqual(p.summary.dropped, ['Run', 'Run', 'Run', 'Run']);
+});
+
+test('schedule rows carry no travel and no assignee', () => {
+  const { rows } = oneSchedule({ id: 's', recur: 'once', date: '2026-11-01' });
+  assert.deepEqual(rows[0], {
+    id: 'b1:i1:s', folder_id: 'b1:i1', recur: 'once', days: '', date: '2026-11-01', start_minute: null,
+    duration_minutes: null, travel_minutes: null, travel_source: null, assigned_to: null,
+  });
+});
+
+test('schedule ids', () => {
+  const p = planBudge1(input(board({ i1: { schedules: [{ id: 's', date: '2026-11-01' }, { id: 's', date: '2026-11-02' }] } })));
+  assert.deepEqual(schedulesOf(p).map((r) => r.id), ['b1:i1:s', 'b1:i1:1']);
+  assert.equal(p.summary.schedules, 2);
+});
+
+test('completed idea', () => {
+  const p = planBudge1(input(board({
+    a: { completed: true, completedAt: '2026-09-01T10:00:00.000Z', updatedAt: '2026-09-05T10:00:00.000Z' },
+    b: { completed: true, updatedAt: '2026-09-05T10:00:00.000Z' },
+    c: { completed: true },
+    d: { completed: false, completedAt: '2026-09-01T10:00:00.000Z' },
+  })));
+  assert.equal(folder(p, 'b1:a')?.completed_at, Date.parse('2026-09-01T10:00:00.000Z'));
+  assert.equal(folder(p, 'b1:b')?.completed_at, Date.parse('2026-09-05T10:00:00.000Z'));
+  assert.equal(folder(p, 'b1:c')?.completed_at, NOW);
+  assert.equal(folder(p, 'b1:d')?.completed_at, null);
+  assert.equal(p.summary.done, 3);
+});
+
+test('touched_at from updatedAt, else createdAt, else now', () => {
+  const p = planBudge1(input(board({
+    a: { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-02-01T00:00:00.000Z' },
+    b: { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: 'garbage' },
+    c: {},
+  })));
+  assert.equal(folder(p, 'b1:a')?.touched_at, Date.parse('2026-02-01T00:00:00.000Z'));
+  assert.equal(folder(p, 'b1:b')?.touched_at, Date.parse('2026-01-01T00:00:00.000Z'));
+  assert.equal(folder(p, 'b1:c')?.touched_at, NOW);
+  assert.equal(folder(p, 'b1:c')?.created_at, NOW);
+});
+
+test('bad fields are dropped, not fatal', () => {
+  const p = planBudge1(input(board({ i1: { title: 5, notes: {}, dayLog: 'x', schedules: null, color: 3 }, i2: { title: '   ' } })));
+  assert.equal(folder(p, 'b1:i1')?.title, S.untitled);
+  assert.equal(folder(p, 'b1:i1')?.color, null);
+  assert.equal(folder(p, 'b1:i2')?.title, S.untitled);
+  assert.deepEqual(rowsOf(p, 'blocks'), []);
+  assert.deepEqual(rowsOf(p, 'schedules'), []);
+});
+
+test('bad day log entries are skipped', () => {
+  const p = planBudge1(input(board({ i1: { dayLog: [null, 'x', { date: 'soon', text: 'a' }, { date: '2026-10-01', text: 7 }, { text: 'b' }] } })));
+  assert.deepEqual(blocksOf(p, 'b1:i1'), []);
+});
+
+test('board daily log', () => {
+  const daylogs = { '2026-10-02': { text: 'two' }, '2026-10-01': { text: 'one' }, '2026-10-03': { text: '  ' }, nope: { text: 'z' } };
+  const p = planBudge1(input(board({}, { daylogs })));
+  const f = folder(p, 'b1:daylogs');
+  assert.equal(f?.title, S.budge1.dailyLogTitle);
+  assert.deepEqual(blocksOf(p, 'b1:daylogs'), [
+    { id: 'b1:daylogs:2026-10-01', folder_id: 'b1:daylogs', kind: 'text', body: 'Oct 1 — one', checked: 0, position: 1024 },
+    { id: 'b1:daylogs:2026-10-02', folder_id: 'b1:daylogs', kind: 'text', body: 'Oct 2 — two', checked: 0, position: 2048 },
+  ]);
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), []);
+  assert.equal(p.summary.logDays, 2);
+  assert.deepEqual(p.imported, ['daylogs']);
+
+  const again = planBudge1(input(board({}, { daylogs }), { imported: new Set(['daylogs']) }));
+  assert.equal(folder(again, 'b1:daylogs'), undefined);
+  assert.equal(again.summary.logDays, 0);
+});
+
+test('no board daily log folder when there are no days', () => {
+  const p = planBudge1(input(board({}, { daylogs: { '2026-10-01': { text: '' } } })));
+  assert.deepEqual(p.rows, []);
+  assert.deepEqual(p.imported, []);
+});
+
+const W = { id: 'w', name: 'Work', position: 1024 };
+
+test('spaces: matches an unshared space by trimmed, case-insensitive name', () => {
+  const p = planBudge1(input(board({ i1: { spaces: ['s1'] } }, { spaces: { s1: { name: ' work ', color: '#123456' } } }), { spaces: [W] }));
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), [{ folder_id: 'b1:i1', space_id: 'w' }]);
+  assert.deepEqual(rowsOf(p, 'spaces'), []);
+  assert.equal(p.summary.spacesMatched, 1);
+  assert.equal(p.summary.spacesMade, 0);
+});
+
+test('spaces: an unshared match wins over a shared one', () => {
+  const p = planBudge1(input(board({ i1: { spaces: ['s1'] } }, { spaces: { s1: { name: 'Work' } } }), {
+    spaces: [W, { id: 'w2', name: 'WORK', position: 2048 }], shared: new Set(['w']),
+  }));
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), [{ folder_id: 'b1:i1', space_id: 'w2' }]);
+});
+
+test('spaces: never a shared space', () => {
+  const p = planBudge1(input(board({ i1: { spaces: ['s1'] } }, { spaces: { s1: { name: 'Work', color: '#123456' } } }), {
+    spaces: [W], shared: new Set(['w']),
+  }));
+  assert.deepEqual(rowsOf(p, 'spaces'), [{ id: 'b1s:s1', name: 'Work (Budge 1)', color: '#123456', position: 2048, symbol: null }]);
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), [{ folder_id: 'b1:i1', space_id: 'b1s:s1' }]);
+  assert.equal(p.summary.spacesMade, 1);
+  assert.equal(p.summary.spacesMatched, 0);
+});
+
+test('spaces: no match makes new spaces after Budge 2’s, in Budge 1 order', () => {
+  const p = planBudge1(input(board(
+    { i1: { spaces: ['a', 'b'] }, i2: { spaces: ['c'] } },
+    { spaces: { a: { name: 'Gym', color: '#aaaaaa', order: 2 }, b: { name: 'Home', color: '#bbbbbb', order: 0 }, c: { name: 'Read', color: 5, order: 1 } } },
+  ), { spaces: [W, { id: 'x', name: 'Other', position: 5000 }] }));
+  const made = rowsOf(p, 'spaces');
+  assert.deepEqual(made.map((s) => [s.id, s.name, s.position]), [['b1s:b', 'Home', 6024], ['b1s:c', 'Read', 7048], ['b1s:a', 'Gym', 8072]]);
+  assert.equal(made[0].color, '#bbbbbb');
+  assert.equal(typeof made[1].color, 'string');
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), [
+    { folder_id: 'b1:i1', space_id: 'b1s:a' },
+    { folder_id: 'b1:i1', space_id: 'b1s:b' },
+    { folder_id: 'b1:i2', space_id: 'b1s:c' },
+  ]);
+  assert.equal(p.summary.spacesMade, 3);
+});
+
+test('spaces: with no Budge 2 spaces the first new one is at 1024', () => {
+  const p = planBudge1(input(board({ i1: { spaces: ['a'] } }, { spaces: { a: { name: 'Gym' } } })));
+  assert.equal(rowsOf(p, 'spaces')[0].position, 1024);
+});
+
+test('unused Budge 1 space isn’t made', () => {
+  const p = planBudge1(input(board({ i1: {} }, { spaces: { a: { name: 'Gym' } } })));
+  assert.deepEqual(rowsOf(p, 'spaces'), []);
+  assert.equal(p.summary.spacesMade, 0);
+});
+
+test('a space used only by an already-imported idea isn’t made', () => {
+  const p = planBudge1(input(board({ i1: { spaces: ['a'] } }, { spaces: { a: { name: 'Gym' } } }), { imported: new Set(['i1']) }));
+  assert.deepEqual(p.rows, []);
+});
+
+test('unknown or nameless space id on an idea is ignored', () => {
+  const p = planBudge1(input(board({ i1: { spaces: ['nope', 'blank', 7] } }, { spaces: { blank: { name: '  ' } } })));
+  assert.deepEqual(rowsOf(p, 'spaces'), []);
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), []);
+  assert.ok(folder(p, 'b1:i1'));
+});
+
+test('idea with no spaces has no folder_spaces', () => {
+  const p = planBudge1(input(board({ i1: {} }, { spaces: { a: { name: 'Gym' } } }), { spaces: [W] }));
+  assert.deepEqual(rowsOf(p, 'folder_spaces'), []);
+});
+
+test('re-import: an imported idea is skipped', () => {
+  const p = planBudge1(input(board({ i1: { title: 'A', notes: 'n', schedules: [{ date: '2026-11-01' }] } }), { imported: new Set(['i1']) }));
+  assert.deepEqual(p.rows, []);
+  assert.equal(p.summary.skipped, 1);
+  assert.equal(p.summary.folders, 0);
+});
+
+test('re-import: an idea whose folder is already here is skipped', () => {
+  const p = planBudge1(input(board({ i1: {} }), { existing: new Set(['b1:i1']) }));
+  assert.deepEqual(p.rows, []);
+  assert.equal(p.summary.skipped, 1);
+});
+
+test('re-import: plan.imported is old ∪ new ids, sorted', () => {
+  const p = planBudge1(input(board({ z: {}, b: {}, a: {} }), { imported: new Set(['b', 'old']) }));
+  assert.deepEqual(p.imported, ['a', 'old', 'b', 'z'].sort());
+  assert.deepEqual(rowsOf(p, 'folders').map((f) => f.id).sort(), ['b1:a', 'b1:z']);
+});
+
+test('an empty board plans nothing', () => {
+  const p = planBudge1(input(board()));
+  assert.deepEqual(p, {
+    rows: [], imported: [],
+    summary: { folders: 0, done: 0, spacesMatched: 0, spacesMade: 0, schedules: 0, logDays: 0, skipped: 0, monthly: [], dropped: [] },
+  });
+});
