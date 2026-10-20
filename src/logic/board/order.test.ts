@@ -52,7 +52,7 @@ const g = (id: string, title: string, touchedAt: number, createdAt: number, colo
   id, title, touchedAt, createdAt, color, pinOrder, completedAt: null,
 });
 
-test('Home can be ordered by most recent (default), newest made, or A–Z; pins keep their own order', () => {
+test('Home can be ordered by most urgent (default), newest made, or A–Z; pins keep their own order', () => {
   const st = state([g('a', 'banana', 30, 1), g('b', 'Apple', 10, 3), g('c', 'cherry', 20, 2), g('p', 'pin', 1, 1, null, 5)] as never) as never;
   assert.deepEqual(ids(homeSections(st, null).rest), ['a', 'c', 'b']);
   assert.deepEqual(ids(homeSections(st, null, { sort: 'created', color: null }).rest), ['b', 'c', 'a']);
@@ -74,8 +74,24 @@ test('a color filters Home (pins, the rest and Completed), together with the Spa
 });
 
 test('Home view prefs: read safely, defaults when missing or odd', () => {
-  assert.deepEqual(parseHomeView(undefined), { sort: 'recent', color: null });
+  assert.deepEqual(parseHomeView(undefined), { sort: 'urgent', color: null });
   assert.deepEqual(parseHomeView('{"sort":"title","color":"#F00"}'), { sort: 'title', color: '#F00' });
-  assert.deepEqual(parseHomeView('{"sort":"nope","color":5}'), { sort: 'recent', color: null });
-  assert.deepEqual(parseHomeView('garbage'), { sort: 'recent', color: null });
+  assert.deepEqual(parseHomeView('{"sort":"nope","color":5}'), { sort: 'urgent', color: null });
+  assert.deepEqual(parseHomeView('garbage'), { sort: 'urgent', color: null });
+});
+
+test('Home is ordered most urgent first by default: Judge to Nudge, unset last, ties by last touched; pins keep their order', () => {
+  const u = (id: string, gravity: number | null, touchedAt: number, pinOrder: number | null = null) =>
+    ({ ...f(id, touchedAt, pinOrder), gravity });
+  const st = state([u('nudge', 1, 50), u('none', null, 99), u('judge', 5, 1), u('hudge-old', 4, 2), u('hudge-new', 4, 9), u('pin', 1, 1, 5)] as never) as never;
+  assert.deepEqual(ids(homeSections(st, null).rest), ['judge', 'hudge-new', 'hudge-old', 'nudge', 'none']);
+  assert.deepEqual(ids(homeSections(st, null).pinned), ['pin']);
+  assert.deepEqual(ids(homeSections(st, null, { sort: 'recent', color: null }).rest), ['none', 'nudge', 'hudge-new', 'hudge-old', 'judge']);
+});
+
+test('the Home view defaults to most urgent, and keeps an order someone chose', () => {
+  assert.equal(parseHomeView(undefined).sort, 'urgent');
+  assert.equal(parseHomeView('{"sort":"recent"}').sort, 'recent');
+  assert.equal(parseHomeView('{"sort":"urgent"}').sort, 'urgent');
+  assert.equal(parseHomeView('not json').sort, 'urgent');
 });

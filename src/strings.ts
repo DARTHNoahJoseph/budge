@@ -217,7 +217,7 @@ export const S = {
   noSymbol: 'No symbol',
   noSymbolShort: 'None',
   homeView: 'Order and color',
-  sorts: { recent: 'Most recent', created: 'Newest made', title: 'A–Z' },
+  sorts: { urgent: 'Most urgent', recent: 'Most recent', created: 'Newest made', title: 'A–Z' },
   colorFilter: 'Color…',
   anyColor: 'Any color',
   colorEmpty: 'Nothing in this color',

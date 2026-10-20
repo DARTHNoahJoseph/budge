@@ -62,7 +62,7 @@ export default function Home() {
   const colorChip = view.color ? { hex: view.color, name: COLORS.find((c) => c.hex === view.color)?.name ?? S.colorFilter } : null;
 
   function chooseView() {
-    const sorts = (['recent', 'created', 'title'] as const);
+    const sorts = (['urgent', 'recent', 'created', 'title'] as const);
     ActionSheetIOS.showActionSheetWithOptions(
       { title: S.homeView, options: [...sorts.map((k) => (k === view.sort ? `✓ ${S.sorts[k]}` : S.sorts[k])), S.colorFilter, S.cancel], cancelButtonIndex: sorts.length + 1 },
       (i) => {

@@ -8,17 +8,21 @@ export function between(a: number | null, b: number | null): number {
   return (a + b) / 2;
 }
 
-type Placed = { id: string; pinOrder: number | null; touchedAt: number; completedAt: number | null; title?: string; createdAt?: number; color?: string | null };
+type Placed = { id: string; pinOrder: number | null; touchedAt: number; completedAt: number | null; title?: string; createdAt?: number; color?: string | null; gravity?: number | null };
 
-/** How Home is ordered (pins always keep their own order) and an optional color filter, composed with the Space. */
-export type HomeView = { sort: 'recent' | 'created' | 'title'; color: string | null };
-export const DEFAULT_HOME_VIEW: HomeView = { sort: 'recent', color: null };
+/**
+ * How Home is ordered (pins always keep their own order) and an optional color filter, composed with the Space.
+ * Most urgent first unless another order is chosen.
+ */
+export type HomeView = { sort: 'urgent' | 'recent' | 'created' | 'title'; color: string | null };
+export const DEFAULT_HOME_VIEW: HomeView = { sort: 'urgent', color: null };
+const SORTS: readonly HomeView['sort'][] = ['urgent', 'recent', 'created', 'title'];
 
 export function parseHomeView(raw: string | undefined): HomeView {
   try {
     const v = raw ? JSON.parse(raw) : null;
     return {
-      sort: v?.sort === 'created' || v?.sort === 'title' ? v.sort : 'recent',
+      sort: SORTS.includes(v?.sort) ? v.sort : DEFAULT_HOME_VIEW.sort,
       color: typeof v?.color === 'string' ? v.color : null,
     };
   } catch {
@@ -30,13 +34,15 @@ const inScope = (s: { folderSpaces: Record<string, string[]> }, scope: string | 
   (scope === null || (s.folderSpaces[f.id] ?? []).includes(scope)) && (color === null || f.color === color);
 
 const ORDER: Record<HomeView['sort'], (a: Placed, b: Placed) => number> = {
+  // Judge (5) to Nudge (1); not set yet goes last. Same urgency: last touched first.
+  urgent: (a, b) => (b.gravity ?? 0) - (a.gravity ?? 0) || b.touchedAt - a.touchedAt,
   recent: (a, b) => b.touchedAt - a.touchedAt,
   created: (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0),
   title: (a, b) => (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' }) || b.touchedAt - a.touchedAt,
 };
 
 /**
- * Home: pinned folders in their pin order, then the rest — by last touched unless another order is chosen;
+ * Home: pinned folders in their pin order, then the rest — most urgent first unless another order is chosen;
  * completed folders aren't on the board. Scoped to a Space when one is chosen (and to a color, when one is) —
  * and if that Space is gone, Home shows everything again (never an empty page).
  */
