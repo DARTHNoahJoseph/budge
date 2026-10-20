@@ -91,24 +91,34 @@ two active free projects is the limit). Never touch `budge-prod`.
 ### Phase 8 — shared Spaces (branch `phase-8`, from `phase-7`; in progress)
 
 **Server** (`supabase/migrations/`, both applied to `budge-2`): `shared_spaces` (2026-10-20) and
-`owner_reads_new_space`. Two independent security reviews, every Important finding fixed and tested.
+`owner_reads_new_space`, `space_client_ref`. Two independent security reviews, every Important finding fixed and tested.
 `npm run test:server` runs them on a local Postgres shaped like Supabase (as owner, editor, outsider, signed out; plus an
 overlapping-commit sync test). Supabase's security advisor: 3 expected WARNs (join_space, is_member, is_owner are
 callable when signed in — by design; they only answer about yourself). Note: the Supabase MCP `apply_migration` hangs on
 statements it counts as destructive (`drop …`) — use `alter …` where possible.
 
 **Phone** (all queued and saved in one transaction; private Spaces never leave the phone):
-- `src/data/schema.ts` migration 5: `outbox`, `assigned_to` on schedules/occurrences. `store.ts`: every action
-  (undo too) queues what it sends via the `outgoing` hook; `applyRemote` (not undoable, not sent back);
-  sync state in kv `sync.*` (never exported; reset by import / Delete everything).
-- `src/logic/sync/outgoing.ts` + `incoming.ts` (pure, tested): a folder's server home is its first shared Space;
-  your unsent edits win over a pull; tombstones; leaving removes the Space from your phone, stopping sharing keeps it.
-- `src/sync/engine.ts` (push then pull; two-phone tests against a fake server), `remote.ts` (supabase-js, Sign in with
-  Apple, session in the Keychain), `flows.ts`; `StoreProvider` runs sync on open, return, 1.5 s after an edit, every
-  minute. UI: Spaces → … → Share / Invite someone / Stop sharing / Leave; "Join a shared space" box; `budge2://join/<code>`.
-- **Not yet:** assigning a point to someone (data is there; picker + Today filter to build), "who added it" initials,
-  gathered Updates ("Sam added Groceries"), deleting your account in the app (Edge Function), handing a Space over,
-  quotas, live updates (private Broadcast). Phone check with two phones after the development build.
+- `src/data/schema.ts` migration 5: `outbox` (kind whole / patch / tombstone), `assigned_to` on schedules/occurrences.
+  `store.ts`: every action (undo too) queues what it sends via the `outgoing` hook (`syncHook`), with sync state, in
+  the action's own transaction; `applyRemote` (not undoable, not sent back) also rebases Undo: other people's newer
+  fields go into Undo's memory, and an Undo of something made here that someone else changed is retired whole.
+  Sync state in kv `sync.*` (`v1` cursor + Space map + lost-share tag, `members`, `me`, `homes`): never exported;
+  an import keeps the Space map and pulls again from the start; Delete everything signs out.
+- `src/logic/sync/outgoing.ts` + `incoming.ts` (pure, tested): **only changed fields are sent** (pins and bar order
+  never); a folder lives in one server Space — its sticky *home* — and adding it to another shared Space shows it
+  there on this phone only; unsent fields win over a pull; a row deleted there while this phone has edits for it comes
+  back for everyone; leaving removes the Space (stopping sharing keeps it; being removed keeps unsent work, private).
+- `src/sync/engine.ts`: pull, then push. A change the server has no row for sends the row whole (a folder with its
+  lines). Shares are tagged (`spaces.client_ref`) so a lost answer is found, never duplicated. Folders re-home whenever
+  the shared Spaces change. Two-phone tests against a fake server (`engine.test.ts`), including every case the reviews
+  proved. `remote.ts` (supabase-js, Sign in with Apple, Keychain session), `flows.ts`.
+- **Assigning (founder: first version):** folder → a time → "For everyone / me / Sam" (`store.assignSchedule`,
+  undoable). `toEngine(…, me)` leaves times assigned to someone else out of Today, Calendar, the widget and nudges.
+- **Reviews:** server ×2, phone ×3 so far (a 4th running at the time of writing) — every Critical/Important fixed,
+  each as a test.
+- **Not yet:** "who added it" initials, gathered Updates ("Sam added Groceries"), deleting your account in the app
+  (Edge Function), handing a Space over, quotas, live updates (private Broadcast). Phone check with two phones after the
+  development build.
 - **Needs the development build:** Sign in with Apple (`expo-apple-authentication`; in Expo Go Apple's token is for
   Expo Go, which Supabase rejects) — so sharing is tried on the dev build.
 
