@@ -31,7 +31,9 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   about a second when tapped; faint "SWIPE DOWN TO CLOSE" lettering floats above the card (no pill), and swiping the
   card down closes it. No ✕ in the parts (tap the lit tab again to close it); part names slightly larger; Notes has
   an "Add a note" box on top and lists notes newest first; tabs round on their left edge and join the page on the right, like folder tabs; no line between tabs and page, and an open tab casts a slight shadow over the others for depth; no "Completed" at the top; the folder title is large and sits above the tabs; no Close button (swipe down, or tap outside the card); the Schedule tab has a Week and Month calendar with the week
-  or month on top and arrows to move through it, the folder's days marked in its urgency color; hold a note to get "Make it a subtask?" (and back again); the notes box always says "Add note".
+  or month on top and arrows to move through it, the folder's days marked in its urgency color; hold a note to get "Make it a subtask?" (and back again); the notes box always says "Add note"; hold a note to pin it to the top (or make it a subtask); drag ≡ to reorder
+  (switches to "Your order", with "Newest first" to go back); Habit or task is now a button at the card's top right
+  (two circling arrows = habit, a check = task; tap to change).
   For your OK before the spec is updated.
 
 - **Research: shared Spaces in team workflows** — `docs/research/reports/Shared spaces in team workflows.md`. How
