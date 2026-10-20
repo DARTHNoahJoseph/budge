@@ -75,7 +75,7 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 @keyframes roll { from { opacity: 0; transform: translateY(-10px) scaleY(.96); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .sheet, .scrim { transition: none; } .sec { animation: none; } }
 .sechead { display: flex; justify-content: space-between; align-items: center; }
-.sechead h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-faint); margin: 0; font-weight: 600; }
+.sechead h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-faint); margin: 0; font-weight: 600; }
 .x { border: 0; background: var(--ground); color: var(--ink-soft); width: 30px; height: 30px; border-radius: 50%; font-size: 16px; cursor: pointer; }
 .chips { display: grid; gap: 8px; }
 .chip { border: 2px solid var(--c); background: transparent; color: var(--ink); border-radius: 12px; padding: 10px 12px; font: inherit; font-weight: 600; text-align: left; cursor: pointer; display: flex; justify-content: space-between; }
@@ -100,6 +100,7 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .n .box.on { background: var(--accent); border-color: var(--accent); }
 .n .ts { font-size: 12px; color: var(--ink-faint); }
 .add { display: flex; gap: 8px; align-items: center; background: var(--ground); border-radius: 14px; padding: 6px 6px 6px 12px; }
+.add .plus { color: var(--accent); font-size: 20px; font-weight: 600; line-height: 1; }
 .add input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: var(--ink); padding: 8px 0; }
 .add input::placeholder { color: var(--ink-faint); }
 .add .stepbtn { border: 0; background: var(--surface); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13px; color: var(--ink-soft); cursor: pointer; }
@@ -210,7 +211,7 @@ function renderRail() {
 
 function section(id, inner) {
   const t = TABS.find((x) => x.id === id);
-  return `<div class="sec"><div class="sechead"><h2>${t.label}</h2><button class="x" type="button" data-close aria-label="Close ${t.label}">✕</button></div>${inner}</div>`;
+  return `<div class="sec"><div class="sechead"><h2>${t.label}</h2></div>${inner}</div>`;
 }
 
 function renderPanel() {
@@ -228,12 +229,15 @@ function renderPanel() {
   } else if (open === 'schedule') {
     html += section('schedule', f.schedule ? `<p class="when">${f.schedule}</p><p class="muted">Travel · 0 min</p>` : `<button class="pill" type="button">+ Add a time</button>`);
   } else if (open === 'notes') {
+    // Newest first (founder), grouped by day; the add box sits on top, where the newest note will appear.
+    const order = f.notes.map((n, i) => [n, i]).sort((a, b) => b[0].at.localeCompare(a[0].at));
     const groups = [];
-    f.notes.forEach((n, i) => { const d = new Date(n.at), l = dayLabel(d); if (!groups.length || groups[groups.length - 1].l !== l) groups.push({ l, items: [] }); groups[groups.length - 1].items.push([n, i]); });
+    order.forEach(([n, i]) => { const l = dayLabel(new Date(n.at)); if (!groups.length || groups[groups.length - 1].l !== l) groups.push({ l, items: [] }); groups[groups.length - 1].items.push([n, i]); });
     const ph = f.kind === 'habit' ? 'How did it go?' : f.kind === 'task' ? "What's next on this?" : 'Add a note…';
-    html += section('notes', `<div class="notes">${groups.map((g) => `<div class="day" role="heading" aria-level="3">${g.l}</div>${g.items.map(([n, i]) => `
-        <button class="n" type="button" data-note="${i}" aria-label="${esc(n.t)}. ${timeLabel(new Date(n.at))}"><span class="row">${n.step ? `<span class="box ${n.done ? 'on' : ''}" data-tick="${i}">${n.done ? '✓' : ''}</span>` : ''}<span>${esc(n.t)}</span></span>${shownTs === i ? `<span class="ts">${timeLabel(new Date(n.at))}</span>` : ''}</button>`).join('')}`).join('') || '<p class="muted">No notes yet.</p>'}</div>
-      <form class="add" id="addForm"><input id="noteInput" placeholder="${ph}" aria-label="${ph}" autocomplete="off"><button class="stepbtn" type="button" id="stepBtn" aria-pressed="${stepMode}">☐ Step</button></form>
+    html += section('notes', `
+      <form class="add" id="addForm"><span class="plus" aria-hidden="true">+</span><input id="noteInput" placeholder="${ph}" aria-label="Add a note: ${ph}" autocomplete="off" enterkeyhint="done"><button class="stepbtn" type="button" id="stepBtn" aria-pressed="${stepMode}">☐ Step</button></form>
+      <div class="notes">${groups.map((g) => `<div class="day" role="heading" aria-level="3">${g.l}</div>${g.items.map(([n, i]) => `
+        <button class="n" type="button" data-note="${i}" aria-label="${esc(n.t)}. ${timeLabel(new Date(n.at))}"><span class="row">${n.step ? `<span class="box ${n.done ? 'on' : ''}" data-tick="${i}">${n.done ? '✓' : ''}</span>` : ''}<span>${esc(n.t)}</span></span>${shownTs === i ? `<span class="ts">${timeLabel(new Date(n.at))}</span>` : ''}</button>`).join('')}`).join('') || '<p class="muted">No notes yet. The first one goes above.</p>'}</div>
       <p class="hint">Tap a note to see when it was written; tap again to hide it.</p>`);
   }
   document.getElementById('panel').innerHTML = html;
@@ -263,8 +267,9 @@ sheet.addEventListener('click', (e) => {
 });
 sheet.addEventListener('submit', (e) => {
   e.preventDefault(); const inp = document.getElementById('noteInput'); const t = inp.value.trim(); if (!t) return;
-  const d = new Date(TODAY); d.setHours(new Date().getHours(), new Date().getMinutes());
-  cur.notes.push({ t, at: d.toISOString().slice(0, 16), step: stepMode }); render();
+  const now = new Date(), pad = (x) => String(x).padStart(2, '0');
+  const at = `2026-10-20T${pad(now.getHours())}:${pad(now.getMinutes())}`; // the mockup's "today", at the real local time
+  cur.notes.push({ t, at, step: stepMode }); render();
   const again = document.getElementById('noteInput'); again && again.focus();
 });
 // Swipe down on the card's top to close it (the card follows the finger).
