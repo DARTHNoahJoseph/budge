@@ -25,6 +25,7 @@ import { applyRecovery } from '../logic/services/brief';
 import type { ScheduleBlock } from '../logic/types';
 import type { Push, View as SyncView } from '../logic/sync/outgoing';
 import type { Sql, SqlValue } from './sql';
+import type { Plan } from '../logic/budge1/plan';
 
 export interface Folder {
   id: string;
@@ -164,6 +165,10 @@ export interface Store {
   exportAll(): { app: 'budge-2'; version: number; exportedAt: string; tables: Record<string, Row[]> };
   /** Replaces everything with an export from Budge 2 (this version or older). All or nothing; clears undo. */
   importAll(file: unknown): { ok: true } | { ok: false; reason: string };
+  /** Adds a Budge 1 plan's rows as one undo step (the imported-ids setting goes with it). False, nothing changed, if there are no rows or the write didn't hold. */
+  importBudge1(plan: Plan): boolean;
+  /** Budge 1 idea ids already imported ("daylogs" once the board log is in). */
+  budge1Imported(): Set<string>;
   /** Empties every table and undo. Keeps only `onboarded`. Cannot be undone. */
   deleteEverything(): boolean;
   /**
@@ -1076,6 +1081,24 @@ export function createStore(
         db.run('delete from outbox where seq <= ?', [upTo]);
       } catch (e) {
         opts.onError?.(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+
+    importBudge1(plan) {
+      if (!plan.rows.length) return false;
+      return store.mutate(
+        'Import from Budge 1',
+        (tx) => { for (const r of plan.rows) tx.put(r.table, r.row); },
+        { kv: { 'import.budge1.ids': JSON.stringify(plan.imported) } },
+      );
+    },
+
+    budge1Imported() {
+      try {
+        const v = JSON.parse(state.kv['import.budge1.ids'] ?? '[]');
+        return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+      } catch {
+        return new Set<string>();
       }
     },
 

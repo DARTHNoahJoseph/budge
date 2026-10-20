@@ -90,3 +90,129 @@ test('coalesced steps keep the first value a kv key had', () => {
   assert.equal('j' in s.getState().kv, false);
   assert.equal(s.canUndo(), false);
 });
+
+// ---- importBudge1 ----
+import { planBudge1, type Plan } from '../logic/budge1/plan';
+import type { B1Board } from '../logic/budge1/read';
+import { syncHook } from '../sync/engine';
+
+const NOW = Date.parse('2026-10-20T12:00:00.000Z');
+const planFor = (s: ReturnType<typeof createStore>, board: B1Board): Plan => {
+  const st = s.getState();
+  return planBudge1({
+    board, today: '2026-10-20', now: NOW,
+    spaces: Object.values(st.spaces).map((x) => ({ id: x.id, name: x.name, position: x.position })),
+    shared: new Set(), imported: s.budge1Imported(), existing: new Set(Object.keys(st.folders)),
+  });
+};
+const smallBoard = (): B1Board => ({
+  ideas: {
+    i1: {
+      title: 'Run', color: '#ff0000', notes: 'a\n\nb', spaces: ['sp1'],
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-02-01T00:00:00.000Z',
+      schedules: [{ id: 's1', recur: 'weekly', days: [1, 3], time: '07:00', endTime: '08:00' }],
+    },
+  },
+  daylogs: {},
+  spaces: { sp1: { name: 'Fitness', color: '#00ff00', order: 0 } },
+});
+
+test('importBudge1 writes every row in one undo step and loads as domain objects', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const p = planFor(s, smallBoard());
+  assert.ok(p.rows.length > 0);
+  assert.equal(s.importBudge1(p), true);
+  const st = s.getState();
+  assert.equal(st.folders['b1:i1'].title, 'Run');
+  assert.equal(st.folders['b1:i1'].color, '#ff0000');
+  assert.equal(st.folders['b1:i1'].createdAt, Date.parse('2026-01-01T00:00:00.000Z'));
+  assert.equal(st.folders['b1:i1'].pinned, false);
+  assert.deepEqual(
+    Object.values(st.blocks).filter((b) => b.folderId === 'b1:i1').sort((a, b) => a.position - b.position)
+      .map((b) => [b.id, b.kind, b.body, b.checked, b.position]),
+    [['b1:i1:n0', 'text', 'a', false, 1024], ['b1:i1:n1', 'text', 'b', false, 2048]],
+  );
+  const sch = st.schedules['b1:i1:s1'];
+  assert.equal(sch.folderId, 'b1:i1');
+  assert.equal(sch.recur, 'weekly');
+  assert.deepEqual(sch.days, [1, 3]);
+  assert.equal(sch.startMinute, 420);
+  assert.equal(sch.durationMinutes, 60);
+  assert.equal(st.spaces['b1s:sp1'].name, 'Fitness');
+  assert.deepEqual(st.folderSpaces['b1:i1'], ['b1s:sp1']);
+  assert.deepEqual([...s.budge1Imported()], ['i1']);
+  assert.equal(s.undoLabel(), 'Import from Budge 1');
+  assert.equal(s.undo(), 'Import from Budge 1');
+  const after = s.getState();
+  assert.deepEqual([Object.keys(after.folders), Object.keys(after.blocks), Object.keys(after.schedules), Object.keys(after.spaces)], [[], [], [], []]);
+  assert.deepEqual(after.folderSpaces, {});
+  assert.equal(s.budge1Imported().size, 0);
+});
+
+test('a daily schedule loads as weekly on all seven days', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const b: B1Board = { ideas: { i1: { title: 'Walk', schedules: [{ id: 's1', recur: 'daily', time: '09:00', endTime: '09:30' }] } }, daylogs: {}, spaces: {} };
+  assert.ok(s.importBudge1(planFor(s, b)));
+  const sch = Object.values(s.getState().schedules)[0];
+  assert.equal(sch.recur, 'weekly');
+  assert.deepEqual(sch.days, [0, 1, 2, 3, 4, 5, 6]);
+});
+
+test('re-importing the same board adds nothing', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  assert.ok(s.importBudge1(planFor(s, smallBoard())));
+  const again = planFor(s, smallBoard());
+  assert.equal(again.rows.length, 0);
+  assert.equal(s.importBudge1(again), false);
+  assert.equal(s.undoLabel(), 'Import from Budge 1');
+});
+
+test('a deleted imported folder doesn\'t come back', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  assert.ok(s.importBudge1(planFor(s, smallBoard())));
+  s.deleteFolder('b1:i1');
+  assert.equal(s.getState().folders['b1:i1'], undefined);
+  const again = planFor(s, smallBoard());
+  assert.equal(again.rows.filter((r) => r.table === 'folders').length, 0);
+  assert.equal(again.summary.skipped, 1);
+});
+
+test('nothing imported is queued for the server', () => {
+  const shared = new Map<string, string>();
+  const s = createStore(openNodeSql(':memory:'), { outgoing: syncHook(() => shared) });
+  const home = s.createSpace('Home', '#111111')!;
+  shared.set(home.id, 'srv-' + home.id);
+  s.donePushes(Number.MAX_SAFE_INTEGER);
+  assert.ok(s.importBudge1(planFor(s, smallBoard())));
+  assert.deepEqual(s.pendingPushes(100), []);
+});
+
+test('a failed write changes nothing', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const p = planFor(s, smallBoard());
+  p.rows.push({ table: 'blocks', row: { id: 'bad', folder_id: 'b1:i1', kind: 'bogus', body: '', checked: 0, position: 1 } });
+  assert.equal(s.importBudge1(p), false);
+  const st = s.getState();
+  assert.deepEqual([Object.keys(st.folders), Object.keys(st.blocks), Object.keys(st.spaces)], [[], [], []]);
+  assert.equal(s.budge1Imported().size, 0);
+  assert.equal(s.undoLabel(), null);
+});
+
+test('500 ideas import in one step', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const ideas: B1Board['ideas'] = {};
+  for (let i = 0; i < 500; i++) ideas['i' + i] = { title: 'Idea ' + i, notes: 'a\n\nb\n\nc' };
+  assert.equal(s.importBudge1(planFor(s, { ideas, daylogs: {}, spaces: {} })), true);
+  const st = s.getState();
+  assert.equal(Object.keys(st.folders).length, 500);
+  assert.equal(Object.keys(st.blocks).length, 1500);
+  assert.equal(s.undo(), 'Import from Budge 1');
+  assert.equal(Object.keys(s.getState().folders).length, 0);
+  assert.equal(s.undoLabel(), null);
+});
+
+test('budge1Imported reads bad JSON as empty', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  s.setKv('import.budge1.ids', 'not json');
+  assert.equal(s.budge1Imported().size, 0);
+});
