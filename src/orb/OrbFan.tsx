@@ -162,8 +162,13 @@ export function OrbFan({ orb, size, screen, onClose, finger = null, release = 0 
   }, [release]);
 
   const tuck = () => {
+    // Explicit 'worklet': the Babel plugin only workletizes a callback written straight into withTiming, not one behind a ternary.
+    const closed = (done?: boolean) => {
+      'worklet';
+      if (done) runOnJS(onClose)();
+    };
     progress.forEach((v, i) => {
-      v.value = withTiming(0, { duration: reduce ? CROSSFADE_MS : 140 }, i === 0 ? (done) => done && runOnJS(onClose)() : undefined);
+      v.value = withTiming(0, { duration: reduce ? CROSSFADE_MS : 140 }, i === 0 ? closed : undefined);
     });
   };
 
