@@ -43,7 +43,7 @@ decide, AI only phrases); **nothing leaves the phone** until there is a backend 
 ## Right now — read this first (2026-10-12)
 
 **Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). **Import from Budge 1 is on
-branch `feat/import-budge1`, not merged yet** (phone check: `docs/PHONE-CHECK-BUDGE1.md`). 592 tests on that branch.
+branch `feat/import-budge1`, not merged yet** (phone check: `docs/PHONE-CHECK-BUDGE1.md`). 593 tests on that branch.
 What's new is **0.11.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,

@@ -295,6 +295,12 @@ test('spaces: the fresh id skips ids already taken by shared spaces, and reuses 
   assert.deepEqual(rowsOf(reuse, 'folder_spaces'), [{ folder_id: 'b1:i2', space_id: 'b1s:sp1~2' }]);
 });
 
+test('spaces: a shared id with no row here (import, share, Undo the import) is still passed over', () => {
+  const p = planBudge1(input(newer(), { spaces: [], shared: new Set(['b1s:sp1']) }));
+  assert.deepEqual(rowsOf(p, 'spaces').map((s) => s.id), ['b1s:sp1~2']);
+  assert.equal(p.rows.some((r) => r.row.id === 'b1s:sp1' || r.row.space_id === 'b1s:sp1'), false);
+});
+
 test('spaces: no match makes new spaces after Budge 2’s, in Budge 1 order', () => {
   const p = planBudge1(input(board(
     { i1: { spaces: ['a', 'b'] }, i2: { spaces: ['c'] } },

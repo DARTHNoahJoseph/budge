@@ -135,9 +135,9 @@ export function planBudge1(input: PlanInput): Plan {
   const have = new Set(input.spaces.map((s) => s.id));
   for (const sid of used) {
     // The space an earlier import made (`b1s:<sid>`, or `~2`, `~3`… after that one was shared), even if renamed since;
-    // a shared one is passed over, never written to.
+    // a shared id is passed over, never written to — even with no row here (shared, then the import undone).
     let id = `b1s:${sid}`;
-    for (let n = 2; have.has(id) && shared.has(id); n++) id = `b1s:${sid}~${n}`;
+    for (let n = 2; shared.has(id); n++) id = `b1s:${sid}~${n}`;
     const name = fold(spaceName(sid)!);
     const open = have.has(id) ? id : input.spaces.find((s) => fold(s.name) === name && !shared.has(s.id))?.id;
     if (open) {
