@@ -88,6 +88,12 @@ points to a person in the first version; up to 10 members. **Budge 2's Supabase 
 `cjqqpokymxlrwvbjlllr`, us-west-1, free tier, created 2026-10-19 (empty). To make room, Budge's `budge-dev` was
 paused (founder approved; restore it from the Supabase dashboard if Budge needs it — that pauses nothing else, but
 two active free projects is the limit). Never touch `budge-prod`.
+**Phase 8 (branch `phase-8`, from `phase-7`):** the shared Spaces schema is **applied to `budge-2`** (2026-10-20,
+migration `shared_spaces`) after two independent security reviews (all Important findings fixed and tested).
+`npm run test:server` runs it on a local Postgres shaped like Supabase. Supabase's security advisor shows 3 expected
+WARNs (join_space, is_member, is_owner callable when signed in — by design: they only answer about yourself).
+Founder step still to do: Supabase dashboard → Authentication → Sign In / Providers → Apple → enable, Client IDs
+`com.darthnoahjoseph.budge2` (no secret needed for the native sign-in).
 
 ### Phase 7 — the development build (prepared 2026-10-12; Apple Developer account active 2026-10-19; branch `phase-7`, **not merged until the first EAS build works**)
 

@@ -29,9 +29,16 @@ insert into auth.users (id) select ('00000000-0000-0000-0000-' || lpad(n::text, 
 -- ── Olive shares a Space ─────────────────────────────────────────────────────────────────────────────────────
 set role authenticated;
 select set_config('request.jwt.claim.sub', :olive, false);
+-- The phone shares a Space; the server makes its id.
+insert into public.spaces (name, color) values ('Scratch', 'teal');
+select t.is((select count(*) from public.spaces where name = 'Scratch' and length(id) = 24), 1, 'server makes the Space id');
+select t.fails($$insert into public.spaces (id, name, color) values ('space000mine', 'Mine', 'red')$$, 'phone can''t choose a Space id');
+-- (Named fixtures below are made as the database, with Olive as the caller, so the ids read well.)
+reset role;
 insert into public.spaces (id, name, color) values ('space000home', 'Home', 'teal');
+set role authenticated;
 select t.is((select count(*) from public.members where space_id = 'space000home' and role = 'owner'), 1, 'sharer is owner');
-select t.fails($$insert into public.spaces (id, name, color, owner_id) values ('space000mine', 'Mine', 'red', '00000000-0000-0000-0000-000000000004')$$,
+select t.fails($$insert into public.spaces (name, color, owner_id) values ('Mine', 'red', '00000000-0000-0000-0000-000000000004')$$,
   'can''t make a Space owned by someone else');
 insert into public.folders (id, space_id, title, created_at, touched_at) values ('folder0groc', 'space000home', 'Groceries', 1, 1);
 insert into public.blocks (id, space_id, folder_id, kind, body, position) values ('block00milk', 'space000home', 'folder0groc', 'check', 'Milk', 1);
@@ -74,10 +81,19 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :ed, false);
 select t.is((select count(*) from public.spaces), 0, 'before joining, nothing');
+reset role;
+create temp table ed_cursor (cur text);
+grant select, insert on ed_cursor to authenticated;
+set role authenticated;
+insert into ed_cursor select public.pull('0')->>'cursor';
 select public.join_space((select code from codes), 'Ed');
 select t.is((select count(*) from public.members where space_id = 'space000home'), 2, 'Ed is in');
 select t.is((select count(*) from public.members where user_id = :ed and role = 'editor' and display_name = 'Ed'), 1, 'as editor');
 select t.is((select count(*) from public.folders), 1, 'Ed sees the folder');
+-- His phone had pulled before (its cursor is past the folder); the first pull after joining still brings it all.
+reset role;
+set role authenticated;
+select t.is((select jsonb_array_length(public.pull((select cur from ed_cursor))->'folders')), 1, 'joining sends what was already there');
 select t.is((select count(*) from public.invites), 0, 'editors don''t see invites');
 update public.blocks set checked = 1 where id = 'block00milk';
 select t.is((select count(*) from public.blocks where checked = 1 and updated_by = :ed), 1, 'Ed ticks the milk');
@@ -206,7 +222,7 @@ select t.is((select count(*) from public.members where space_id = 'space000home'
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000005', false);
 delete from public.members where space_id = 'space000home' and user_id = auth.uid();
-select t.is((select count(*) from public.spaces), 0, 'left: nothing visible');
+select t.is((select count(*) from public.spaces where id = 'space000home'), 0, 'left: nothing visible');
 reset role;
 select set_config('request.jwt.claim.sub', :olive, false);
 set role authenticated;
@@ -217,3 +233,9 @@ delete from auth.users where id = :olive;
 select t.is((select count(*) from public.spaces where id = 'space000home'), 0, 'deleting the owner''s account deletes their Spaces');
 select t.is((select count(*) from public.folders where space_id = 'space000home'), 0, '…and everything in them');
 select t.is((select count(*) from public.history where space_id = 'space000home'), 0, '…and their history');
+
+-- ── A function a later migration adds is callable by nobody until it's granted ──────────────────────────────────
+create function public.later_one() returns int language sql as 'select 1';
+select t.is(has_function_privilege('anon', 'public.later_one()', 'execute')::int, 0, 'later function: not anon');
+select t.is(has_function_privilege('authenticated', 'public.later_one()', 'execute')::int, 0, 'later function: not authenticated');
+drop function public.later_one();

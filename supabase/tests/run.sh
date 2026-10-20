@@ -19,7 +19,7 @@ for t in "$here"/*.test.sql; do psql -f "$t"; echo "ok $(basename "$t")"; done
 # between (the reviewer's race, 2026-10-19). Two real sessions.
 as_u="set role authenticated; select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000020', false);"
 q() { psql -X -At -c "$as_u" -c "$1" | tail -1; }
-q "insert into public.spaces (id, name, color) values ('spacerace01', 'Race', 't')" >/dev/null
+psql -c "select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000020', false); insert into public.spaces (id, name, color) values ('spacerace01', 'Race', 't')" >/dev/null
 q "insert into public.folders (id, space_id, title, created_at, touched_at) values ('folderslow1', 'spacerace01', 'slow', 1, 1), ('folderfast1', 'spacerace01', 'fast', 1, 1)" >/dev/null
 cur=$(q "select public.pull('0')->>'cursor'")
 psql -X -c "$as_u" -c "begin; update public.folders set title = 'slow edited' where id = 'folderslow1'; select pg_sleep(2); commit;" >/dev/null &

@@ -56,7 +56,7 @@
           "widgets": [
             {
               "name": "NextUp",
-              "displayName": "Budge 2 \u2014 Next",
+              "displayName": "Budge 2 — Next",
               "description": "What's next today, and when to leave.",
               "supportedFamilies": [
                 "systemSmall",
@@ -89,7 +89,8 @@
           "iosAppGroupIdentifier": "group.com.darthnoahjoseph.budge2",
           "disableAndroid": true
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true
