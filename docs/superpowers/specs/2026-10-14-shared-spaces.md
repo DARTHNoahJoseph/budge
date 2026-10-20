@@ -47,6 +47,23 @@ anything — undo and offline still work), Q8 (calm — no pings for every chang
    points show on Today only for that person, unassigned on everyone's.
 4. **Size:** small groups, **up to 10 members** per Space (enforced on the server).
 
+## Server, as built (Phase 8 start, 2026-10-19)
+
+`supabase/migrations/20261019000001_shared_spaces.sql`, tested by `npm run test:server` (a local Postgres shaped like
+Supabase; every rule is exercised as the real API roles, plus an overlapping-commit sync test). One independent
+security review; its five Important findings fixed. What changed from the sketch above:
+- **Pull, not Realtime (for now).** `pull(cursor)` returns what changed in your Spaces since your cursor; the cursor is
+  a transaction horizon, so an edit can't be skipped however commits overlap. Postgres Changes would send deleted
+  rows' keys to every listener, so live updates wait for private Broadcast channels. Phones pull on open, on return,
+  after their own pushes, and every minute or so while open.
+- **Latest to reach the server wins** (whole row), not per field; the replaced version of someone else's edit is
+  kept in `history`. Per-field merging can come later if it's missed.
+- **Deletes are tombstones** for content; a row never changes Space or id; ids are per Space.
+- **Stop sharing** = the owner deletes the server copy (everyone else's copy goes on their next pull; the owner's phone
+  keeps everything).
+- Follow-ups: account deletion (an Edge Function with the service role), handing a Space to a new owner, quotas on
+  Spaces/invites/rows per account, pruning old tombstones and history.
+
 ## Order of work
 
 Phase 7 (development build, needs the Apple Developer account) → Phase 8: accounts + Budge 2's Supabase project →
