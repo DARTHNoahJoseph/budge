@@ -25,6 +25,12 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-20
 
+- **Spec written, waiting on your approval: the folder page, Notes, and one urgency** —
+  `docs/superpowers/specs/2026-10-20-folder-page-and-notes.md`. Page order: top row, urgency, Spaces, habit/task,
+  title, schedule, Notes, icon. Dated notes (tap to show the time, tap to hide), checklist steps inside Notes, urgency
+  = the folder's only color. Nothing built yet. It also needs a small Supabase change (new columns) applied before it
+  ships.
+
 - **Research: captivating notes** — `docs/research/reports/Captivating notes in personal apps.md` (notes behind it in
   `docs/research/research_notes/`). How the best apps make leaving notes inviting, why it works, and 11 ranked
   recommendations for Budge 2's Notes. Feeds the folder page redesign (in design — nothing built yet).
