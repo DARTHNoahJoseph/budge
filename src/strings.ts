@@ -299,6 +299,7 @@ export const S = {
     gotIt: 'Got it',
   },
   settingsCopy: {
+    swipeToClose: 'Swipe down to close',
     faceId: "Face ID",
     touchId: "Touch ID",
     exportBudge: "Export Budge 2",

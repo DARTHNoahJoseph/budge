@@ -308,7 +308,21 @@ export default function Settings() {
 
   return (
     <>
-      <Screen title={S.settingsTitle} noLane keyboardShouldPersistTaps="handled">
+      <Screen
+        title={S.settingsTitle}
+        noLane
+        keyboardShouldPersistTaps="handled"
+        right={
+          <Pressable accessibilityLabel={S.done} haptic="light" onPress={() => router.back()} style={{ paddingHorizontal: SPACE.s }}>
+            <Text variant="headline" color="accentBright">{S.done}</Text>
+          </Pressable>
+        }
+      >
+        {/* A sheet closes by swiping down; say so (Done does it too). */}
+        <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ alignItems: 'center', gap: SPACE.xs, marginTop: -SPACE.s, marginBottom: SPACE.m }}>
+          <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: p.inkFaint, opacity: 0.5 }} />
+          <Text variant="caption" color="inkFaint">{S.settingsCopy.swipeToClose}</Text>
+        </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s, backgroundColor: p.surface, borderRadius: RADIUS.m, paddingHorizontal: SPACE.m, marginBottom: SPACE.xl }}>
           <SymbolView name="magnifyingglass" size={16} tintColor={p.inkFaint} />
           <TextInput
