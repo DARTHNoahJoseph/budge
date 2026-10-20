@@ -93,6 +93,20 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .when { color: var(--accent); font-weight: 600; }
 .muted { color: var(--ink-faint); font-size: 13px; }
 
+/* Schedule calendar: the week or month on top, with arrows to move through it */
+.cal { display: grid; gap: 10px; }
+.calbar { display: flex; align-items: center; justify-content: space-between; }
+.calhead { font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
+.nav { border: 0; background: var(--ground); color: var(--ink); width: 34px; height: 34px; border-radius: 50%; font-size: 20px; line-height: 1; cursor: pointer; }
+.calseg { margin-top: -2px; }
+.cgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.cw { font-size: 11px; font-weight: 600; color: var(--ink-faint); padding-bottom: 2px; }
+.cd { font-size: 14px; font-variant-numeric: tabular-nums; padding: 7px 0; border-radius: 10px; position: relative; }
+.cd.dim { color: var(--ink-faint); opacity: .5; }
+.cd.today { font-weight: 800; box-shadow: inset 0 0 0 1.5px var(--ink-faint); }
+.cd.on { background: color-mix(in srgb, var(--cc, var(--accent)) 22%, transparent); font-weight: 700; }
+.cd.on::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--cc, var(--accent)); }
+
 /* Notes */
 .day { font-size: 12px; font-weight: 600; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .06em; margin-top: 4px; }
 .notes { display: grid; gap: 6px; }
@@ -147,10 +161,10 @@ const folders = [
       { t: 'Co-manager, possibly Kai', at: '2026-10-09T16:20', step: true },
       { t: 'Invites need to go out. A creative-focused evening.', at: '2026-10-20T09:05' },
     ] },
-  { title: 'Sewing Club', urgency: 'nudge', kind: 'habit', spaces: ['SoHarlem'], schedule: 'Wednesdays · 7–11 pm',
+  { title: 'Sewing Club', urgency: 'nudge', kind: 'habit', spaces: ['SoHarlem'], schedule: 'Wednesdays · 7–11 pm', days: [3], once: null,
     notes: [{ t: 'Helped Marcus; we sewed his sweater together for the most part. One or two more sessions.', at: '2026-09-23T23:45' }] },
-  { title: 'Fix the tax form', urgency: 'judge', kind: 'task', spaces: [], schedule: null, notes: [] },
-  { title: 'Gym', urgency: 'nudge', kind: 'habit', spaces: ['Gym'], schedule: 'Sun, Mon, Thu · 8–10 pm', notes: [] },
+  { title: 'Fix the tax form', urgency: 'judge', kind: 'task', spaces: [], schedule: 'Fri 24 Oct · 10 am', days: [], once: '2026-10-24', notes: [] },
+  { title: 'Gym', urgency: 'nudge', kind: 'habit', spaces: ['Gym'], schedule: 'Sun, Mon, Thu · 8–10 pm', days: [0, 1, 4], once: null, notes: [] },
 ];
 const SVG = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const TABS = [
@@ -161,6 +175,7 @@ const TABS = [
   { id: 'notes', label: 'Notes', icon: SVG('<path d="M6 3.5h9l4 4v13H6z"/><path d="M15 3.5v4h4M9 12h7M9 15.5h7M9 9h3"/>') },
 ];
 let cur = null, open = null, shownTs = null, stepMode = false, delArmed = null;
+let calView = 'week', calAt = new Date('2026-10-20T12:00'); // the week or month on screen in the Schedule tab
 
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const WD = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
@@ -211,6 +226,33 @@ function renderRail() {
   });
 }
 
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const on = (f, d) => (f.days || []).includes(d.getDay()) || f.once === ymd(d);
+function calendar(f) {
+  const today = ymd(TODAY);
+  const cell = (d, dim) => `<span class="cd${dim ? ' dim' : ''}${ymd(d) === today ? ' today' : ''}${on(f, d) ? ' on' : ''}" ${on(f, d) && f.urgency ? `style="--cc:${cssVar(f.urgency)}"` : ''}>${d.getDate()}</span>`;
+  let head, grid;
+  if (calView === 'week') {
+    const start = new Date(calAt); start.setDate(start.getDate() - start.getDay());
+    const days = [...Array(7)].map((_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
+    const end = days[6];
+    head = start.getMonth() === end.getMonth() ? `${MON[start.getMonth()]} ${start.getDate()} – ${end.getDate()}` : `${MON[start.getMonth()]} ${start.getDate()} – ${MON[end.getMonth()]} ${end.getDate()}`;
+    grid = days.map((d) => cell(d, false)).join('');
+  } else {
+    const first = new Date(calAt.getFullYear(), calAt.getMonth(), 1);
+    const start = new Date(first); start.setDate(1 - first.getDay());
+    head = `${['January','February','March','April','May','June','July','August','September','October','November','December'][first.getMonth()]} ${first.getFullYear()}`;
+    grid = [...Array(42)].map((_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return cell(d, d.getMonth() !== first.getMonth()); }).join('');
+  }
+  return `<div class="cal">
+    <div class="calbar"><button type="button" class="nav" data-cal="-1" aria-label="Previous ${calView}">‹</button>
+      <span class="calhead" aria-live="polite">${head}</span>
+      <button type="button" class="nav" data-cal="1" aria-label="Next ${calView}">›</button></div>
+    <div class="seg calseg"><button type="button" data-calview="week" aria-pressed="${calView === 'week'}">Week</button><button type="button" data-calview="month" aria-pressed="${calView === 'month'}">Month</button></div>
+    <div class="cgrid">${['S','M','T','W','T','F','S'].map((x) => `<span class="cw">${x}</span>`).join('')}${grid}</div>
+  </div>`;
+}
+
 function section(id, inner) {
   const t = TABS.find((x) => x.id === id);
   return `<div class="sec"><div class="sechead"><h2>${t.label}</h2></div>${inner}</div>`;
@@ -230,7 +272,7 @@ function renderPanel() {
   } else if (open === 'kind') {
     html += section('kind', `<div class="seg"><button type="button" data-kind="habit" aria-pressed="${f.kind === 'habit'}">Habit</button><button type="button" data-kind="task" aria-pressed="${f.kind === 'task'}">Task</button></div><p class="muted">Changes what the notes box asks.</p>`);
   } else if (open === 'schedule') {
-    html += section('schedule', f.schedule ? `<p class="when">${f.schedule}</p><p class="muted">Travel · 0 min</p>` : `<button class="pill" type="button">+ Add a time</button>`);
+    html += section('schedule', `${f.schedule ? `<p class="when">${f.schedule}</p>` : `<button class="pill" type="button">+ Add a time</button>`}${calendar(f)}`);
   } else if (open === 'notes') {
     // Newest first (founder), grouped by day; the add box sits on top, where the newest note will appear.
     const order = f.notes.map((n, i) => [n, i]).sort((a, b) => b[0].at.localeCompare(a[0].at));
@@ -247,7 +289,7 @@ function renderPanel() {
 }
 
 function render() { renderRail(); renderPanel(); }
-function openFolder(i) { document.getElementById('rail').dataset.f = ''; cur = folders[i]; open = 'notes'; shownTs = null; delArmed = null; render(); scrim.classList.add('on'); sheet.classList.add('on'); }
+function openFolder(i) { calAt = new Date('2026-10-20T12:00'); document.getElementById('rail').dataset.f = ''; cur = folders[i]; open = 'notes'; shownTs = null; delArmed = null; render(); scrim.classList.add('on'); sheet.classList.add('on'); }
 function closeFolder() { scrim.classList.remove('on'); sheet.classList.remove('on'); renderList(); }
 
 const scrim = document.getElementById('scrim'), sheet = document.getElementById('sheet');
@@ -256,6 +298,8 @@ scrim.addEventListener('click', closeFolder);
 sheet.addEventListener('click', (e) => {
   const tab = e.target.closest('[data-tab]'); if (tab) { open = open === tab.dataset.tab && tab.classList.contains('tab') ? null : tab.dataset.tab; shownTs = null; render(); return; }
   if (e.target.closest('[data-close]')) { open = null; render(); return; }
+  const cv = e.target.closest('[data-calview]'); if (cv) { calView = cv.dataset.calview; renderPanel(); return; }
+  const cn = e.target.closest('[data-cal]'); if (cn) { const k = +cn.dataset.cal; if (calView === 'week') calAt.setDate(calAt.getDate() + 7 * k); else calAt = new Date(calAt.getFullYear(), calAt.getMonth() + k, 1); renderPanel(); return; }
   const u = e.target.closest('[data-urg]'); if (u) { cur.urgency = cur.urgency === u.dataset.urg ? null : u.dataset.urg; render(); return; }
   const k = e.target.closest('[data-kind]'); if (k) { cur.kind = cur.kind === k.dataset.kind ? null : k.dataset.kind; render(); return; }
   const tick = e.target.closest('[data-tick]'); if (tick) { const n = cur.notes[+tick.dataset.tick]; n.done = !n.done; render(); return; }
