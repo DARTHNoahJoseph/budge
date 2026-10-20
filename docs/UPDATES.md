@@ -25,6 +25,10 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-20
 
+- **Research: captivating notes** — `docs/research/reports/Captivating notes in personal apps.md` (notes behind it in
+  `docs/research/research_notes/`). How the best apps make leaving notes inviting, why it works, and 11 ranked
+  recommendations for Budge 2's Notes. Feeds the folder page redesign (in design — nothing built yet).
+
 All on `feat/import-budge1` unless noted. Tests: 599 passing; `tsc` clean; `expo export --platform ios` OK;
 `expo-doctor`'s one failure (9 Expo packages a few patch versions behind SDK 57) predates this work.
 
