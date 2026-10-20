@@ -1,0 +1,112 @@
+/**
+ * Budge 2's own Supabase project (`budge-2`, never Budge's) as the sync engine's Remote, and the account behind it:
+ * Sign in with Apple, one tap, only when someone shares or joins a Space (Q7: no account for anything else).
+ *
+ * The session lives in the iOS Keychain (expo-secure-store). The key below is the project's publishable key — made to
+ * ship inside apps; row-level security on the server is what guards the data (supabase/migrations).
+ */
+import 'react-native-url-polyfill/auto';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import * as Crypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { Row } from '../data/rows';
+import type { Pulled } from '../logic/sync/incoming';
+import type { Remote } from './engine';
+
+const URL = 'https://cjqqpokymxlrwvbjlllr.supabase.co';
+const KEY = 'sb_publishable_Yan9nJQQZQ_YPS54uvikbQ_6P_7_k6a';
+
+const keychain = {
+  getItem: (k: string) => SecureStore.getItemAsync(k),
+  setItem: (k: string, v: string) => SecureStore.setItemAsync(k, v),
+  removeItem: (k: string) => SecureStore.deleteItemAsync(k),
+};
+
+let client: SupabaseClient | null = null;
+export function supabase(): SupabaseClient {
+  client ??= createClient(URL, KEY, {
+    auth: { storage: keychain, autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+  });
+  return client;
+}
+
+let me: string | null = null;
+/** Loads the saved session (if any). Call once at start; the account stays signed in across launches. */
+export async function restore(): Promise<string | null> {
+  const { data } = await supabase().auth.getSession();
+  me = data.session?.user.id ?? null;
+  supabase().auth.onAuthStateChange((_e, session) => (me = session?.user.id ?? null));
+  return me;
+}
+
+export const signedIn = () => me !== null;
+
+export async function canSignIn(): Promise<boolean> {
+  try {
+    return await AppleAuthentication.isAvailableAsync();
+  } catch {
+    return false;
+  }
+}
+
+/** Sign in with Apple → Supabase. Returns the person's first name if Apple gave it (only on the very first sign-in). */
+export async function signInWithApple(): Promise<{ ok: true; name: string } | { ok: false; cancelled: boolean }> {
+  try {
+    const nonce = Crypto.randomUUID();
+    const hashed = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, nonce);
+    const cred = await AppleAuthentication.signInAsync({
+      requestedScopes: [AppleAuthentication.AppleAuthenticationScope.FULL_NAME],
+      nonce: hashed,
+    });
+    if (!cred.identityToken) return { ok: false, cancelled: false };
+    const { data, error } = await supabase().auth.signInWithIdToken({ provider: 'apple', token: cred.identityToken, nonce });
+    if (error || !data.user) return { ok: false, cancelled: false };
+    me = data.user.id;
+    return { ok: true, name: cred.fullName?.givenName ?? '' };
+  } catch (e) {
+    return { ok: false, cancelled: (e as { code?: string }).code === 'ERR_REQUEST_CANCELED' };
+  }
+}
+
+export async function signOut(): Promise<void> {
+  await supabase().auth.signOut();
+  me = null;
+}
+
+function check<T>(r: { data: T; error: unknown }): T {
+  if (r.error) throw r.error;
+  return r.data;
+}
+
+export const remote: Remote = {
+  me: () => me,
+  async pull(cursor) {
+    return check(await supabase().rpc('pull', { since: cursor })) as Pulled;
+  },
+  async upsert(table, rows: Row[]) {
+    check(await supabase().from(table).upsert(rows, { onConflict: 'space_id,id' }));
+  },
+  async tombstone(table, spaceId, ids) {
+    check(await supabase().from(table).update({ deleted_at: new Date().toISOString() }).eq('space_id', spaceId).in('id', ids));
+  },
+  async createSpace(fields) {
+    return (check(await supabase().from('spaces').insert(fields).select('id').single()) as { id: string }).id;
+  },
+  async updateSpace(id, fields) {
+    check(await supabase().from('spaces').update(fields).eq('id', id));
+  },
+  async deleteSpace(id) {
+    check(await supabase().from('spaces').delete().eq('id', id));
+  },
+  async invite(spaceId) {
+    return (check(await supabase().from('invites').insert({ space_id: spaceId }).select('code').single()) as { code: string }).code;
+  },
+  async join(code, name) {
+    return check(await supabase().rpc('join_space', { invite_code: code, name })) as string;
+  },
+  async leave(spaceId) {
+    if (!me) return;
+    check(await supabase().from('members').delete().eq('space_id', spaceId).eq('user_id', me));
+  },
+};

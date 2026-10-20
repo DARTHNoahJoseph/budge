@@ -65,6 +65,14 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE spaces ADD COLUMN symbol TEXT;
   `,
+  // 5 — Phase 8, shared Spaces: what's waiting to be sent (written in the same transaction as the change, so an edit
+  // is never saved without being queued), and a point can be assigned to someone. Only adds a table and nullable
+  // columns, so older exports still import as they are.
+  `
+  CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, id TEXT NOT NULL, space TEXT NOT NULL, row TEXT);
+  ALTER TABLE schedules ADD COLUMN assigned_to TEXT;
+  ALTER TABLE occurrences ADD COLUMN assigned_to TEXT;
+  `,
 ];
 
 export const LATEST = MIGRATIONS.length;

@@ -239,3 +239,19 @@ create function public.later_one() returns int language sql as 'select 1';
 select t.is(has_function_privilege('anon', 'public.later_one()', 'execute')::int, 0, 'later function: not anon');
 select t.is(has_function_privilege('authenticated', 'public.later_one()', 'execute')::int, 0, 'later function: not authenticated');
 drop function public.later_one();
+
+-- ── What the app does in one request: share a Space and read back its id; make an invite and read its code ──────
+insert into auth.users (id) values ('00000000-0000-0000-0000-000000000099');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000099', false);
+create temp table made as with s as (insert into public.spaces (name, color) values ('Ret', 't') returning id) select id from s;
+select t.is((select count(*) from made), 1, 'insert … returning id works');
+create temp table code as with i as (insert into public.invites (space_id) select id from made returning code) select code from i;
+select t.is((select count(*) from code), 1, 'invite … returning code works');
+-- upsert (insert … on conflict update), as the phone sends rows
+insert into public.folders (space_id, id, title, created_at, touched_at) select id, 'folderupsrt', 'one', 1, 1 from made
+  on conflict (space_id, id) do update set title = excluded.title;
+insert into public.folders (space_id, id, title, created_at, touched_at) select id, 'folderupsrt', 'two', 1, 1 from made
+  on conflict (space_id, id) do update set title = excluded.title;
+select t.is((select count(*) from public.folders where id = 'folderupsrt' and title = 'two'), 1, 'upsert updates');
+reset role;

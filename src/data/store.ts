@@ -23,6 +23,7 @@ import { LOCAL_KV, TRANSFER_TABLES, checkImport } from './transfer';
 import { between } from '../logic/board/order';
 import { applyRecovery } from '../logic/services/brief';
 import type { ScheduleBlock } from '../logic/types';
+import type { Push, View as SyncView } from '../logic/sync/outgoing';
 import type { Sql, SqlValue } from './sql';
 
 export interface Folder {
@@ -154,6 +155,19 @@ export interface Store {
   importAll(file: unknown): { ok: true } | { ok: false; reason: string };
   /** Empties every table and undo. Keeps only `onboarded`. Cannot be undone. */
   deleteEverything(): boolean;
+  /**
+   * Shared Spaces: the server's changes, shown and saved like any others but not undoable and not sent back.
+   * `kv` (sync state) is saved in the same transaction. False if the write didn't hold.
+   */
+  applyRemote(changes: { table: Table; key: string; row: Row | null }[], kv?: Record<string, string>): boolean;
+  /** The phone's rows right now, as sync reads them. */
+  syncView(): SyncView & { foldersIn(spaceId: string): string[] };
+  /** Queues writes for the server directly (a Space's whole content, when it's first shared). */
+  queuePushes(pushes: Push[]): boolean;
+  /** The oldest writes waiting to go to the server. */
+  pendingPushes(limit: number): Pending[];
+  /** The server has them, up to and including this seq. */
+  donePushes(upTo: number): void;
   setKv(key: string, value: string): void;
   setDraft(key: string, body: string): void;
   clearDraft(key: string): void;
@@ -165,9 +179,37 @@ const S_READ_ONLY = "Budge 2 couldn't update its storage. Your things are safe a
 const localKeep = () =>
   "not (key = 'touches.asked' or key like 'nav.%' or key = 'folder.open' or key like 'scroll.%' or key like 'calendar.%' or key = 'onboarded' or key = 'whatsnew.seen' or key = 'search.recent')";
 export const COALESCE_MS = 2000;
+/** This phone's shared-Space sync state: never exported, never imported, reset by an import or Delete everything. */
+export const SYNC_KV = /^sync\./;
 
 type Entry = { seq: number; label: string; snaps: Snapshot[]; coalesce?: string; at: number };
 type Tables = Record<Table, Map<string, Row>>;
+
+/** The phone's rows at one moment, as shared-Space sync reads them. */
+function syncView(t: Tables): SyncView & { foldersIn(spaceId: string): string[] } {
+  let spaces: Map<string, string[]> | null = null;
+  return {
+    foldersIn: (spaceId) => [...t.folder_spaces.values()].filter((r) => r.space_id === spaceId).map((r) => String(r.folder_id)),
+    get: (table, id) => t[table].get(id) ?? null,
+    spacesOf(folderId) {
+      if (!spaces) {
+        spaces = new Map();
+        for (const r of t.folder_spaces.values()) {
+          const f = String(r.folder_id);
+          spaces.set(f, [...(spaces.get(f) ?? []), String(r.space_id)]);
+        }
+      }
+      return spaces.get(folderId) ?? [];
+    },
+    childrenOf: (folderId) =>
+      (['blocks', 'schedules', 'occurrences'] as const).flatMap((table) =>
+        [...t[table].values()].filter((r) => r.folder_id === folderId).map((row) => ({ table, row })),
+      ),
+  };
+}
+
+/** A queued write for the server (outbox row). */
+export interface Pending { seq: number; table: Push['table']; id: string; spaceId: string; row: Row | null }
 
 // ---------------------------------------------------------------- rows ⇄ domain
 
@@ -287,7 +329,13 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? `Deleted ${o
 
 export function createStore(
   db: Sql,
-  opts: { now?: () => number; onError?: (e: Error) => void; onReadOnly?: () => void } = {},
+  opts: {
+    now?: () => number;
+    onError?: (e: Error) => void;
+    onReadOnly?: () => void;
+    /** Shared Spaces: what an action sends to the server. Queued in the same transaction as the action itself. */
+    outgoing?: (changed: { table: Table; key: string }[], before: SyncView, after: SyncView) => Push[];
+  } = {},
 ): Store {
   const now = opts.now ?? Date.now;
   let readOnly = false;
@@ -339,6 +387,10 @@ export function createStore(
     }
   }
 
+  function enqueue(p: Push): void {
+    db.run('insert into outbox (tbl, id, space, row) values (?, ?, ?, ?)', [p.table, p.id, p.spaceId, p.row ? JSON.stringify(p.row) : null]);
+  }
+
   /**
    * Applies row changes: shows them, writes them (plus `extra` in the same transaction), rolls back on failure.
    * Returns the snapshots taken, or null if it didn't hold.
@@ -347,6 +399,7 @@ export function createStore(
     changes: { table: Table; key: string; row: Row | null }[],
     extra: (snaps: Snapshot[]) => void,
     next?: (s: State) => State,
+    queue = true,
   ): Snapshot[] | null {
     const snaps: Snapshot[] = [];
     const seen = new Set<string>();
@@ -373,6 +426,9 @@ export function createStore(
     try {
       db.transaction(() => {
         for (const s of snaps) writeRow(s.table, s.key, tables[s.table].get(s.key) ?? null);
+        if (queue && opts.outgoing) {
+          for (const p of opts.outgoing(snaps, syncView(prevTables), syncView(tables))) enqueue(p);
+        }
         extra(snaps);
       });
       return snaps;
@@ -824,10 +880,48 @@ export function createStore(
     exportAll() {
       const out: Record<string, Row[]> = {};
       for (const t of TABLES) out[t] = [...tables[t].values()];
-      out.kv = db.all<Row>('select key, value from kv');
+      out.kv = db.all<Row>('select key, value from kv').filter((r) => !SYNC_KV.test(String(r.key)));
       out.drafts = db.all<Row>('select key, body, updated_at from drafts');
       // The version the rows actually have (a read-only older database exports as what it is).
       return { app: 'budge-2', version: userVersion(db), exportedAt: new Date(now()).toISOString(), tables: out };
+    },
+
+    applyRemote(changes, kv) {
+      if (readOnly) return refuse();
+      if (!changes.length && !kv) return true;
+      const ok = apply(changes, () => {
+        for (const [k, v] of Object.entries(kv ?? {})) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
+      }, kv ? (st) => ({ ...st, kv: { ...st.kv, ...kv } }) : undefined, false);
+      return ok !== null;
+    },
+
+    syncView: () => syncView(tables),
+
+    queuePushes(pushes) {
+      if (readOnly) return refuse();
+      try {
+        db.transaction(() => {
+          for (const p of pushes) enqueue(p);
+        });
+        return true;
+      } catch (e) {
+        opts.onError?.(e instanceof Error ? e : new Error(String(e)));
+        return false;
+      }
+    },
+
+    pendingPushes(limit) {
+      return db.all<{ seq: number; tbl: string; id: string; space: string; row: string | null }>(
+        'select seq, tbl, id, space, row from outbox order by seq limit ?', [limit],
+      ).map((r) => ({ seq: r.seq, table: r.tbl as Pending['table'], id: r.id, spaceId: r.space, row: r.row === null ? null : (JSON.parse(r.row) as Row) }));
+    },
+
+    donePushes(upTo) {
+      try {
+        db.run('delete from outbox where seq <= ?', [upTo]);
+      } catch (e) {
+        opts.onError?.(e instanceof Error ? e : new Error(String(e)));
+      }
     },
 
     importAll(file) {
@@ -839,10 +933,11 @@ export function createStore(
       try {
         db.transaction(() => {
           // This phone's own settings stay; everything else is replaced.
-          for (const n of [...names, 'undo']) db.run(n === 'kv' ? 'delete from kv where ' + localKeep() : `delete from ${n}`);
+          // Shared Spaces start over: nothing queued, and the next pull fetches them whole (sync.* isn't kept).
+          for (const n of [...names, 'undo', 'outbox']) db.run(n === 'kv' ? 'delete from kv where ' + localKeep() : `delete from ${n}`);
           for (const n of names) {
             for (const r of rows[n]) {
-              if (n === 'kv' && LOCAL_KV.test(String(r.key))) continue;
+              if (n === 'kv' && (LOCAL_KV.test(String(r.key)) || SYNC_KV.test(String(r.key)))) continue;
               const cols = Object.keys(r);
               db.run(`insert into ${n} (${cols.map((c) => `"${c}"`).join(', ')}) values (${cols.map(() => '?').join(', ')})`, cols.map((c) => r[c] as SqlValue));
             }
@@ -859,7 +954,7 @@ export function createStore(
       if (readOnly) return refuse();
       try {
         db.transaction(() => {
-          for (const n of [...TABLES, 'drafts', 'undo']) db.run(`delete from ${n}`);
+          for (const n of [...TABLES, 'drafts', 'undo', 'outbox']) db.run(`delete from ${n}`);
           db.run("delete from kv where key not in ('onboarded', 'whatsnew.seen')");
         });
       } catch (e) {

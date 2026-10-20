@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openNodeSql } from './sqlNode';
+import { createStore } from './store';
+import { outgoing } from '../logic/sync/outgoing';
+import { LATEST, MIGRATIONS } from './schema';
+
+/** A store whose shared Spaces are `shared` (sync state lives with the engine; here it's just a set). */
+function sharedStore(shared: Set<string>, db = openNodeSql(':memory:')) {
+  return createStore(db, { outgoing: (changed, before, after) => outgoing(changed, before, after, shared) });
+}
+
+test('editing a shared folder queues it for the server; a private one queues nothing', () => {
+  const shared = new Set<string>();
+  const s = sharedStore(shared);
+  const home = s.createSpace('Home', '#111111')!;
+  const work = s.createSpace('Work', '#222222')!;
+  shared.add(home.id);
+  const f = s.createFolder({ title: 'Groceries' })!;
+  const p = s.createFolder({ title: 'Payroll' })!;
+  s.addToSpace([p.id], work.id);
+  assert.deepEqual(s.pendingPushes(10), [], 'nothing shared yet');
+  s.addToSpace([f.id], home.id);
+  const b = s.addBlock(f.id, 'check')!;
+  s.updateBlock(b.id, { body: 'Milk' });
+  s.addBlock(p.id, 'text');
+  const q = s.pendingPushes(20);
+  // (A new or edited line also touches its folder, so the folder goes too.)
+  assert.ok(q.every((x) => x.spaceId === home.id && (x.id === f.id || x.id === b.id)), 'only the shared folder and its line');
+  assert.deepEqual(q.filter((x) => x.table === 'blocks').map((x) => x.row!.body), ['', 'Milk']);
+  assert.equal(q[0].table, 'folders');
+  assert.equal(q[0].row!.pinned, undefined, 'pins stay on the phone');
+});
+
+test('undo is sent too (it is a change like any other)', () => {
+  const shared = new Set<string>();
+  const s = sharedStore(shared);
+  const home = s.createSpace('Home', '#111111')!;
+  shared.add(home.id);
+  const f = s.createFolder({ title: 'Groceries' })!;
+  s.addToSpace([f.id], home.id);
+  const b = s.addBlock(f.id, 'check')!;
+  s.donePushes(Number.MAX_SAFE_INTEGER);
+  s.undo();
+  const q = s.pendingPushes(10);
+  assert.deepEqual(q.filter((x) => x.table === 'blocks').map((x) => [x.id, x.row]), [[b.id, null]]);
+});
+
+test('the server’s changes show at once, aren’t undoable, and aren’t sent back', () => {
+  const s = sharedStore(new Set(['home']));
+  const ok = s.applyRemote(
+    [
+      { table: 'spaces', key: 'home', row: { id: 'home', name: 'Home', color: '#111111', position: 1, symbol: null } },
+      { table: 'folders', key: 'f1', row: { id: 'f1', title: 'From Sam', color: null, symbol: null, gravity: null, pinned: 0, pin_order: null, created_at: 1, touched_at: 1, completed_at: null, deleted_at: null } },
+      { table: 'folder_spaces', key: 'f1\u0000home', row: { folder_id: 'f1', space_id: 'home' } },
+    ],
+    { 'sync.v1': '{"cursor":"7"}' },
+  );
+  assert.equal(ok, true);
+  const st = s.getState();
+  assert.equal(st.folders.f1.title, 'From Sam');
+  assert.deepEqual(st.folderSpaces.f1, ['home']);
+  assert.equal(st.kv['sync.v1'], '{"cursor":"7"}');
+  assert.equal(s.canUndo(), false);
+  assert.deepEqual(s.pendingPushes(10), []);
+});
+
+test('done pushes leave the queue; the rest wait, in order', () => {
+  const shared = new Set<string>();
+  const s = sharedStore(shared);
+  const home = s.createSpace('Home', '#111111')!;
+  shared.add(home.id);
+  const f = s.createFolder({ title: 'A' })!;
+  s.addToSpace([f.id], home.id);
+  s.addBlock(f.id, 'text');
+  s.addBlock(f.id, 'text');
+  const [first, ...rest] = s.pendingPushes(10);
+  s.donePushes(first.seq);
+  assert.deepEqual(s.pendingPushes(10).map((x) => x.seq), rest.map((x) => x.seq));
+});
+
+test('sync state is never exported; an import or Delete everything empties the queue and starts sync over', () => {
+  const shared = new Set<string>();
+  const s = sharedStore(shared);
+  const home = s.createSpace('Home', '#111111')!;
+  shared.add(home.id);
+  const f = s.createFolder({ title: 'A' })!;
+  s.addToSpace([f.id], home.id);
+  s.applyRemote([], { 'sync.v1': '{"cursor":"9"}' });
+  const file = s.exportAll();
+  assert.equal(file.tables.kv.some((r) => String(r.key).startsWith('sync.')), false);
+  // A file that somehow carries sync state doesn't bring it in.
+  file.tables.kv.push({ key: 'sync.v1', value: '{"cursor":"999"}' });
+  assert.deepEqual(s.importAll(file), { ok: true });
+  assert.deepEqual(s.pendingPushes(10), []);
+  assert.equal(s.getState().kv['sync.v1'], undefined);
+  s.addBlock(f.id, 'text');
+  assert.ok(s.pendingPushes(10).length > 0);
+  s.deleteEverything();
+  assert.deepEqual(s.pendingPushes(10), []);
+});
+
+test('a version-4 phone migrates to 5 keeping everything; points can carry who they’re assigned to', () => {
+  const db = openNodeSql(':memory:');
+  db.transaction(() => {
+    for (let v = 1; v <= 4; v++) db.exec(MIGRATIONS[v - 1]);
+    db.exec('PRAGMA user_version = 4');
+  });
+  db.run("insert into folders (id, title, created_at, touched_at) values ('f1', 'Kept', 1, 1)");
+  db.run("insert into schedules (id, folder_id, recur) values ('s1', 'f1', 'weekly')");
+  const s = createStore(db);
+  assert.equal(LATEST, 5);
+  assert.equal(s.getState().folders.f1.title, 'Kept');
+  db.run("update schedules set assigned_to = 'u1' where id = 's1'");
+  assert.equal(db.get<{ a: string }>("select assigned_to as a from schedules where id = 's1'")!.a, 'u1');
+});
