@@ -71,7 +71,7 @@ Entries with no text are skipped.
 
 | Budge 1 | Budge 2 |
 |---|---|
-| `daily` | `daily` |
+| `daily` | `weekly` on every day (Budge 2 stores daily that way) |
 | `weekly` with `days` | `weekly`, days de-duplicated, 0–6 only, sorted |
 | `weekly`, no days, a date | `weekly` on that date's weekday |
 | `once` or no recur, a date | `once` on that date |
@@ -109,6 +109,9 @@ Settings → Export / Import gets **Import from Budge 1**. It opens the document
 read and planned; a sheet shows the summary and an **Import** button (or, when nothing is new, "Everything
 in this file is already here." and no button). After importing, a toast with Undo, as other actions have.
 Refusals show their message in the same sheet. Strings go in `src/strings.ts`.
+
+As built: refusals (and "Everything in this file is already here.") show as a toast, and the confirmation is an
+alert with the summary and Import / Cancel.
 
 ## Testing
 

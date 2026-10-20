@@ -42,7 +42,8 @@ decide, AI only phrases); **nothing leaves the phone** until there is a backend 
 
 ## Right now — read this first (2026-10-12)
 
-**Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). 582 tests.
+**Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). **Import from Budge 1 is on
+branch `feat/import-budge1`, not merged yet** (phone check: `docs/PHONE-CHECK-BUDGE1.md`). 592 tests on that branch.
 What's new is **0.11.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
@@ -238,7 +239,7 @@ cover anyway).
 from outside: `curl -s -H "expo-platform: ios" https://ismysdu-darthdaddy-8082.exp.direct/` returns the manifest.
 Expo project: **@darthdaddy/budge-2** (founder opens it from Expo Go → Development servers).
 
-**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`, `docs/PHONE-CHECK-B5.md`, `docs/PHONE-CHECK-B6-9.md`, `docs/PHONE-CHECK-P6.md`) — the founder has said
+**Waiting on the founder:** phone checks (`docs/PHONE-CHECK-P2…P5.md`, `docs/PHONE-CHECK-INTRO.md`, `docs/PHONE-CHECK-B2.md`, `docs/PHONE-CHECK-B3.md`, `docs/PHONE-CHECK-B4.md`, `docs/PHONE-CHECK-B5.md`, `docs/PHONE-CHECK-B6-9.md`, `docs/PHONE-CHECK-P6.md`, `docs/PHONE-CHECK-BUDGE1.md`) — the founder has said
 "looks good / move forward" throughout; nothing outstanding reported.
 
 **How we've worked (keep doing it):** founder says "go / move forward" → plan briefly → build test-first →
