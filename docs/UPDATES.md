@@ -25,6 +25,10 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-20
 
+- **Mockup: the folder card with side tabs** — `docs/mockups/folder-card-tabs.html`, published at
+  https://claude.ai/artifact/F4zLg3Veg9cd8MfJ2nznHB. Tapping a folder rolls up a card (~70% of the screen) with binder
+  tabs down the left edge: Urgency, Spaces, Habit · Task, Schedule, Notes. For your OK before the spec is updated.
+
 - **Research: shared Spaces in team workflows** — `docs/research/reports/Shared spaces in team workflows.md`. How
   shared Spaces can keep families, teams and companies on top of work together; 12 ranked things to build (owner
   "Anyone" + "I'll take it", two update lanes, private "new since you looked", invite/leave rules, quiet hours…) and a

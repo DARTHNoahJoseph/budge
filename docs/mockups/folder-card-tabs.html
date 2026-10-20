@@ -1,0 +1,245 @@
+<title>Budge 2 Folder Tabs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: a phone-width Home; tapping a folder rolls up a card (~70% of the screen) with a binder tab rail down its left edge. */
+:root {
+  --ground: #F2F4EE; --surface: #FFFFFF; --sunken: #EAEEE8; --ink: #0C201C; --ink-soft: #3C534E; --ink-faint: #7C8F8A;
+  --line: rgba(12, 32, 28, 0.10); --accent: #1E8F76; --scrim: rgba(12, 32, 28, 0.28); --stop: #C9453A;
+  --nudge: #C9962E; --mudge: #3FAE58; --budge: #1E8F76; --hudge: #1FA6C9; --judge: #C9453A;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --ground: #0B1614; --surface: #0F1E1A; --sunken: #081210; --ink: #EAEFEC; --ink-soft: #A9BDB6; --ink-faint: #6E8079;
+  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --stop: #E5776D; color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --ground: #0B1614; --surface: #0F1E1A; --sunken: #081210; --ink: #EAEFEC; --ink-soft: #A9BDB6; --ink-faint: #6E8079;
+  --line: rgba(234, 239, 236, 0.10); --accent: #5FD4BC; --scrim: rgba(0, 0, 0, 0.5); --stop: #E5776D; color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--ground); color: var(--ink); font-family: var(--font); font-size: 15px; -webkit-font-smoothing: antialiased; }
+.app { max-width: 430px; margin: 0 auto; min-height: 100%; position: relative; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 12px 40px; }
+.note-top { font-size: 12px; color: var(--ink-faint); text-align: center; margin-bottom: 10px; }
+h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter-spacing: -0.02em; margin: 6px 0 14px; }
+.list { display: grid; gap: 8px; }
+.fcard { display: flex; gap: 12px; align-items: stretch; background: var(--surface); border-radius: 14px; padding: 12px 14px 12px 0; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; width: 100%; }
+.fcard .bar { width: 4px; border-radius: 0 3px 3px 0; flex: none; }
+.fcard .txt { min-width: 0; display: grid; gap: 2px; }
+.fcard .t { font-weight: 600; font-size: 16px; }
+.fcard .s { font-size: 13px; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fcard:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The rolled-out folder */
+.scrim { position: fixed; inset: 0; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+.scrim.on { opacity: 1; pointer-events: auto; }
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; margin: 0 auto; max-width: 430px; height: 70%; background: var(--surface);
+  border-radius: 22px 22px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.18); transform: translateY(105%); transition: transform .38s cubic-bezier(.2,.9,.25,1);
+  display: grid; grid-template-rows: auto 1fr; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.sheet.on { transform: translateY(0); }
+.grab { width: 36px; height: 5px; border-radius: 3px; background: var(--ink-faint); opacity: .45; margin: 8px auto 0; }
+.head { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px 0 16px; }
+.head button { background: none; border: 0; font: inherit; font-size: 16px; font-weight: 600; padding: 8px 2px; cursor: pointer; }
+.complete { color: var(--ink-soft); }
+.close { color: var(--accent); }
+.body { display: grid; grid-template-columns: 58px 1fr; min-height: 0; }
+
+/* Binder tabs down the left edge */
+.rail { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 12px 0; overflow-y: auto; }
+.tab { position: relative; border: 0; background: var(--sunken); color: var(--ink-soft); font: inherit; cursor: pointer;
+  border-radius: 0 12px 12px 0; padding: 12px 6px 12px 8px; display: grid; justify-items: center; gap: 6px; min-height: 64px; }
+.tab .lab { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+.tab .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ink-faint); opacity: .5; }
+.tab[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: inset 3px 0 0 var(--tabc, var(--accent)); margin-right: -1px; }
+.panel { border-left: 1px solid var(--line); padding: 8px 16px 16px; overflow-y: auto; min-width: 0; display: grid; align-content: start; gap: 12px; }
+.title { font-family: var(--font-display); font-size: 24px; font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; margin: 2px 0 0; }
+.sumrow { display: grid; gap: 2px; }
+.ov { display: grid; gap: 8px; }
+.ovrow { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--ground); border-radius: 12px; border: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.ovrow .k { color: var(--ink-faint); font-size: 13px; }
+.ovrow .v { font-weight: 600; font-size: 14px; text-align: right; min-width: 0; }
+.sec { display: grid; gap: 12px; animation: roll .28s cubic-bezier(.2,.9,.25,1); transform-origin: top; }
+@keyframes roll { from { opacity: 0; transform: translateY(-10px) scaleY(.96); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet, .scrim { transition: none; } .sec { animation: none; } }
+.sechead { display: flex; justify-content: space-between; align-items: center; }
+.sechead h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-faint); margin: 0; font-weight: 600; }
+.x { border: 0; background: var(--ground); color: var(--ink-soft); width: 30px; height: 30px; border-radius: 50%; font-size: 16px; cursor: pointer; }
+.chips { display: grid; gap: 8px; }
+.chip { border: 2px solid var(--c); background: transparent; color: var(--ink); border-radius: 12px; padding: 10px 12px; font: inherit; font-weight: 600; text-align: left; cursor: pointer; display: flex; justify-content: space-between; }
+.chip small { color: var(--ink-faint); font-weight: 400; }
+.chip[aria-pressed="true"] { background: var(--c); color: #fff; }
+.chip[aria-pressed="true"] small { color: rgba(255,255,255,.85); }
+.seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--ground); border-radius: 12px; padding: 3px; }
+.seg button { border: 0; background: transparent; font: inherit; font-weight: 600; padding: 10px; border-radius: 10px; color: var(--ink-soft); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.pill { display: inline-flex; gap: 6px; align-items: center; padding: 7px 12px; border-radius: 999px; background: var(--ground); font-size: 14px; font-weight: 600; border: 0; font: inherit; color: inherit; }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.sw { width: 10px; height: 10px; border-radius: 50%; }
+.when { color: var(--accent); font-weight: 600; }
+.muted { color: var(--ink-faint); font-size: 13px; }
+
+/* Notes */
+.day { font-size: 12px; font-weight: 600; color: var(--ink-faint); text-transform: uppercase; letter-spacing: .06em; margin-top: 4px; }
+.notes { display: grid; gap: 6px; }
+.n { background: var(--ground); border-radius: 14px; padding: 10px 12px; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; display: grid; gap: 4px; }
+.n .row { display: flex; gap: 10px; align-items: flex-start; }
+.n .box { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--ink-faint); flex: none; margin-top: 1px; display: grid; place-items: center; color: #fff; font-size: 13px; }
+.n .box.on { background: var(--accent); border-color: var(--accent); }
+.n .ts { font-size: 12px; color: var(--ink-faint); }
+.add { display: flex; gap: 8px; align-items: center; background: var(--ground); border-radius: 14px; padding: 6px 6px 6px 12px; }
+.add input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: var(--ink); padding: 8px 0; }
+.add input::placeholder { color: var(--ink-faint); }
+.add .stepbtn { border: 0; background: var(--surface); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13px; color: var(--ink-soft); cursor: pointer; }
+.add .stepbtn[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
+.del { border: 0; background: none; color: var(--stop); font: inherit; font-weight: 600; padding: 12px 0 4px; cursor: pointer; justify-self: start; }
+.hint { font-size: 12px; color: var(--ink-faint); }
+</style>
+
+<div class="app">
+  <div class="note-top">Mockup · tap a folder</div>
+  <h1>Home</h1>
+  <div class="list" id="list"></div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<section class="sheet" id="sheet" aria-modal="true" role="dialog" aria-labelledby="ftitle">
+  <div>
+    <div class="grab"></div>
+    <div class="head">
+      <button class="complete" id="complete" type="button">Completed</button>
+      <button class="close" id="closeSheet" type="button">Close</button>
+    </div>
+  </div>
+  <div class="body">
+    <nav class="rail" id="rail" role="tablist" aria-label="Folder parts"></nav>
+    <div class="panel" id="panel"></div>
+  </div>
+</section>
+
+<script>
+const URG = [
+  { k: 'nudge', name: 'Nudge', hint: 'whenever' }, { k: 'mudge', name: 'Mudge', hint: 'soon' },
+  { k: 'budge', name: 'Budge', hint: 'this week' }, { k: 'hudge', name: 'Hudge', hint: 'next up' },
+  { k: 'judge', name: 'Judge', hint: 'now' },
+];
+const cssVar = (k) => `var(--${k})`;
+const folders = [
+  { title: 'Designers table @ soharlem', urgency: 'judge', kind: 'task', spaces: ['SoHarlem'], schedule: null,
+    notes: [
+      { t: 'Talk to everyone: Vargas and gang', at: '2026-10-02T00:19', step: true, done: true },
+      { t: 'About five cameras, three main sewers including me, 2 assistants', at: '2026-10-02T00:21' },
+      { t: 'Co-manager, possibly Kai', at: '2026-10-09T16:20', step: true },
+      { t: 'Invites need to go out. A creative-focused evening.', at: '2026-10-20T09:05' },
+    ] },
+  { title: 'Sewing Club', urgency: 'nudge', kind: 'habit', spaces: ['SoHarlem'], schedule: 'Wednesdays · 7–11 pm',
+    notes: [{ t: 'Helped Marcus; we sewed his sweater together for the most part. One or two more sessions.', at: '2026-09-23T23:45' }] },
+  { title: 'Fix the tax form', urgency: 'judge', kind: 'task', spaces: [], schedule: null, notes: [] },
+  { title: 'Gym', urgency: 'nudge', kind: 'habit', spaces: ['Gym'], schedule: 'Sun, Mon, Thu · 8–10 pm', notes: [] },
+];
+const TABS = [
+  { id: 'urgency', label: 'Urgency' }, { id: 'spaces', label: 'Spaces' }, { id: 'kind', label: 'Habit · Task' },
+  { id: 'schedule', label: 'Schedule' }, { id: 'notes', label: 'Notes' },
+];
+let cur = null, open = null, shownTs = null, stepMode = false, delArmed = null;
+
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const WD = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const TODAY = new Date('2026-10-20T12:00');
+function dayLabel(d) {
+  const a = new Date(d.getFullYear(), d.getMonth(), d.getDate()), b = new Date(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate());
+  const diff = Math.round((b - a) / 864e5);
+  if (diff === 0) return 'Today'; if (diff === 1) return 'Yesterday';
+  return `${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`;
+}
+function timeLabel(d) { let h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0'); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]} · ${h}:${m} ${ap}`; }
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function renderList() {
+  const order = (f) => URG.findIndex((u) => u.k === f.urgency);
+  const sorted = [...folders].sort((a, b) => order(b) - order(a));
+  document.getElementById('list').innerHTML = sorted.map((f) => {
+    const last = f.notes[f.notes.length - 1];
+    return `<button class="fcard" data-i="${folders.indexOf(f)}" type="button"><span class="bar" style="background:${f.urgency ? cssVar(f.urgency) : 'var(--line)'}"></span>
+      <span class="txt"><span class="t">${esc(f.title)}</span><span class="s">${last ? esc(last.t) : (f.schedule || 'No notes yet')}</span></span></button>`;
+  }).join('');
+}
+
+function value(id) {
+  const f = cur;
+  if (id === 'urgency') return f.urgency ? URG.find((u) => u.k === f.urgency).name : 'None';
+  if (id === 'spaces') return f.spaces.length ? f.spaces.join(', ') : 'Home only';
+  if (id === 'kind') return f.kind ? (f.kind === 'habit' ? 'Habit' : 'Task') : 'Not set';
+  if (id === 'schedule') return f.schedule || 'No time';
+  if (id === 'notes') return f.notes.length ? `${f.notes.length} note${f.notes.length === 1 ? '' : 's'}` : 'None yet';
+}
+
+function renderRail() {
+  document.getElementById('rail').innerHTML = TABS.map((t) => {
+    const dot = t.id === 'urgency' && cur.urgency ? `style="background:${cssVar(cur.urgency)};opacity:1"` : '';
+    return `<button class="tab" role="tab" type="button" aria-selected="${open === t.id}" data-tab="${t.id}" aria-label="${t.label}: ${value(t.id)}"
+      ${t.id === 'urgency' && cur.urgency ? `style="--tabc:${cssVar(cur.urgency)}"` : ''}><span class="dot" ${dot}></span><span class="lab">${t.label}</span></button>`;
+  }).join('');
+}
+
+function section(id, inner) {
+  const t = TABS.find((x) => x.id === id);
+  return `<div class="sec"><div class="sechead"><h2>${t.label}</h2><button class="x" type="button" data-close aria-label="Close ${t.label}">✕</button></div>${inner}</div>`;
+}
+
+function renderPanel() {
+  const f = cur; let html = `<p class="title" id="ftitle">${esc(f.title)}</p>`;
+  if (!open) {
+    html += `<div class="ov">${TABS.map((t) => `<button class="ovrow" type="button" data-tab="${t.id}"><span class="k">${t.label}</span><span class="v" ${t.id === 'urgency' && f.urgency ? `style="color:${cssVar(f.urgency)}"` : ''}>${esc(value(t.id))}</span></button>`).join('')}</div>
+      <button class="del" type="button" id="del">${delArmed ? 'Tap again to delete' : 'Delete folder'}</button>
+      <p class="hint">Delete needs a second tap within 3 seconds.</p>`;
+  } else if (open === 'urgency') {
+    html += section('urgency', `<div class="chips">${[...URG].reverse().map((u) => `<button class="chip" type="button" style="--c:${cssVar(u.k)}" aria-pressed="${f.urgency === u.k}" data-urg="${u.k}">${u.name}<small>${u.hint}</small></button>`).join('')}</div><p class="muted">Urgency is the folder's color. Tap the chosen one again to clear it.</p>`);
+  } else if (open === 'spaces') {
+    html += section('spaces', `<div class="pills">${f.spaces.map((s) => `<span class="pill"><span class="sw" style="background:var(--mudge)"></span>${esc(s)}</span>`).join('') || '<span class="muted">Home only</span>'}<button class="pill" type="button">+ Space</button></div>`);
+  } else if (open === 'kind') {
+    html += section('kind', `<div class="seg"><button type="button" data-kind="habit" aria-pressed="${f.kind === 'habit'}">Habit</button><button type="button" data-kind="task" aria-pressed="${f.kind === 'task'}">Task</button></div><p class="muted">Changes what the notes box asks.</p>`);
+  } else if (open === 'schedule') {
+    html += section('schedule', f.schedule ? `<p class="when">${f.schedule}</p><p class="muted">Travel · 0 min</p>` : `<button class="pill" type="button">+ Add a time</button>`);
+  } else if (open === 'notes') {
+    const groups = [];
+    f.notes.forEach((n, i) => { const d = new Date(n.at), l = dayLabel(d); if (!groups.length || groups[groups.length - 1].l !== l) groups.push({ l, items: [] }); groups[groups.length - 1].items.push([n, i]); });
+    const ph = f.kind === 'habit' ? 'How did it go?' : f.kind === 'task' ? "What's next on this?" : 'Add a note…';
+    html += section('notes', `<div class="notes">${groups.map((g) => `<div class="day" role="heading" aria-level="3">${g.l}</div>${g.items.map(([n, i]) => `
+        <button class="n" type="button" data-note="${i}" aria-label="${esc(n.t)}. ${timeLabel(new Date(n.at))}"><span class="row">${n.step ? `<span class="box ${n.done ? 'on' : ''}" data-tick="${i}">${n.done ? '✓' : ''}</span>` : ''}<span>${esc(n.t)}</span></span>${shownTs === i ? `<span class="ts">${timeLabel(new Date(n.at))}</span>` : ''}</button>`).join('')}`).join('') || '<p class="muted">No notes yet.</p>'}</div>
+      <form class="add" id="addForm"><input id="noteInput" placeholder="${ph}" aria-label="${ph}" autocomplete="off"><button class="stepbtn" type="button" id="stepBtn" aria-pressed="${stepMode}">☐ Step</button></form>
+      <p class="hint">Tap a note to see when it was written; tap again to hide it.</p>`);
+  }
+  document.getElementById('panel').innerHTML = html;
+}
+
+function render() { renderRail(); renderPanel(); }
+function openFolder(i) { cur = folders[i]; open = 'notes'; shownTs = null; delArmed = null; render(); scrim.classList.add('on'); sheet.classList.add('on'); }
+function closeFolder() { scrim.classList.remove('on'); sheet.classList.remove('on'); renderList(); }
+
+const scrim = document.getElementById('scrim'), sheet = document.getElementById('sheet');
+document.getElementById('list').addEventListener('click', (e) => { const b = e.target.closest('.fcard'); if (b) openFolder(+b.dataset.i); });
+scrim.addEventListener('click', closeFolder);
+document.getElementById('closeSheet').addEventListener('click', closeFolder);
+document.getElementById('complete').addEventListener('click', (e) => { e.target.textContent = e.target.textContent === 'Completed' ? 'Not completed' : 'Completed'; });
+sheet.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-tab]'); if (tab) { open = open === tab.dataset.tab && tab.classList.contains('tab') ? null : tab.dataset.tab; shownTs = null; render(); return; }
+  if (e.target.closest('[data-close]')) { open = null; render(); return; }
+  const u = e.target.closest('[data-urg]'); if (u) { cur.urgency = cur.urgency === u.dataset.urg ? null : u.dataset.urg; render(); return; }
+  const k = e.target.closest('[data-kind]'); if (k) { cur.kind = cur.kind === k.dataset.kind ? null : k.dataset.kind; render(); return; }
+  const tick = e.target.closest('[data-tick]'); if (tick) { const n = cur.notes[+tick.dataset.tick]; n.done = !n.done; render(); return; }
+  const n = e.target.closest('[data-note]'); if (n) { const i = +n.dataset.note; shownTs = shownTs === i ? null : i; renderPanel(); return; }
+  if (e.target.id === 'stepBtn') { stepMode = !stepMode; e.target.setAttribute('aria-pressed', stepMode); return; }
+  if (e.target.id === 'del') {
+    if (delArmed) { clearTimeout(delArmed); delArmed = null; folders.splice(folders.indexOf(cur), 1); closeFolder(); return; }
+    delArmed = setTimeout(() => { delArmed = null; if (!open) renderPanel(); }, 3000); renderPanel(); return;
+  }
+});
+sheet.addEventListener('submit', (e) => {
+  e.preventDefault(); const inp = document.getElementById('noteInput'); const t = inp.value.trim(); if (!t) return;
+  const d = new Date(TODAY); d.setHours(new Date().getHours(), new Date().getMinutes());
+  cur.notes.push({ t, at: d.toISOString().slice(0, 16), step: stepMode }); render();
+  const again = document.getElementById('noteInput'); again && again.focus();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.classList.contains('on')) closeFolder(); });
+renderList();
+</script>
