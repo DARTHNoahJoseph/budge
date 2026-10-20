@@ -53,6 +53,8 @@ export interface ScheduleRow {
   /** Minutes to get there — asked once, user-stated (Budge: no maps API). */
   travelMinutes: number | null;
   travelSource: 'user-stated' | null;
+  /** Shared Spaces: the member this is for (it shows on their Today only). Absent: everyone's. */
+  assignedTo?: string | null;
 }
 export type ScheduleInput = Omit<ScheduleRow, 'id' | 'folderId' | 'travelMinutes' | 'travelSource'> &
   Partial<Pick<ScheduleRow, 'travelMinutes' | 'travelSource'>>;
@@ -157,13 +159,20 @@ export interface Store {
   deleteEverything(): boolean;
   /**
    * Shared Spaces: the server's changes, shown and saved like any others but not undoable and not sent back.
-   * `kv` (sync state) is saved in the same transaction. False if the write didn't hold.
+   * `kv` (sync state) is saved in the same transaction. Undo entries that remember those rows take the other person's
+   * newer fields, so a later Undo puts back only what this phone changed. Rows that are already as given are left
+   * alone. False if the write didn't hold (or `generation` is out of date).
    */
-  applyRemote(changes: { table: Table; key: string; row: Row | null }[], kv?: Record<string, string>): boolean;
+  applyRemote(changes: { table: Table; key: string; row: Row | null }[], kv?: Record<string, string>, generation?: number): boolean;
+  /**
+   * Changes each time everything is replaced (an import, Delete everything): a pull begun before one isn't applied
+   * after it.
+   */
+  generation(): number;
   /** The phone's rows right now, as sync reads them. */
   syncView(): SyncView & { foldersIn(spaceId: string): string[] };
-  /** Queues writes for the server directly (a Space's whole content, when it's first shared). */
-  queuePushes(pushes: Push[]): boolean;
+  /** Queues writes for the server directly (a Space's whole content, when it's first shared), with sync state. */
+  queuePushes(pushes: Push[], kv?: Record<string, string>): boolean;
   /** The oldest writes waiting to go to the server. */
   pendingPushes(limit: number): Pending[];
   /** The server has them, up to and including this seq. */
@@ -181,6 +190,21 @@ const localKeep = () =>
 export const COALESCE_MS = 2000;
 /** This phone's shared-Space sync state: never exported, never imported, reset by an import or Delete everything. */
 export const SYNC_KV = /^sync\./;
+
+/** Sync state with its pull cursor back at the start (after an import). */
+function restartCursor(json: string): string {
+  try {
+    return JSON.stringify({ ...(JSON.parse(json) as object), cursor: '0' });
+  } catch {
+    return json;
+  }
+}
+
+function sameRow(a: Row | null, b: Row | null): boolean {
+  if (a === null || b === null) return a === b;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
+}
 
 type Entry = { seq: number; label: string; snaps: Snapshot[]; coalesce?: string; at: number };
 type Tables = Record<Table, Map<string, Row>>;
@@ -209,7 +233,7 @@ function syncView(t: Tables): SyncView & { foldersIn(spaceId: string): string[] 
 }
 
 /** A queued write for the server (outbox row). */
-export interface Pending { seq: number; table: Push['table']; id: string; spaceId: string; row: Row | null }
+export type Pending = Push & { seq: number };
 
 // ---------------------------------------------------------------- rows ⇄ domain
 
@@ -243,10 +267,12 @@ const toSchedule = (r: Row): ScheduleRow => ({
   days: r.days ? String(r.days).split(',').filter(Boolean).map(Number) : [],
   date: (r.date as string) ?? null, startMinute: num(r.start_minute), durationMinutes: num(r.duration_minutes),
   travelMinutes: num(r.travel_minutes), travelSource: r.travel_source === 'user-stated' ? 'user-stated' : null,
+  ...(r.assigned_to ? { assignedTo: String(r.assigned_to) } : {}),
 });
 const scheduleRow = (s: ScheduleRow): Row => ({
   id: s.id, folder_id: s.folderId, recur: s.recur, days: s.days.join(','), date: s.date,
   start_minute: s.startMinute, duration_minutes: s.durationMinutes, travel_minutes: s.travelMinutes, travel_source: s.travelSource,
+  assigned_to: s.assignedTo ?? null,
 });
 const toOccurrence = (r: Row): ScheduleBlock => {
   const b: ScheduleBlock = {
@@ -256,12 +282,13 @@ const toOccurrence = (r: Row): ScheduleBlock => {
   };
   if (r.schedule_id) b.scheduleId = String(r.schedule_id);
   if (r.recovery_choice) b.recoveryChoice = String(r.recovery_choice);
+  if (r.assigned_to) b.assignedTo = String(r.assigned_to);
   return b;
 };
 const occurrenceRow = (b: ScheduleBlock): Row => ({
   id: b.id, folder_id: b.goalId, schedule_id: b.scheduleId ?? null, date: b.date, start_minute: b.startMinute,
   duration_minutes: b.durationMinutes, origin: b.origin, status: b.status, completed_at: b.completedAt,
-  recovery_choice: b.recoveryChoice ?? null,
+  recovery_choice: b.recoveryChoice ?? null, assigned_to: b.assignedTo ?? null,
 });
 
 /**
@@ -387,8 +414,34 @@ export function createStore(
     }
   }
 
+  let generation = 0;
+
+  /**
+   * The undo entries that remember rows the server is about to change, with the other person's newer fields taken in
+   * (a row they removed is remembered as gone): Undo then puts back only what this phone changed. Returns copies.
+   */
+  function rebaseUndo(changes: { table: Table; key: string; row: Row | null }[]): Entry[] {
+    const byKey = new Map(changes.map((c) => [`${c.table}\u0001${c.key}`, c]));
+    const out: Entry[] = [];
+    for (const e of undoStack) {
+      let touched = false;
+      const snaps = e.snaps.map((sn) => {
+        const c = byKey.get(`${sn.table}\u0001${sn.key}`);
+        if (!c || sn.before === null) return sn;
+        touched = true;
+        if (c.row === null) return { ...sn, before: null };
+        const current = tables[sn.table].get(sn.key) ?? {};
+        const before = { ...sn.before };
+        for (const [k, v] of Object.entries(c.row)) if (current[k] !== v) before[k] = v;
+        return { ...sn, before };
+      });
+      if (touched) out.push({ ...e, snaps });
+    }
+    return out;
+  }
+
   function enqueue(p: Push): void {
-    db.run('insert into outbox (tbl, id, space, row) values (?, ?, ?, ?)', [p.table, p.id, p.spaceId, p.row ? JSON.stringify(p.row) : null]);
+    db.run('insert into outbox (kind, tbl, id, space, row) values (?, ?, ?, ?, ?)', [p.kind, p.table, p.id, p.spaceId, p.row ? JSON.stringify(p.row) : null]);
   }
 
   /**
@@ -886,34 +939,51 @@ export function createStore(
       return { app: 'budge-2', version: userVersion(db), exportedAt: new Date(now()).toISOString(), tables: out };
     },
 
-    applyRemote(changes, kv) {
+    applyRemote(changes, kv, gen) {
       if (readOnly) return refuse();
-      if (!changes.length && !kv) return true;
-      const ok = apply(changes, () => {
-        for (const [k, v] of Object.entries(kv ?? {})) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
-      }, kv ? (st) => ({ ...st, kv: { ...st.kv, ...kv } }) : undefined, false);
-      return ok !== null;
+      if (gen !== undefined && gen !== generation) return false;
+      const real = changes.filter((c) => !sameRow(tables[c.table].get(c.key) ?? null, c.row));
+      const newKv = Object.fromEntries(Object.entries(kv ?? {}).filter(([k, v]) => state.kv[k] !== v));
+      if (!real.length && !Object.keys(newKv).length) return true;
+      const rebased = rebaseUndo(real);
+      const ok = apply(real, () => {
+        for (const [k, v] of Object.entries(newKv)) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
+        for (const e of rebased) db.run('update undo set op = ? where seq = ?', [JSON.stringify({ label: e.label, snaps: e.snaps, coalesce: e.coalesce, at: e.at }), e.seq]);
+      }, Object.keys(newKv).length ? (st) => ({ ...st, kv: { ...st.kv, ...newKv } }) : undefined, false);
+      if (ok === null) return false;
+      for (const e of rebased) {
+        const i = undoStack.findIndex((x) => x.seq === e.seq);
+        if (i >= 0) undoStack[i] = e;
+      }
+      return true;
     },
+
+    generation: () => generation,
 
     syncView: () => syncView(tables),
 
-    queuePushes(pushes) {
+    queuePushes(pushes, kv) {
       if (readOnly) return refuse();
       try {
         db.transaction(() => {
           for (const p of pushes) enqueue(p);
+          for (const [k, v] of Object.entries(kv ?? {})) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
         });
-        return true;
       } catch (e) {
         opts.onError?.(e instanceof Error ? e : new Error(String(e)));
         return false;
       }
+      if (kv && Object.keys(kv).length) {
+        state = { ...state, kv: { ...state.kv, ...kv } };
+        notify();
+      }
+      return true;
     },
 
     pendingPushes(limit) {
-      return db.all<{ seq: number; tbl: string; id: string; space: string; row: string | null }>(
-        'select seq, tbl, id, space, row from outbox order by seq limit ?', [limit],
-      ).map((r) => ({ seq: r.seq, table: r.tbl as Pending['table'], id: r.id, spaceId: r.space, row: r.row === null ? null : (JSON.parse(r.row) as Row) }));
+      return db.all<{ seq: number; kind: Pending['kind']; tbl: string; id: string; space: string; row: string | null }>(
+        'select seq, kind, tbl, id, space, row from outbox order by seq limit ?', [limit],
+      ).map((r) => ({ seq: r.seq, kind: r.kind, table: r.tbl as Pending['table'], id: r.id, spaceId: r.space, row: r.row === null ? null : (JSON.parse(r.row) as Row) }) as Pending);
     },
 
     donePushes(upTo) {
@@ -930,6 +1000,8 @@ export function createStore(
       if (problem) return { ok: false, reason: problem };
       const names = TRANSFER_TABLES;
       const rows = (file as { tables: Record<string, Row[]> }).tables;
+      // Shared Spaces stay linked; the next pull starts over and brings their current content back in.
+      const linked = state.kv['sync.v1'];
       try {
         db.transaction(() => {
           // This phone's own settings stay; everything else is replaced.
@@ -942,6 +1014,7 @@ export function createStore(
               db.run(`insert into ${n} (${cols.map((c) => `"${c}"`).join(', ')}) values (${cols.map(() => '?').join(', ')})`, cols.map((c) => r[c] as SqlValue));
             }
           }
+          if (linked) db.run("insert into kv (key, value) values ('sync.v1', ?)", [restartCursor(linked)]);
         });
       } catch {
         return { ok: false, reason: "That file couldn't be read in. Nothing was changed." };
@@ -1030,6 +1103,7 @@ export function createStore(
 
   /** Everything from the database again (after import / delete everything); undo starts empty. */
   function reload() {
+    generation++;
     for (const name of TABLES) {
       tables[name] = new Map();
       for (const r of db.all<Row>(`select * from ${name}`)) tables[name].set(rowKey(name, r), r);

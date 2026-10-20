@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { homeSpace, outgoing, serverRow, type View } from './outgoing';
+import { changedFields, homeSpace, outgoing, serverRow, type View } from './outgoing';
 import type { Row, Table } from '../../data/rows';
 
 /** A tiny phone: rows by table, and folder → Spaces. */
@@ -12,67 +12,83 @@ function view(rows: Partial<Record<Table, Row[]>>, folderSpaces: Record<string, 
       (['blocks', 'schedules', 'occurrences'] as const).flatMap((t) => (rows[t] ?? []).filter((r) => r.folder_id === f).map((row) => ({ table: t, row }))),
   };
 }
-const folder = (id: string, title = id): Row => ({ id, title, pinned: 1, pin_order: 3, created_at: 1, touched_at: 1 });
-const block = (id: string, folder_id: string, body = id): Row => ({ id, folder_id, kind: 'check', body, checked: 0, position: 1 });
-const shared = new Set(['home', 'trip']);
+const folder = (id: string, over: Row = {}): Row => ({ id, title: id, pinned: 0, pin_order: null, created_at: 1, touched_at: 1, deleted_at: null, ...over });
+const block = (id: string, folder_id: string, over: Row = {}): Row => ({ id, folder_id, kind: 'check', body: id, checked: 0, position: 1, ...over });
+// Phone ids → server ids. Note the orders differ: 'home' < 'trip' on the phone, but trip's server id sorts first.
+const shared = new Map([['home', 'srv-b'], ['trip', 'srv-a']]);
+const kinds = (ps: { kind: string; table: string; id: string; spaceId: string }[]) => ps.map((p) => `${p.kind} ${p.table}:${p.id}@${p.spaceId}`);
 
-test('a folder lives in the first of its shared Spaces; private Spaces don’t count', () => {
-  assert.equal(homeSpace(['work', 'trip', 'home'], shared), 'home');
+test('a folder lives in its shared Space with the lowest server id (every phone agrees); private Spaces don’t count', () => {
+  assert.equal(homeSpace(['work', 'home', 'trip'], shared), 'trip');
   assert.equal(homeSpace(['work'], shared), null);
-  assert.equal(homeSpace([], shared), null);
 });
 
-test('pins and a Space’s place in the bar never leave the phone', () => {
-  assert.deepEqual(serverRow('folders', folder('f1'), 'home'), { id: 'f1', title: 'f1', created_at: 1, touched_at: 1, space_id: 'home' });
-  assert.deepEqual(serverRow('spaces', { id: 'home', name: 'Home', color: 'teal', position: 2, symbol: null }, 'home'), { id: 'home', name: 'Home', color: 'teal', symbol: null });
+test('personal columns never leave the phone; an occurrence whose schedule isn’t here loses the link', () => {
+  assert.deepEqual(serverRow('folders', folder('f1', { pinned: 1, pin_order: 3 })), { id: 'f1', title: 'f1', created_at: 1, touched_at: 1 });
+  assert.deepEqual(serverRow('spaces', { id: 'home', name: 'Home', color: 'teal', position: 2, symbol: null }), { name: 'Home', color: 'teal', symbol: null });
+  const v = view({}, {});
+  assert.equal(serverRow('occurrences', { id: 'o1', folder_id: 'f1', schedule_id: 'gone' }, v).schedule_id, null);
+  assert.deepEqual(changedFields({ a: 1, b: 2 }, { a: 1, b: 3 }), { b: 3 });
 });
 
-test('editing a line in a shared folder sends that line; in a private folder, nothing', () => {
+test('editing a shared line sends only what changed; a private folder sends nothing', () => {
   const before = view({ folders: [folder('f1'), folder('p1')], blocks: [block('b1', 'f1'), block('b2', 'p1')] }, { f1: ['home'], p1: ['work'] });
-  const after = view({ folders: [folder('f1'), folder('p1')], blocks: [block('b1', 'f1', 'Oat milk'), block('b2', 'p1', 'secret')] }, { f1: ['home'], p1: ['work'] });
-  const out = outgoing([{ table: 'blocks', key: 'b1' }, { table: 'blocks', key: 'b2' }], before, after, shared);
-  assert.deepEqual(out, [{ table: 'blocks', id: 'b1', spaceId: 'home', row: { ...block('b1', 'f1', 'Oat milk'), space_id: 'home' } }]);
+  const after = view({ folders: [folder('f1'), folder('p1')], blocks: [block('b1', 'f1', { body: 'Oat milk' }), block('b2', 'p1', { body: 'secret' })] }, { f1: ['home'], p1: ['work'] });
+  assert.deepEqual(outgoing([{ table: 'blocks', key: 'b1' }, { table: 'blocks', key: 'b2' }], before, after, shared), [
+    { kind: 'patch', table: 'blocks', id: 'b1', spaceId: 'home', row: { body: 'Oat milk' } },
+  ]);
 });
 
-test('deleting a shared line sends a tombstone', () => {
+test('a touched folder sends just its touched time — never its (maybe old) title', () => {
+  const before = view({ folders: [folder('f1', { title: 'Old title here' })] }, { f1: ['home'] });
+  const after = view({ folders: [folder('f1', { title: 'Old title here', touched_at: 9 })] }, { f1: ['home'] });
+  assert.deepEqual(outgoing([{ table: 'folders', key: 'f1' }], before, after, shared).map((p) => p.row), [{ touched_at: 9 }]);
+});
+
+test('pinning, and moving a Space in the bar, send nothing', () => {
+  const sp = (position: number): Row => ({ id: 'home', name: 'Home', color: 'teal', position, symbol: null });
+  const before = view({ folders: [folder('f1')], spaces: [sp(1)] }, { f1: ['home'] });
+  const after = view({ folders: [folder('f1', { pinned: 1, pin_order: 5 })], spaces: [sp(4)] }, { f1: ['home'] });
+  assert.deepEqual(outgoing([{ table: 'folders', key: 'f1' }, { table: 'spaces', key: 'home' }], before, after, shared), []);
+});
+
+test('a new line is sent whole; a deleted one as a tombstone', () => {
+  const none = view({ folders: [folder('f1')] }, { f1: ['home'] });
+  const one = view({ folders: [folder('f1')], blocks: [block('b1', 'f1')] }, { f1: ['home'] });
+  assert.deepEqual(kinds(outgoing([{ table: 'blocks', key: 'b1' }], none, one, shared)), ['whole blocks:b1@home']);
+  assert.deepEqual(kinds(outgoing([{ table: 'blocks', key: 'b1' }], one, none, shared)), ['tombstone blocks:b1@home']);
+});
+
+test('deleting a shared folder with its lines tombstones each where it was', () => {
   const before = view({ folders: [folder('f1')], blocks: [block('b1', 'f1')] }, { f1: ['home'] });
-  const after = view({ folders: [folder('f1')], blocks: [] }, { f1: ['home'] });
-  assert.deepEqual(outgoing([{ table: 'blocks', key: 'b1' }], before, after, shared), [{ table: 'blocks', id: 'b1', spaceId: 'home', row: null }]);
+  const out = outgoing([{ table: 'folders', key: 'f1' }, { table: 'blocks', key: 'b1' }, { table: 'folder_spaces', key: 'f1\u0000home' }], before, view({}, {}), shared);
+  assert.deepEqual(kinds(out), ['tombstone folders:f1@home']);
 });
 
-test('deleting a shared folder with its lines tombstones each in the Space it was in', () => {
-  const before = view({ folders: [folder('f1')], blocks: [block('b1', 'f1')] }, { f1: ['home'] });
-  const after = view({}, {});
-  const out = outgoing([{ table: 'folders', key: 'f1' }, { table: 'blocks', key: 'b1' }, { table: 'folder_spaces', key: 'f1\u0000home' }], before, after, shared);
-  assert.deepEqual(out.map((p) => [p.table, p.id, p.spaceId, p.row]), [['folders', 'f1', 'home', null], ['blocks', 'b1', 'home', null]]);
-});
-
-test('putting a folder into a shared Space sends it with everything in it', () => {
+test('putting a folder into a shared Space sends it whole with everything in it', () => {
   const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')], schedules: [{ id: 's1', folder_id: 'f1', recur: 'weekly' }] };
   const out = outgoing([{ table: 'folder_spaces', key: 'f1\u0000home' }], view(rows, { f1: ['work'] }), view(rows, { f1: ['work', 'home'] }), shared);
-  assert.deepEqual(out.map((p) => [p.table, p.id, p.spaceId, p.row === null]), [['folders', 'f1', 'home', false], ['blocks', 'b1', 'home', false], ['schedules', 's1', 'home', false]]);
+  assert.deepEqual(kinds(out), ['whole folders:f1@home', 'whole blocks:b1@home', 'whole schedules:s1@home']);
+});
+
+test('moving a folder from one shared Space to another: gone from the first, whole in the second', () => {
+  const rows = { folders: [folder('f1')] };
+  const out = outgoing([{ table: 'folder_spaces', key: 'f1\u0000home' }, { table: 'folder_spaces', key: 'f1\u0000trip' }], view(rows, { f1: ['home'] }), view(rows, { f1: ['trip'] }), shared);
+  assert.deepEqual(kinds(out), ['tombstone folders:f1@home', 'whole folders:f1@trip']);
 });
 
 test('taking a folder out of its only shared Space removes it for everyone else', () => {
-  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
-  const out = outgoing([{ table: 'folder_spaces', key: 'f1\u0000home' }], view(rows, { f1: ['home', 'work'] }), view(rows, { f1: ['work'] }), shared);
-  assert.deepEqual(out, [{ table: 'folders', id: 'f1', spaceId: 'home', row: null }]);
-});
-
-test('adding a folder to a second shared Space doesn’t move it (its home stays first)', () => {
   const rows = { folders: [folder('f1')] };
-  assert.deepEqual(outgoing([{ table: 'folder_spaces', key: 'f1\u0000trip' }], view(rows, { f1: ['home'] }), view(rows, { f1: ['home', 'trip'] }), shared), []);
+  assert.deepEqual(kinds(outgoing([{ table: 'folder_spaces', key: 'f1\u0000home' }], view(rows, { f1: ['home', 'work'] }), view(rows, { f1: ['work'] }), shared)), ['tombstone folders:f1@home']);
 });
 
-test('a private Space’s rename stays here; a shared one’s is sent', () => {
+test('adding a folder to another shared Space that sorts after its home doesn’t move it', () => {
+  const rows = { folders: [folder('f1')] };
+  assert.deepEqual(outgoing([{ table: 'folder_spaces', key: 'f1\u0000home' }], view(rows, { f1: ['trip'] }), view(rows, { f1: ['trip', 'home'] }), shared), []);
+});
+
+test('a shared Space’s rename is sent as just the name; a private one’s stays here', () => {
   const sp = (id: string, name: string): Row => ({ id, name, color: 'teal', position: 1, symbol: null });
-  const before = view({ spaces: [sp('home', 'Home'), sp('work', 'Work')] }, {});
-  const after = view({ spaces: [sp('home', 'Our home'), sp('work', 'Job')] }, {});
-  const out = outgoing([{ table: 'spaces', key: 'home' }, { table: 'spaces', key: 'work' }], before, after, shared);
-  assert.deepEqual(out, [{ table: 'spaces', id: 'home', spaceId: 'home', row: { id: 'home', name: 'Our home', color: 'teal', symbol: null } }]);
-});
-
-test('drafts, settings and pins-only changes outside shared folders send nothing', () => {
-  const v = view({ folders: [folder('p1')] }, { p1: ['work'] });
-  assert.deepEqual(outgoing([{ table: 'folders', key: 'p1' }], v, v, shared), []);
+  const out = outgoing([{ table: 'spaces', key: 'home' }, { table: 'spaces', key: 'work' }], view({ spaces: [sp('home', 'Home'), sp('work', 'Work')] }, {}), view({ spaces: [sp('home', 'Our home'), sp('work', 'Job')] }, {}), shared);
+  assert.deepEqual(out, [{ kind: 'patch', table: 'spaces', id: 'home', spaceId: 'home', row: { name: 'Our home' } }]);
 });

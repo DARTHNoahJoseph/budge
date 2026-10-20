@@ -70,6 +70,8 @@ export interface ScheduleBlock {
   /** For a missed block: the recovery option the user chose ('tomorrow',
    *  'this-week', 'skip', 'acknowledge'). Set means the miss is decided. */
   recoveryChoice?: string;
+  /** Budge 2, shared Spaces: the member this is for. Absent: everyone's. */
+  assignedTo?: string;
   // DEFERRED: chainId, positionInCycle
 }
 

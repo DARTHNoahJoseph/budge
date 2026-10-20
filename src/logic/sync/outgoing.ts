@@ -1,12 +1,15 @@
 /**
  * Budge 2 — what a change on this phone sends to the server (shared Spaces, Phase 8).
  *
- * Only Spaces the person shared sync; private ones never leave the phone. A folder can be in several Spaces on the
- * phone but lives in one on the server: its *home* is the first of its Spaces that's shared (ids sorted, so every
- * phone agrees). Lines, schedules and occurrences go with their folder. Pins and a Space's place in the bar are
- * personal and stay here.
+ * Only Spaces the person shared or joined sync; private ones never leave the phone. A folder can be in several Spaces
+ * on the phone but lives in one on the server: its *home* is the one of its shared Spaces with the lowest *server* id
+ * (so every phone, whatever its own ids, agrees). Lines, schedules and occurrences go with their folder.
  *
- * Pure: it's given the rows before and after one action, and returns what to upsert (or tombstone) on the server.
+ * Only what changed is sent (independent review, 2026-10-20): editing a line sends that line's changed fields, not a
+ * whole row that could carry someone else's older values back over their newer ones. Pins and a Space's place in the
+ * bar are personal: changing them sends nothing at all.
+ *
+ * Pure: it's given the rows before and after one action, and returns the writes for the server.
  */
 import type { Row, Table } from '../../data/rows';
 
@@ -15,20 +18,22 @@ export const SYNC_TABLES: readonly SyncTable[] = ['spaces', 'folders', 'blocks',
 
 /** Columns that never leave the phone. */
 export const LOCAL_ONLY: Record<SyncTable, readonly string[]> = {
-  spaces: ['position'],
-  folders: ['pinned', 'pin_order'],
+  spaces: ['id', 'position'],
+  folders: ['pinned', 'pin_order', 'deleted_at'],
   blocks: [],
   schedules: [],
   occurrences: [],
 };
 
-/** One write for the server: the row's new shape, or null for "it's gone" (a tombstone). */
-export interface Push {
-  table: SyncTable;
-  id: string;
-  spaceId: string;
-  row: Row | null;
-}
+/**
+ * One write for the server, in a Space (this phone's id for it):
+ * - `whole`: the row as it is (new here, back after an undo, or arriving in a Space) — inserted or overwritten;
+ * - `patch`: only these fields changed;
+ * - `tombstone`: it's gone.
+ */
+export type Push =
+  | { kind: 'whole' | 'patch'; table: SyncTable; id: string; spaceId: string; row: Row }
+  | { kind: 'tombstone'; table: SyncTable; id: string; spaceId: string; row: null };
 
 /** The phone's rows at one moment. */
 export interface View {
@@ -39,16 +44,30 @@ export interface View {
   childrenOf(folderId: string): { table: SyncTable; row: Row }[];
 }
 
-export function homeSpace(spaceIds: readonly string[], shared: ReadonlySet<string>): string | null {
+/** Phone Space id → server Space id, for the Spaces that sync. */
+export type SharedMap = ReadonlyMap<string, string>;
+
+export function homeSpace(spaceIds: readonly string[], shared: SharedMap): string | null {
   let home: string | null = null;
-  for (const s of spaceIds) if (shared.has(s) && (home === null || s < home)) home = s;
+  for (const s of spaceIds) {
+    const server = shared.get(s);
+    if (server !== undefined && (home === null || server < shared.get(home)!)) home = s;
+  }
   return home;
 }
 
-export function serverRow(table: SyncTable, row: Row, spaceId: string): Row {
+/** The row as the server keeps it (no personal columns). An occurrence whose schedule isn't here loses the link. */
+export function serverRow(table: SyncTable, row: Row, view?: View): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(row)) if (!LOCAL_ONLY[table].includes(k)) out[k] = v;
-  if (table !== 'spaces') out.space_id = spaceId;
+  if (table === 'occurrences' && out.schedule_id != null && view && !view.get('schedules', String(out.schedule_id))) out.schedule_id = null;
+  return out;
+}
+
+/** The fields that differ (by value) between two server rows. */
+export function changedFields(was: Row, now: Row): Row {
+  const out: Row = {};
+  for (const [k, v] of Object.entries(now)) if (was[k] !== v) out[k] = v;
   return out;
 }
 
@@ -64,27 +83,28 @@ export function outgoing(
   changed: readonly { table: Table; key: string }[],
   before: View,
   after: View,
-  shared: ReadonlySet<string>,
+  shared: SharedMap,
 ): Push[] {
   const out = new Map<string, Push>();
-  const put = (p: Push) => out.set(`${p.table}\u0001${p.id}`, p);
+  const put = (p: Push) => out.set(`${p.table}\u0001${p.spaceId}\u0001${p.id}`, p);
   const homeBefore = (f: string) => homeSpace(before.spacesOf(f), shared);
   const homeAfter = (f: string) => homeSpace(after.spacesOf(f), shared);
 
-  // A folder that joined, left or changed its shared Space: send it whole, or tombstone it where it was.
+  // A folder that joined, left or changed its shared Space: gone from where it was, whole where it is now.
   const moved = new Set<string>();
   for (const c of changed) if (c.table === 'folder_spaces') moved.add(c.key.split('\u0000')[0]);
-  for (const f of moved) {
+  for (const f of [...moved]) {
     const was = homeBefore(f);
     const now = homeAfter(f);
-    if (was === now) continue;
+    if (was === now) {
+      moved.delete(f);
+      continue;
+    }
+    if (was !== null) put({ kind: 'tombstone', table: 'folders', id: f, spaceId: was, row: null });
     const folder = after.get('folders', f);
     if (now !== null && folder) {
-      put({ table: 'folders', id: f, spaceId: now, row: serverRow('folders', folder, now) });
-      for (const ch of after.childrenOf(f)) put({ table: ch.table, id: String(ch.row.id), spaceId: now, row: serverRow(ch.table, ch.row, now) });
-    } else if (was !== null) {
-      // Taken out of the shared Space: gone for everyone else (their lines go with the folder on their phones).
-      put({ table: 'folders', id: f, spaceId: was, row: null });
+      put({ kind: 'whole', table: 'folders', id: f, spaceId: now, row: serverRow('folders', folder) });
+      for (const ch of after.childrenOf(f)) put({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: now, row: serverRow(ch.table, ch.row, after) });
     }
   }
 
@@ -93,18 +113,26 @@ export function outgoing(
     const table = c.table as SyncTable;
     const now = after.get(table, c.key);
     const was = before.get(table, c.key);
+    let space: string | null;
     if (table === 'spaces') {
-      if (!shared.has(c.key)) continue;
-      put({ table, id: c.key, spaceId: c.key, row: now ? serverRow(table, now, c.key) : null });
-      continue;
+      space = shared.has(c.key) ? c.key : null;
+      if (!now) continue; // a shared Space ends only by leaving or stopping sharing, never as a side effect
+    } else {
+      const row = now ?? was;
+      if (!row) continue;
+      const f = folderOf(table, row);
+      if (moved.has(f)) continue; // sent above, whole or as the folder's tombstone
+      space = now ? homeAfter(f) : homeBefore(f);
     }
-    const row = now ?? was;
-    if (!row) continue;
-    const f = folderOf(table, row);
-    if (now && moved.has(f) && homeBefore(f) !== homeAfter(f)) continue; // already sent whole above
-    const home = now ? homeAfter(f) : homeBefore(f);
-    if (home === null) continue;
-    put({ table, id: c.key, spaceId: home, row: now ? serverRow(table, now, home) : null });
+    if (space === null) continue;
+    if (!now) {
+      put({ kind: 'tombstone', table, id: c.key, spaceId: space, row: null });
+    } else if (!was) {
+      put({ kind: 'whole', table, id: c.key, spaceId: space, row: serverRow(table, now, after) });
+    } else {
+      const fields = changedFields(serverRow(table, was, before), serverRow(table, now, after));
+      if (Object.keys(fields).length) put({ kind: 'patch', table, id: c.key, spaceId: space, row: fields });
+    }
   }
 
   return [...out.values()];

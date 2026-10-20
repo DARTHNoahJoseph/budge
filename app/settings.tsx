@@ -42,6 +42,7 @@ import { haptic } from '../src/design/haptics';
 import { FONTS, TYPE } from '../src/design/type';
 import { RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
+import { signOut } from '../src/sync/remote';
 
 const CHOICES: ThemeChoice[] = ['system', 'light', 'dark', 'black'];
 const json = (raw: string | undefined) => {
@@ -243,6 +244,8 @@ export default function Settings() {
           onPress: () => {
             if (store.deleteEverything()) {
               cancelAll().catch(() => {});
+              // Shared Spaces end on this phone too (signed out, nothing comes back down); the others keep theirs.
+              signOut().catch(() => {});
               try {
                 deleteAllCopies();
               } catch {

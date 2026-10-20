@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY_SYNC, incoming, type Pulled, type SyncState } from './incoming';
+import { EMPTY_SYNC, incoming, waitingFrom, type Pulled, type SyncState } from './incoming';
 import type { Row, Table } from '../../data/rows';
 
 function phone(rows: Partial<Record<Table, Row[]>>, folderSpaces: Record<string, string[]> = {}) {
@@ -23,7 +23,7 @@ const keys = (cs: { table: string; key: string; row: Row | null }[]) => cs.map((
 test('joining: the Space arrives under the server’s id, with its folders and lines', () => {
   const r = incoming(
     pulled({ spaces: [sSpace('srvA')], members: [{ space_id: 'srvA', user_id: 'u-sam', role: 'owner', display_name: 'Sam' }], folders: [sFolder('f1', 'srvA')], blocks: [sBlock('b1', 'f1', 'srvA')] }),
-    phone({}), EMPTY_SYNC, ME, new Set(), 5,
+    phone({}), EMPTY_SYNC, ME, new Map(), 5,
   );
   assert.deepEqual(keys(r.changes), ['+spaces:srvA', '+folders:f1', '+folder_spaces:f1/srvA', '+blocks:b1']);
   assert.deepEqual(r.state, { cursor: '10', spaces: { srvA: { server: 'srvA', owner: false } } });
@@ -35,7 +35,7 @@ test('joining: the Space arrives under the server’s id, with its folders and l
 test('a Space I shared keeps my phone’s id and place; my pins stay mine', () => {
   const state: SyncState = { cursor: '5', spaces: { home: { server: 'srvA', owner: true } } };
   const p = phone({ spaces: [{ id: 'home', name: 'Home', color: 'teal', symbol: null, position: 2 }], folders: [{ id: 'f1', pinned: 1, pin_order: 7 }] }, { f1: ['home'] });
-  const r = incoming(pulled({ spaces: [sSpace('srvA', ME, 'Our home')], folders: [sFolder('f1', 'srvA', { title: 'Renamed by Sam' })] }), p, state, ME, new Set(), 9);
+  const r = incoming(pulled({ spaces: [sSpace('srvA', ME, 'Our home')], folders: [sFolder('f1', 'srvA', { title: 'Renamed by Sam' })] }), p, state, ME, new Map(), 9);
   assert.deepEqual(r.changes.find((c) => c.table === 'spaces')!.row, { id: 'home', name: 'Our home', color: 'teal', symbol: null, position: 2 });
   const f = r.changes.find((c) => c.table === 'folders')!.row!;
   assert.equal(f.title, 'Renamed by Sam');
@@ -46,7 +46,7 @@ test('a Space I shared keeps my phone’s id and place; my pins stay mine', () =
 test('my unsent edit wins: the server’s older version of that row is left alone', () => {
   const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvA', owner: false } } };
   const p = phone({ folders: [{ id: 'f1' }], blocks: [{ id: 'b1', folder_id: 'f1', body: 'mine' }] }, { f1: ['srvA'] });
-  const r = incoming(pulled({ spaces: [sSpace('srvA')], blocks: [sBlock('b1', 'f1', 'srvA', { body: 'theirs' })] }), p, state, ME, new Set(['blocks\u0001b1']), 0);
+  const r = incoming(pulled({ spaces: [sSpace('srvA')], blocks: [sBlock('b1', 'f1', 'srvA', { body: 'theirs' })] }), p, state, ME, new Map([['blocks\u0001b1', 'all' as const]]), 0);
   assert.deepEqual(keys(r.changes), ['+spaces:srvA']);
 });
 
@@ -55,7 +55,7 @@ test('tombstones remove; a deleted folder takes its lines with it', () => {
   const p = phone({ folders: [{ id: 'f1' }, { id: 'f2' }], blocks: [{ id: 'b1', folder_id: 'f1' }, { id: 'b2', folder_id: 'f2' }] }, { f1: ['srvA'], f2: ['srvA'] });
   const r = incoming(
     pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA', { deleted_at: 'now' })], blocks: [sBlock('b2', 'f2', 'srvA', { deleted_at: 'now' })] }),
-    p, state, ME, new Set(), 0,
+    p, state, ME, new Map(), 0,
   );
   assert.deepEqual(keys(r.changes).sort(), ['+spaces:srvA', '-blocks:b1', '-blocks:b2', '-folder_spaces:f1/srvA', '-folders:f1']);
 });
@@ -63,14 +63,14 @@ test('tombstones remove; a deleted folder takes its lines with it', () => {
 test('a deleted shared folder I also keep in a private Space only leaves the shared one', () => {
   const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvA', owner: false } } };
   const p = phone({ folders: [{ id: 'f1' }], blocks: [{ id: 'b1', folder_id: 'f1' }] }, { f1: ['srvA', 'mine'] });
-  const r = incoming(pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA', { deleted_at: 'now' })] }), p, state, ME, new Set(), 0);
+  const r = incoming(pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA', { deleted_at: 'now' })] }), p, state, ME, new Map(), 0);
   assert.deepEqual(keys(r.changes), ['+spaces:srvA', '-folder_spaces:f1/srvA']);
 });
 
 test('left or removed: the Space and what was only in it go from my phone', () => {
   const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvA', owner: false } } };
   const p = phone({ spaces: [{ id: 'srvA' }], folders: [{ id: 'f1' }, { id: 'f2' }], blocks: [{ id: 'b1', folder_id: 'f1' }] }, { f1: ['srvA'], f2: ['srvA', 'mine'] });
-  const r = incoming(pulled({}), p, state, ME, new Set(), 0);
+  const r = incoming(pulled({}), p, state, ME, new Map(), 0);
   assert.deepEqual(keys(r.changes).sort(), ['-blocks:b1', '-folder_spaces:f1/srvA', '-folder_spaces:f2/srvA', '-folders:f1', '-spaces:srvA']);
   assert.deepEqual(r.state.spaces, {});
 });
@@ -78,20 +78,42 @@ test('left or removed: the Space and what was only in it go from my phone', () =
 test('I stopped sharing my Space: everything stays on my phone, private again', () => {
   const state: SyncState = { cursor: '5', spaces: { home: { server: 'srvA', owner: true } } };
   const p = phone({ spaces: [{ id: 'home' }], folders: [{ id: 'f1' }] }, { f1: ['home'] });
-  const r = incoming(pulled({}), p, state, ME, new Set(), 0);
+  const r = incoming(pulled({}), p, state, ME, new Map(), 0);
   assert.deepEqual(r.changes, []);
   assert.deepEqual(r.state.spaces, {});
 });
 
 test('a line whose folder isn’t here (and isn’t coming) is skipped, not orphaned', () => {
   const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvA', owner: false } } };
-  const r = incoming(pulled({ spaces: [sSpace('srvA')], blocks: [sBlock('b9', 'nowhere', 'srvA')] }), phone({}), state, ME, new Set(), 0);
+  const r = incoming(pulled({ spaces: [sSpace('srvA')], blocks: [sBlock('b9', 'nowhere', 'srvA')] }), phone({}), state, ME, new Map(), 0);
   assert.deepEqual(keys(r.changes), ['+spaces:srvA']);
 });
 
 test('assignments come through on schedules', () => {
   const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvA', owner: false } } };
   const sched: Row = { space_id: 'srvA', id: 's1', folder_id: 'f1', recur: 'daily', days: null, date: null, start_minute: 900, duration_minutes: 30, travel_minutes: null, travel_source: null, assigned_to: ME, ...meta };
-  const r = incoming(pulled({ spaces: [sSpace('srvA')], schedules: [sched] }), phone({ folders: [{ id: 'f1' }] }, { f1: ['srvA'] }), state, ME, new Set(), 0);
+  const r = incoming(pulled({ spaces: [sSpace('srvA')], schedules: [sched] }), phone({ folders: [{ id: 'f1' }] }, { f1: ['srvA'] }), state, ME, new Map(), 0);
   assert.equal(r.changes.find((c) => c.table === 'schedules')!.row!.assigned_to, ME);
+});
+
+test('a field still waiting here keeps my value; the rest of the row takes theirs', () => {
+  const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvA', owner: false } } };
+  const p = phone({ folders: [{ id: 'f1' }], blocks: [{ id: 'b1', folder_id: 'f1', body: 'mine', checked: 0 }] }, { f1: ['srvA'] });
+  const waiting = waitingFrom([{ kind: 'patch', table: 'blocks', id: 'b1', row: { body: 'mine' } }]);
+  const r = incoming(pulled({ spaces: [sSpace('srvA')], blocks: [sBlock('b1', 'f1', 'srvA', { body: 'theirs', checked: 1 })] }), p, state, ME, waiting, 0);
+  const row = r.changes.find((c) => c.table === 'blocks')!.row!;
+  assert.deepEqual([row.body, row.checked], ['mine', 1]);
+});
+
+test('what’s waiting: patches add up their fields; a whole row or tombstone holds it all', () => {
+  const w = waitingFrom([
+    { kind: 'patch', table: 'blocks', id: 'b1', row: { body: 'x' } },
+    { kind: 'patch', table: 'blocks', id: 'b1', row: { checked: 1 } },
+    { kind: 'whole', table: 'blocks', id: 'b2', row: { id: 'b2' } },
+    { kind: 'patch', table: 'blocks', id: 'b2', row: { body: 'y' } },
+    { kind: 'tombstone', table: 'folders', id: 'f1', row: null },
+  ]);
+  assert.deepEqual([...(w.get('blocks\u0001b1') as Set<string>)], ['body', 'checked']);
+  assert.equal(w.get('blocks\u0001b2'), 'all');
+  assert.equal(w.get('folders\u0001f1'), 'all');
 });

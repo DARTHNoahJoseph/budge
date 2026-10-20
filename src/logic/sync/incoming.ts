@@ -2,10 +2,12 @@
  * Budge 2 — what the server's changes do to this phone (shared Spaces, Phase 8).
  *
  * The server makes a shared Space's id; the phone keeps its own, and SyncState remembers which is which (a Space
- * someone else shared arrives with the server's id as its phone id too). A row this phone still has waiting to send
- * is left as it is: the phone's edit reaches the server after, and wins there. Deletes arrive as tombstones. A Space
+ * someone else shared arrives with the server's id as its phone id too). Fields this phone still has waiting to send
+ * keep the phone's values (the rest of the row takes the server's): the phone's edit reaches the server right after,
+ * and wins there. A row waiting whole (new, or deleted, here) is left as it is. Deletes arrive as tombstones. A Space
  * that's no longer in the pull was left, or stopped being shared: it goes from this phone — unless this phone shared
- * it, then it simply becomes private again. Pins and a Space's place in the bar stay this phone's own.
+ * it, then it simply becomes private again — and so do folders this phone still had edits waiting to send for (removed
+ * while offline: their work isn't lost). Pins and a Space's place in the bar stay this phone's own.
  *
  * Pure: given the pull and the phone's rows, it returns the row changes to apply and the new sync state.
  */
@@ -17,6 +19,11 @@ export interface SyncState {
   cursor: string;
   /** Phone Space id → its server id, and whether this person owns it. */
   spaces: Record<string, { server: string; owner: boolean }>;
+  /**
+   * A Space this phone was sharing when it last heard nothing back: if the server made it anyway, the first Space
+   * it owns that this phone doesn't know is that one (not a new one).
+   */
+  sharing?: string;
 }
 export const EMPTY_SYNC: SyncState = { cursor: '0', spaces: {} };
 
@@ -33,6 +40,22 @@ export interface Pulled {
 }
 
 export interface Change { table: Table; key: string; row: Row | null }
+
+/** Rows with writes still queued here: the fields waiting, or 'all' (new or deleted here). */
+export type Waiting = ReadonlyMap<string, ReadonlySet<string> | 'all'>;
+
+/** What's waiting, from the queue. */
+export function waitingFrom(queue: readonly { kind: string; table: string; id: string; row: Row | null }[]): Waiting {
+  const out = new Map<string, Set<string> | 'all'>();
+  for (const p of queue) {
+    const k = `${p.table}\u0001${p.id}`;
+    const had = out.get(k);
+    if (had === 'all') continue;
+    if (p.kind !== 'patch' || !p.row) out.set(k, 'all');
+    else out.set(k, new Set([...(had ?? []), ...Object.keys(p.row)]));
+  }
+  return out;
+}
 
 /** The phone's columns for each synced table (the server adds space_id and who/when; it's dropped here). */
 const PHONE_COLUMNS: Record<Exclude<SyncTable, 'spaces'>, readonly string[]> = {
@@ -51,29 +74,44 @@ export function incoming(
   phone: View & { foldersIn(spaceId: string): readonly string[] },
   state: SyncState,
   me: string,
-  /** `${table}\u0001${id}` of rows still waiting to be sent. */
-  waiting: ReadonlySet<string>,
+  /** `${table}\u0001${id}` → the fields still waiting to be sent, or 'all'. */
+  waiting: Waiting,
   nextSpacePosition: number,
 ): { changes: Change[]; state: SyncState; members: Member[] } {
   const changes = new Map<string, Change>();
   const set = (table: Table, key: string, row: Row | null) => changes.set(`${table}\u0001${key}`, { table, key, row });
-  const isWaiting = (table: string, id: string) => waiting.has(`${table}\u0001${id}`);
+  const held = (table: string, id: string) => waiting.get(`${table}\u0001${id}`);
+  const isWaiting = (table: string, id: string) => held(table, id) === 'all';
+  /** The server's row with this phone's waiting fields kept. */
+  const keep = (table: string, id: string, row: Row): Row => {
+    const fields = held(table, id);
+    const mine = phone.get(table as Table, id);
+    if (!fields || fields === 'all' || !mine) return row;
+    const out = { ...row };
+    for (const f of fields) if (f in out) out[f] = mine[f];
+    return out;
+  };
   const removed = new Set<string>(); // folders this pull takes off the phone
 
   const toPhone = new Map<string, string>();
   for (const [phoneId, s] of Object.entries(state.spaces)) toPhone.set(s.server, phoneId);
 
   // Spaces: the pull lists every Space you're in, whole.
-  const next: SyncState = { cursor: pull.cursor, spaces: {} };
+  const next: SyncState = { cursor: pull.cursor, spaces: {}, ...(state.sharing ? { sharing: state.sharing } : {}) };
   let position = nextSpacePosition;
   for (const s of pull.spaces) {
     const server = String(s.id);
-    const id = toPhone.get(server) ?? server;
+    let id = toPhone.get(server);
+    if (id === undefined && s.owner_id === me && next.sharing && phone.get('spaces', next.sharing) && !state.spaces[next.sharing]) {
+      id = next.sharing; // the share whose answer was lost
+      delete next.sharing;
+    }
+    id ??= server;
     toPhone.set(server, id);
     next.spaces[id] = { server, owner: s.owner_id === me };
     if (isWaiting('spaces', id)) continue;
     const have = phone.get('spaces', id);
-    set('spaces', id, { id, name: s.name, color: s.color, symbol: s.symbol ?? null, position: have ? have.position : position++ });
+    set('spaces', id, keep('spaces', id, { id, name: s.name, color: s.color, symbol: s.symbol ?? null, position: have ? have.position : position++ }));
   }
 
   // Folders and their lines leave together.
@@ -86,11 +124,16 @@ export function incoming(
   };
 
   // Spaces gone from the pull: left, removed, or no longer shared.
+  const hasWaiting = (f: string) => !!held('folders', f) || phone.childrenOf(f).some((ch) => !!held(ch.table, String(ch.row.id)));
   for (const [id, s] of Object.entries(state.spaces)) {
     if (next.spaces[id]) continue;
     if (s.owner) continue; // you shared it: it stays on your phone, private again
-    for (const f of phone.foldersIn(id)) dropFolder(f, id);
-    set('spaces', id, null);
+    let kept = false;
+    for (const f of phone.foldersIn(id)) {
+      if (hasWaiting(f)) kept = true; // unsent work stays, in the Space (private now)
+      else dropFolder(f, id);
+    }
+    if (!kept) set('spaces', id, null);
   }
 
   const live = new Set<string>(); // folders that exist after this pull
@@ -103,7 +146,7 @@ export function incoming(
       continue;
     }
     const have = phone.get('folders', id);
-    set('folders', id, { ...pick(r, PHONE_COLUMNS.folders), deleted_at: null, pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null });
+    set('folders', id, keep('folders', id, { ...pick(r, PHONE_COLUMNS.folders), deleted_at: null, pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
     set('folder_spaces', link(id, space), { folder_id: id, space_id: space });
     live.add(id);
   }
@@ -118,7 +161,7 @@ export function incoming(
         continue;
       }
       if (removed.has(folder) || (!live.has(folder) && !phone.get('folders', folder))) continue; // its folder is gone
-      set(table, id, pick(r, PHONE_COLUMNS[table]));
+      set(table, id, keep(table, id, pick(r, PHONE_COLUMNS[table])));
     }
   }
 

@@ -69,7 +69,10 @@ export const MIGRATIONS: readonly string[] = [
   // is never saved without being queued), and a point can be assigned to someone. Only adds a table and nullable
   // columns, so older exports still import as they are.
   `
-  CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, id TEXT NOT NULL, space TEXT NOT NULL, row TEXT);
+  CREATE TABLE outbox (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL CHECK (kind IN ('whole', 'patch', 'tombstone')),
+    tbl TEXT NOT NULL, id TEXT NOT NULL, space TEXT NOT NULL, row TEXT
+  );
   ALTER TABLE schedules ADD COLUMN assigned_to TEXT;
   ALTER TABLE occurrences ADD COLUMN assigned_to TEXT;
   `,

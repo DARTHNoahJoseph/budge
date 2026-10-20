@@ -25,7 +25,7 @@ Copied once from `~/Documents/budge-app/src/` at commit `3a6520b` on 2026-10-09.
 - `src/logic/today/summary.ts` ← `budge-app/src/today/summary.ts`
 - `src/logic/today/week.test.ts` ← `budge-app/src/today/week.test.ts`
 - `src/logic/today/week.ts` ← `budge-app/src/today/week.ts`
-- `src/logic/types/index.ts` ← `budge-app/src/types/index.ts`
+- `src/logic/types/index.ts` ← `budge-app/src/types/index.ts` (Budge 2 adds `ScheduleBlock.assignedTo`, Phase 8)
 - `src/logic/updates/fromSchedule.test.ts` ← `budge-app/src/updates/fromSchedule.test.ts`
 - `src/logic/updates/fromSchedule.ts` ← `budge-app/src/updates/fromSchedule.ts`
 - `src/logic/updates/types.ts` ← `budge-app/src/updates/types.ts`

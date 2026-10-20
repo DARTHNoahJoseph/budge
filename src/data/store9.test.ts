@@ -6,16 +6,16 @@ import { outgoing } from '../logic/sync/outgoing';
 import { LATEST, MIGRATIONS } from './schema';
 
 /** A store whose shared Spaces are `shared` (sync state lives with the engine; here it's just a set). */
-function sharedStore(shared: Set<string>, db = openNodeSql(':memory:')) {
+function sharedStore(shared: Map<string, string>, db = openNodeSql(':memory:')) {
   return createStore(db, { outgoing: (changed, before, after) => outgoing(changed, before, after, shared) });
 }
 
 test('editing a shared folder queues it for the server; a private one queues nothing', () => {
-  const shared = new Set<string>();
+  const shared = new Map<string, string>();
   const s = sharedStore(shared);
   const home = s.createSpace('Home', '#111111')!;
   const work = s.createSpace('Work', '#222222')!;
-  shared.add(home.id);
+  shared.set(home.id, 'srv-' + home.id);
   const f = s.createFolder({ title: 'Groceries' })!;
   const p = s.createFolder({ title: 'Payroll' })!;
   s.addToSpace([p.id], work.id);
@@ -33,10 +33,10 @@ test('editing a shared folder queues it for the server; a private one queues not
 });
 
 test('undo is sent too (it is a change like any other)', () => {
-  const shared = new Set<string>();
+  const shared = new Map<string, string>();
   const s = sharedStore(shared);
   const home = s.createSpace('Home', '#111111')!;
-  shared.add(home.id);
+  shared.set(home.id, 'srv-' + home.id);
   const f = s.createFolder({ title: 'Groceries' })!;
   s.addToSpace([f.id], home.id);
   const b = s.addBlock(f.id, 'check')!;
@@ -47,7 +47,7 @@ test('undo is sent too (it is a change like any other)', () => {
 });
 
 test('the server’s changes show at once, aren’t undoable, and aren’t sent back', () => {
-  const s = sharedStore(new Set(['home']));
+  const s = sharedStore(new Map([['home', 'srv-home']]));
   const ok = s.applyRemote(
     [
       { table: 'spaces', key: 'home', row: { id: 'home', name: 'Home', color: '#111111', position: 1, symbol: null } },
@@ -66,10 +66,10 @@ test('the server’s changes show at once, aren’t undoable, and aren’t sent 
 });
 
 test('done pushes leave the queue; the rest wait, in order', () => {
-  const shared = new Set<string>();
+  const shared = new Map<string, string>();
   const s = sharedStore(shared);
   const home = s.createSpace('Home', '#111111')!;
-  shared.add(home.id);
+  shared.set(home.id, 'srv-' + home.id);
   const f = s.createFolder({ title: 'A' })!;
   s.addToSpace([f.id], home.id);
   s.addBlock(f.id, 'text');
@@ -79,11 +79,11 @@ test('done pushes leave the queue; the rest wait, in order', () => {
   assert.deepEqual(s.pendingPushes(10).map((x) => x.seq), rest.map((x) => x.seq));
 });
 
-test('sync state is never exported; an import or Delete everything empties the queue and starts sync over', () => {
-  const shared = new Set<string>();
+test('sync state is never exported; an import empties the queue and pulls shared Spaces again from the start', () => {
+  const shared = new Map<string, string>();
   const s = sharedStore(shared);
   const home = s.createSpace('Home', '#111111')!;
-  shared.add(home.id);
+  shared.set(home.id, 'srv-' + home.id);
   const f = s.createFolder({ title: 'A' })!;
   s.addToSpace([f.id], home.id);
   s.applyRemote([], { 'sync.v1': '{"cursor":"9"}' });
@@ -93,7 +93,8 @@ test('sync state is never exported; an import or Delete everything empties the q
   file.tables.kv.push({ key: 'sync.v1', value: '{"cursor":"999"}' });
   assert.deepEqual(s.importAll(file), { ok: true });
   assert.deepEqual(s.pendingPushes(10), []);
-  assert.equal(s.getState().kv['sync.v1'], undefined);
+  // Shared Spaces stay linked through an import; the next pull starts over and brings them back whole.
+  assert.equal(s.getState().kv['sync.v1'], '{"cursor":"0"}');
   s.addBlock(f.id, 'text');
   assert.ok(s.pendingPushes(10).length > 0);
   s.deleteEverything();
@@ -113,4 +114,22 @@ test('a version-4 phone migrates to 5 keeping everything; points can carry who t
   assert.equal(s.getState().folders.f1.title, 'Kept');
   db.run("update schedules set assigned_to = 'u1' where id = 's1'");
   assert.equal(db.get<{ a: string }>("select assigned_to as a from schedules where id = 's1'")!.a, 'u1');
+});
+
+test('changing a point’s time keeps who it’s assigned to (nothing sends “unassigned” by accident)', () => {
+  const shared = new Map<string, string>();
+  const s = sharedStore(shared);
+  const home = s.createSpace('Home', '#111111')!;
+  shared.set(home.id, 'srv-home');
+  const f = s.createFolder({ title: 'Pick up the kids' })!;
+  s.addToSpace([f.id], home.id);
+  s.setSchedule(f.id, { recur: 'weekly', days: [1], date: null, startMinute: 900, durationMinutes: 30 });
+  const sid = Object.keys(s.getState().schedules)[0];
+  const row = s.syncView().get('schedules', sid)!;
+  s.applyRemote([{ table: 'schedules', key: sid, row: { ...row, assigned_to: 'u-sam' } }]);
+  assert.equal(s.getState().schedules[sid].assignedTo, 'u-sam');
+  s.donePushes(Number.MAX_SAFE_INTEGER);
+  s.updateSchedule(f.id, { startMinute: 930 }, sid);
+  assert.equal(s.syncView().get('schedules', sid)!.assigned_to, 'u-sam');
+  assert.deepEqual(s.pendingPushes(10).filter((p) => p.table === 'schedules').map((p) => p.row), [{ start_minute: 930 }]);
 });

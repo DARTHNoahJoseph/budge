@@ -2,12 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openNodeSql } from '../data/sqlNode';
 import { createStore, type Store } from '../data/store';
-import { outgoing } from '../logic/sync/outgoing';
+import { outgoing, type SharedMap } from '../logic/sync/outgoing';
 import type { Row } from '../data/rows';
 import type { Pulled } from '../logic/sync/incoming';
 import { createSync, readMembers, type Remote, type Sync } from './engine';
 
-/** An in-memory stand-in for the server: membership-checked, txid-stamped, tombstones, invites. */
+/**
+ * An in-memory stand-in for the server: membership-checked, txid-stamped, tombstones, invites. Like PostgREST's
+ * upsert, an overwrite changes only the fields it's given; a patch changes only its fields of an existing row.
+ */
 class FakeServer {
   txid = 1;
   spaces = new Map<string, Row>();
@@ -44,8 +47,15 @@ class FakeServer {
         guard();
         for (const r of rows) {
           if (!member(String(r.space_id))) throw Object.assign(new Error('rls'), { code: '42501' });
-          srv.rows[table].set(`${r.space_id}|${r.id}`, { ...r, txid: srv.txid++, updated_by: me, deleted_at: null });
+          const k = `${r.space_id}|${r.id}`;
+          srv.rows[table].set(k, { deleted_at: null, ...srv.rows[table].get(k), ...r, txid: srv.txid++, updated_by: me });
         }
+      },
+      async patch(table, space, id, fields) {
+        guard();
+        if (!member(space)) throw Object.assign(new Error('rls'), { code: '42501' });
+        const r = srv.rows[table].get(`${space}|${id}`);
+        if (r) srv.rows[table].set(`${space}|${id}`, { ...r, ...fields, txid: srv.txid++, updated_by: me });
       },
       async tombstone(table, space, ids) {
         guard();
@@ -65,6 +75,7 @@ class FakeServer {
       async updateSpace(id, f) {
         guard();
         if (member(id)) srv.spaces.set(id, { ...srv.spaces.get(id)!, ...f });
+        else throw Object.assign(new Error('rls'), { code: '42501' });
       },
       async deleteSpace(id) {
         guard();
@@ -92,10 +103,10 @@ class FakeServer {
   }
 }
 
-function phone(server: FakeServer, me: string): { store: Store; sync: Sync } {
-  let shared = new Set<string>();
+function phone(server: FakeServer, me: string, remote: Remote = server.remote(me)): { store: Store; sync: Sync } {
+  let shared: SharedMap = new Map();
   const store = createStore(openNodeSql(':memory:'), { outgoing: (c, b, a) => outgoing(c, b, a, shared) });
-  const sync = createSync(store, server.remote(me), (ids) => (shared = ids));
+  const sync = createSync(store, remote, (m) => (shared = m));
   return { store, sync };
 }
 const titles = (s: Store) => Object.values(s.getState().folders).map((f) => f.title).sort();
@@ -216,4 +227,176 @@ test('a row the server refuses for good doesn’t hold up the rest', async () =>
   assert.equal(await olive.sync.now(), true);
   assert.deepEqual(olive.store.pendingPushes(10), []);
   assert.equal([...srv.rows.folders.values()].find((r) => r.id === g.id)!.title, 'B2');
+});
+
+// ── The phone-side review's cases (2026-10-20), each once a way to lose someone's work ─────────────────────────
+
+const live = (srv: FakeServer, id: string) => [...srv.rows.folders.values()].filter((r) => r.id === id && r.deleted_at === null).map((r) => r.space_id);
+
+test('pinning or reordering on one phone never undoes another person’s rename', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolder({ title: 'Groceries' })!;
+  olive.store.addToSpace([f.id], home.id);
+  const edHome = await ed.sync.join(await olive.sync.share(home.id), 'Ed');
+  ed.store.createSpace('Mine', '#333333');
+  olive.store.updateFolder(f.id, { title: 'Weekly shop' });
+  olive.store.updateSpace(home.id, { name: 'The Smiths' });
+  await olive.sync.now();
+  ed.store.setPinned(f.id, true);
+  ed.store.moveSpace(edHome, null);
+  const line = ed.store.addBlock(f.id, 'text')!; // touches the folder, which Ed has with its old title
+  ed.store.updateBlock(line.id, { body: 'Bread' });
+  await ed.sync.now();
+  await olive.sync.now();
+  assert.equal(olive.store.getState().folders[f.id].title, 'Weekly shop');
+  assert.equal(olive.store.getState().spaces[home.id].name, 'The Smiths');
+  assert.equal(ed.store.getState().folders[f.id].title, 'Weekly shop');
+  assert.equal(ed.store.getState().folders[f.id].pinned, true, 'Ed’s pin is still his');
+});
+
+test('Undo after someone else’s edit puts back only my change', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolder({ title: 'L' })!;
+  olive.store.addToSpace([f.id], home.id);
+  const b = olive.store.addBlock(f.id, 'text')!;
+  await ed.sync.join(await olive.sync.share(home.id), 'Ed');
+  olive.store.updateBlock(b.id, { checked: true });
+  await olive.sync.now();
+  await ed.sync.now();
+  ed.store.updateBlock(b.id, { body: 'Ed wrote this' });
+  await ed.sync.now();
+  await olive.sync.now();
+  assert.equal(olive.store.getState().blocks[b.id].body, 'Ed wrote this');
+  olive.store.undo();
+  assert.deepEqual([olive.store.getState().blocks[b.id].checked, olive.store.getState().blocks[b.id].body], [false, 'Ed wrote this']);
+  await olive.sync.now();
+  await ed.sync.now();
+  assert.deepEqual([ed.store.getState().blocks[b.id].checked, ed.store.getState().blocks[b.id].body], [false, 'Ed wrote this']);
+});
+
+test('moving a folder between shared Spaces leaves one live copy (also as two separate steps)', async () => {
+  for (const twoSteps of [false, true]) {
+    const srv = new FakeServer();
+    const olive = phone(srv, 'u-olive');
+    const a = olive.store.createSpace('A', '#111111')!;
+    const b = olive.store.createSpace('B', '#222222')!;
+    const f = olive.store.createFolder({ title: 'F' })!;
+    olive.store.addToSpace([f.id], a.id);
+    await olive.sync.share(a.id);
+    await olive.sync.share(b.id);
+    if (twoSteps) olive.store.setFolderSpaces(f.id, []);
+    olive.store.setFolderSpaces(f.id, [b.id]);
+    await olive.sync.now();
+    const bServer = [...srv.spaces.values()].find((x) => x.name === 'B')!.id;
+    assert.deepEqual(live(srv, f.id), [bServer], twoSteps ? 'two steps' : 'one step');
+  }
+});
+
+test('a share whose answer was lost doesn’t make a second Space; a double tap doesn’t either', async () => {
+  const srv = new FakeServer();
+  const r = srv.remote('u-olive');
+  const real = r.createSpace;
+  let lose = true;
+  r.createSpace = async (f) => {
+    const id = await real(f);
+    if (lose) {
+      lose = false;
+      throw new Error('timeout');
+    }
+    return id;
+  };
+  const olive = phone(srv, 'u-olive', r);
+  const a = olive.store.createSpace('Home', '#111111')!;
+  await assert.rejects(olive.sync.share(a.id));
+  await olive.sync.now();
+  assert.deepEqual(Object.values(olive.store.getState().spaces).map((s) => s.name), ['Home']);
+  const [c1, c2] = await Promise.all([olive.sync.share(a.id), olive.sync.share(a.id)]);
+  assert.equal(c1, c2);
+  assert.equal(srv.spaces.size, 1);
+});
+
+test('removed while offline: my unsent work stays on my phone', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const edHome = await ed.sync.join(await olive.sync.share(home.id), 'Ed');
+  srv.down = true;
+  const g = ed.store.createFolderWith({ title: 'Ed’s plan', lines: [{ kind: 'text', body: 'important' }], spaceIds: [edHome] }, 'Made')!;
+  await ed.sync.now();
+  srv.down = false;
+  srv.members = srv.members.filter((m) => m.user_id !== 'u-ed');
+  await ed.sync.now();
+  assert.equal(ed.store.getState().folders[g.id].title, 'Ed’s plan');
+  assert.ok(ed.store.getState().spaces[edHome], 'in the Space, now private');
+  assert.deepEqual(ed.store.pendingPushes(10), []);
+});
+
+test('check-ins whose schedule was removed still reach the Space', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolder({ title: 'Gym' })!;
+  olive.store.addToSpace([f.id], home.id);
+  olive.store.setSchedule(f.id, { recur: 'weekly', days: [1], date: null, startMinute: 600, durationMinutes: 60 });
+  const sid = Object.keys(olive.store.getState().schedules)[0];
+  const blk = { id: `${sid}@2026-10-19`, goalId: f.id, scheduleId: sid, date: '2026-10-19', startMinute: 600, durationMinutes: 60, origin: 'user', status: 'pending', completedAt: null };
+  assert.ok(olive.store.checkIn(blk as never, 'done'));
+  olive.store.removeSchedule(sid);
+  await olive.sync.share(home.id);
+  const occ = [...srv.rows.occurrences.values()];
+  assert.equal(occ.length, 1);
+  assert.equal(occ[0].schedule_id, null);
+});
+
+test('an undone delete comes back for everyone (not left deleted on the server)', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolder({ title: 'L' })!;
+  olive.store.addToSpace([f.id], home.id);
+  const b = olive.store.addBlock(f.id, 'text')!;
+  olive.store.updateBlock(b.id, { body: 'keep me' });
+  await ed.sync.join(await olive.sync.share(home.id), 'Ed');
+  olive.store.deleteBlock(b.id);
+  await olive.sync.now();
+  await ed.sync.now();
+  assert.equal(ed.store.getState().blocks[b.id], undefined);
+  olive.store.undo();
+  await olive.sync.now();
+  await ed.sync.now();
+  assert.equal(ed.store.getState().blocks[b.id]?.body, 'keep me');
+});
+
+test('a Space change the server refuses doesn’t stop sync in either direction', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolder({ title: 'L' })!;
+  olive.store.addToSpace([f.id], home.id);
+  const edHome = await ed.sync.join(await olive.sync.share(home.id), 'Ed');
+  srv.members = srv.members.filter((m) => !(m.user_id === 'u-ed')); // Ed's writes to Home are now refused…
+  ed.store.updateSpace(edHome, { name: 'x' });
+  assert.equal(await ed.sync.now(), true); // …but that's permanent, not a retry-forever
+  assert.deepEqual(ed.store.pendingPushes(10), []);
+});
+
+test('a sync asked for while one is running runs again after it (joining shows the Space at once)', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const code = await olive.sync.share(home.id);
+  const busy = ed.sync.now(); // already running when Ed joins
+  const id = await ed.sync.join(code, 'Ed');
+  await busy;
+  assert.equal(ed.store.getState().spaces[id]?.name, 'Home');
 });

@@ -3,8 +3,8 @@ import { AppState } from 'react-native';
 import { openExpoSql } from './sqlExpo';
 import { createStore, type State, type Store } from './store';
 import { memoSelect } from './memo';
-import { outgoing } from '../logic/sync/outgoing';
-import { createSync, type Sync } from '../sync/engine';
+import { outgoing, type SharedMap } from '../logic/sync/outgoing';
+import { createSync, readState, type Sync } from '../sync/engine';
 import { remote, restore } from '../sync/remote';
 import { toast } from '../ui/toastBus';
 import { S } from '../strings';
@@ -26,7 +26,7 @@ function open(): { store: Store; sync: Sync } {
   // No backup, no migration: an unsafe database opens read-only as it is.
   const db = safe ? sql : { ...sql, transaction: () => { throw new Error('read-only: no backup'); } };
   // Shared Spaces: which of this phone's Spaces sync (the engine keeps it current; private ones never leave).
-  let shared = new Set<string>();
+  let shared: SharedMap = new Map();
   const store = createStore(db, {
     onError: saveFailed,
     onReadOnly: () => (readOnly = true),
@@ -52,7 +52,7 @@ function useSyncLoop(store: Store, sync: Sync) {
     const every = setInterval(run, EVERY_MS);
     const app = AppState.addEventListener('change', (st) => st === 'active' && run());
     const edits = store.subscribe(() => {
-      if (soon || !store.pendingPushes(1).length) return;
+      if (soon || !Object.keys(readState(store.getState().kv).spaces).length || !store.pendingPushes(1).length) return;
       soon = setTimeout(() => {
         soon = null;
         run();

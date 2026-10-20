@@ -32,15 +32,23 @@ export function supabase(): SupabaseClient {
 }
 
 let me: string | null = null;
-/** Loads the saved session (if any). Call once at start; the account stays signed in across launches. */
-export async function restore(): Promise<string | null> {
-  const { data } = await supabase().auth.getSession();
-  me = data.session?.user.id ?? null;
-  supabase().auth.onAuthStateChange((_e, session) => (me = session?.user.id ?? null));
-  return me;
+let restored: Promise<string | null> | null = null;
+/** Loads the saved session (if any), once; the account stays signed in across launches. */
+export function restore(): Promise<string | null> {
+  restored ??= (async () => {
+    const { data } = await supabase().auth.getSession();
+    me = data.session?.user.id ?? null;
+    supabase().auth.onAuthStateChange((_e, session) => (me = session?.user.id ?? null));
+    return me;
+  })();
+  return restored;
 }
 
-export const signedIn = () => me !== null;
+/** Whether someone's signed in (waits for the saved session, so a link opened at launch doesn't ask again). */
+export async function signedIn(): Promise<boolean> {
+  await restore().catch(() => null);
+  return me !== null;
+}
 
 export async function canSignIn(): Promise<boolean> {
   try {
@@ -86,6 +94,9 @@ export const remote: Remote = {
   },
   async upsert(table, rows: Row[]) {
     check(await supabase().from(table).upsert(rows, { onConflict: 'space_id,id' }));
+  },
+  async patch(table, spaceId, id, fields) {
+    check(await supabase().from(table).update(fields).eq('space_id', spaceId).eq('id', id));
   },
   async tombstone(table, spaceId, ids) {
     check(await supabase().from(table).update({ deleted_at: new Date().toISOString() }).eq('space_id', spaceId).in('id', ids));

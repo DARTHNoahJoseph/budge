@@ -12,7 +12,7 @@ import { S } from '../strings';
 const NAME_KEY = 'sync.name';
 
 async function ensureSignedIn(store: Store): Promise<boolean> {
-  if (signedIn()) return true;
+  if (await signedIn()) return true;
   if (!(await canSignIn())) {
     toast(S.shareNeedsBuild);
     return false;
