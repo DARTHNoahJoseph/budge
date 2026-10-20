@@ -34,7 +34,7 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   or month on top and arrows to move through it, the folder's days marked in its urgency color; hold a note to get "Make it a subtask?" (and back again); the notes box always says "Add note"; hold a note to pin it to the top (or make it a subtask); drag ≡ to reorder
   (switches to "Your order", with "Newest first" to go back); Habit or task is now a button at the card's top right
   (two circling arrows = habit, a check = task). Tapping it fans the choices out like the orb (30 ms apart, no bounce);
-  every folder starts at "not set".
+  every folder starts at "not set". The tabs are shades of the folder's urgency color, a little deeper down the rail.
   For your OK before the spec is updated.
 
 - **Research: shared Spaces in team workflows** — `docs/research/reports/Shared spaces in team workflows.md`. How
