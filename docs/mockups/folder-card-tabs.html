@@ -46,9 +46,9 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .grab { width: 36px; height: 5px; border-radius: 3px; background: var(--ink-faint); opacity: .45; margin: 8px auto 0; }
 .head, .grab { touch-action: none; }
 #dragzone { touch-action: none; cursor: grab; }
-.head { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px 0 16px; }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 16px 12px 18px; }
+.head .close { flex: none; margin-top: 4px; }
 .head button { background: none; border: 0; font: inherit; font-size: 16px; font-weight: 600; padding: 8px 2px; cursor: pointer; }
-.complete { color: var(--ink-soft); }
 .close { color: var(--accent); }
 .body { display: grid; grid-template-columns: 62px 1fr; min-height: 0; }
 
@@ -69,7 +69,7 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .tab[aria-selected="true"] { box-shadow: inset 3px 0 0 var(--tabc, var(--accent)), -2px 2px 10px var(--tab-shade); }
 @media (prefers-reduced-motion: reduce) { .tab, .tab svg { transition-duration: .2s; } }
 .panel { padding: 8px 16px 16px; overflow-y: auto; min-width: 0; display: grid; align-content: start; gap: 12px; }
-.title { font-family: var(--font-display); font-size: 24px; font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; margin: 2px 0 0; }
+.title { font-family: var(--font-display); font-size: 34px; line-height: 1.08; font-weight: 800; letter-spacing: -0.025em; text-wrap: balance; margin: 0; min-width: 0; }
 .sumrow { display: grid; gap: 2px; }
 .ov { display: grid; gap: 8px; }
 .ovrow { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--ground); border-radius: 12px; border: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; }
@@ -125,7 +125,7 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
   <div id="dragzone">
     <div class="grab"></div>
     <div class="head">
-      <button class="complete" id="complete" type="button">Completed</button>
+      <h1 class="title" id="ftitle"></h1>
       <button class="close" id="closeSheet" type="button">Close</button>
     </div>
   </div>
@@ -220,7 +220,8 @@ function section(id, inner) {
 }
 
 function renderPanel() {
-  const f = cur; let html = `<p class="title" id="ftitle">${esc(f.title)}</p>`;
+  const f = cur; let html = '';
+  document.getElementById('ftitle').textContent = f.title;
   if (!open) {
     html += `<div class="ov">${TABS.map((t) => `<button class="ovrow" type="button" data-tab="${t.id}"><span class="k">${t.label}</span><span class="v" ${t.id === 'urgency' && f.urgency ? `style="color:${cssVar(f.urgency)}"` : ''}>${esc(value(t.id))}</span></button>`).join('')}</div>
       <button class="del" type="button" id="del">${delArmed ? 'Tap again to delete' : 'Delete folder'}</button>
@@ -256,7 +257,6 @@ const scrim = document.getElementById('scrim'), sheet = document.getElementById(
 document.getElementById('list').addEventListener('click', (e) => { const b = e.target.closest('.fcard'); if (b) openFolder(+b.dataset.i); });
 scrim.addEventListener('click', closeFolder);
 document.getElementById('closeSheet').addEventListener('click', closeFolder);
-document.getElementById('complete').addEventListener('click', (e) => { e.target.textContent = e.target.textContent === 'Completed' ? 'Not completed' : 'Completed'; });
 sheet.addEventListener('click', (e) => {
   const tab = e.target.closest('[data-tab]'); if (tab) { open = open === tab.dataset.tab && tab.classList.contains('tab') ? null : tab.dataset.tab; shownTs = null; render(); return; }
   if (e.target.closest('[data-close]')) { open = null; render(); return; }
