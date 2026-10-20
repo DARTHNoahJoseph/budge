@@ -50,17 +50,18 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .head button { background: none; border: 0; font: inherit; font-size: 16px; font-weight: 600; padding: 8px 2px; cursor: pointer; }
 .complete { color: var(--ink-soft); }
 .close { color: var(--accent); }
-.body { display: grid; grid-template-columns: 58px 1fr; min-height: 0; }
+.body { display: grid; grid-template-columns: 62px 1fr; min-height: 0; }
 
 /* Binder tabs down the left edge */
-.rail { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 12px 0; overflow-y: auto; }
+.rail { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 12px 8px; overflow-y: auto; }
+/* Tabs round on their outer (left) edge and join the page on the right, like tabs on a folder's pages. */
 .tab { position: relative; border: 0; background: var(--sunken); color: var(--ink-soft); font: inherit; cursor: pointer;
-  border-radius: 0 12px 12px 0; padding: 12px 6px 12px 8px; display: grid; justify-items: center; gap: 6px; min-height: 64px; }
+  border-radius: 12px 0 0 12px; padding: 12px 8px 12px 6px; display: grid; justify-items: center; gap: 6px; min-height: 64px; }
 .tab { min-height: 54px; place-items: center; color: var(--ink-faint);
   transition: color 1.15s ease, background-color 1.15s ease, box-shadow 1.15s ease; }
 .tab svg { width: 24px; height: 24px; transition: filter 1.15s ease, transform 1.15s cubic-bezier(.2,.9,.25,1); }
 .tab .dot { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; }
-.tab[aria-selected="true"] { background: var(--surface); color: var(--tabc, var(--accent)); margin-right: -1px;
+.tab[aria-selected="true"] { background: var(--surface); color: var(--tabc, var(--accent)); margin-right: -1px; z-index: 1;
   box-shadow: inset 3px 0 0 var(--tabc, var(--accent)); }
 .tab[aria-selected="true"] svg { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--tabc, var(--accent)) 55%, transparent)); transform: scale(1.06); }
 @media (prefers-reduced-motion: reduce) { .tab, .tab svg { transition-duration: .2s; } }
