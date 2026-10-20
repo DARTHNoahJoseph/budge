@@ -11,13 +11,39 @@
  *
  * The network is behind `Remote` so this can be tested without one (src/sync/remote.ts is Supabase's).
  */
-import type { Row } from '../data/rows';
+import type { Row, Table } from '../data/rows';
 import type { Pending, Store } from '../data/store';
-import { homeSpace, rehome, serverRow, type Push, type SharedMap, type SyncTable, type View } from '../logic/sync/outgoing';
+import { homeSpace, homesAfter, outgoing, rehome, serverRow, type Homes, type Push, type SharedMap, type SyncTable, type View } from '../logic/sync/outgoing';
 import { EMPTY_SYNC, incoming, waitingFrom, type Member, type Pulled, type SyncState } from '../logic/sync/incoming';
 
 export const SYNC_KEY = 'sync.v1';
 export const MEMBERS_KEY = 'sync.members';
+/** Who's signed in on this phone (their day leaves out times assigned to someone else). */
+export const ME_KEY = 'sync.me';
+/** Where each shared folder lives on the server (folder id → phone Space id): its home stays put (outgoing.ts). */
+export const HOMES_KEY = 'sync.homes';
+
+export function readHomes(kv: Record<string, string>): Map<string, string> {
+  try {
+    const h = JSON.parse(kv[HOMES_KEY] ?? '{}') as Record<string, string>;
+    return new Map(h && typeof h === 'object' ? Object.entries(h).filter(([, v]) => typeof v === 'string') : []);
+  } catch {
+    return new Map();
+  }
+}
+const homesKv = (h: Homes) => ({ [HOMES_KEY]: JSON.stringify(Object.fromEntries(h)) });
+
+/** The store's outgoing hook: what each action sends, and where its folders now live — saved with the action. */
+export function syncHook(shared: () => SharedMap) {
+  return (changed: { table: Table; key: string }[], before: View, after: View, kv: Record<string, string>) => {
+    const map = shared();
+    if (!map.size) return { pushes: [] };
+    const homes = readHomes(kv);
+    const pushes = outgoing(changed, before, after, map, homes);
+    if (!pushes.some((p) => p.table === 'folders' && p.kind !== 'patch')) return { pushes };
+    return { pushes, kv: homesKv(homesAfter(homes, pushes)) };
+  };
+}
 
 type ContentTable = Exclude<SyncTable, 'spaces'>;
 
@@ -95,13 +121,13 @@ function allFolders(view: View & { foldersIn(spaceId: string): readonly string[]
 }
 
 /** Rows deleted there that this phone still had edits for: sent whole again (a folder with everything in it). */
-function revived(view: View, rows: { table: SyncTable; id: string }[], shared: SharedMap): Push[] {
+function revived(view: View, rows: { table: SyncTable; id: string }[], shared: SharedMap, homes: Homes): Push[] {
   const out: Push[] = [];
   for (const { table, id } of rows) {
     const row = view.get(table, id);
     if (!row) continue;
     const f = String(table === 'folders' ? row.id : row.folder_id);
-    const home = homeSpace(view.spacesOf(f), shared);
+    const home = homeSpace(view.spacesOf(f), shared, homes.get(f));
     if (home === null) continue;
     out.push({ kind: 'whole', table, id, spaceId: home, row: serverRow(table, row, view) });
     if (table === 'folders') for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
@@ -181,10 +207,14 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
           // A change for a row the server never got (its whole copy was lost or refused): send the row as it is now.
           await attempt(async () => {
             if ((await remote.patch(t, server(p), p.id, p.row!)) > 0) return;
-            const now = store.syncView().get(t, p.id);
+            const view = store.syncView();
+            const now = view.get(t, p.id);
             const f = now && String(t === 'folders' ? now.id : now.folder_id);
-            if (now && f && homeSpace(store.syncView().spacesOf(f), sharedMap(state())) === p.spaceId) {
-              await sendRows(t, [{ ...serverRow(t, now, store.syncView()), space_id: server(p), deleted_at: null }]);
+            const homes = readHomes(store.getState().kv);
+            if (!now || !f || homeSpace(view.spacesOf(f), sharedMap(state()), homes.get(f)) !== p.spaceId) return;
+            // A folder brings its lines with it.
+            for (const w of revived(view, [{ table: t, id: p.id }], sharedMap(state()), homes)) {
+              await sendRows(w.table as ContentTable, [{ ...w.row!, space_id: spaces[w.spaceId].server, deleted_at: null }]);
             }
           });
         }
@@ -206,14 +236,24 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
     const positions = Object.values(store.getState().spaces).map((s) => s.position);
     const view = store.syncView();
     const was = state();
+    const homes = readHomes(store.getState().kv);
     const r = incoming(pulled, view, was, me, waiting, (positions.length ? Math.max(...positions) : 0) + 1, leaving);
+    // Folders the pull brings live where the server has them; ones it takes away live nowhere.
+    const nextHomes = new Map(homes);
+    for (const c of r.changes) {
+      if (c.table !== 'folder_spaces') continue;
+      const [f, sp] = c.key.split('\u0000');
+      if (c.row) nextHomes.set(f, sp);
+      else if (nextHomes.get(f) === sp) nextHomes.delete(f);
+    }
     // Writes this pull calls for, saved with it: folders whose home moved because the shared Spaces changed (those
     // this pull itself brings or takes are its own), and rows deleted there that this phone still had edits for.
     const touched = new Set(r.changes.filter((c) => c.table === 'folders' || c.table === 'folder_spaces').map((c) => c.key.split('\u0000')[0]));
-    const pushes = rehome(view, allFolders(view, was, r.state).filter((f) => !touched.has(f)), sharedMap(was), sharedMap(r.state));
-    pushes.push(...revived(view, r.revive, sharedMap(r.state)));
-    if (store.applyRemote(r.changes, { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members) }, gen, pushes)) {
-      leaving.clear();
+    const pushes = rehome(view, allFolders(view, was, r.state).filter((f) => !touched.has(f)), sharedMap(was), sharedMap(r.state), homes);
+    pushes.push(...revived(view, r.revive, sharedMap(r.state), nextHomes));
+    const kv = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(nextHomes, pushes)) };
+    if (store.applyRemote(r.changes, kv, gen, pushes)) {
+      for (const id of leaving) if (!r.state.spaces[id]) leaving.delete(id);
       onShared(sharedMap(r.state));
     }
   }
@@ -250,8 +290,9 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
         // Everything whose home is now this Space goes up (and leaves the Space it lived in, if it moved) — queued in
         // the same write as the link itself.
         const view = store.syncView();
-        const pushes = rehome(view, allFolders(view, was, next), sharedMap(was), sharedMap(next));
-        if (!store.queuePushes(pushes, { [SYNC_KEY]: JSON.stringify(next) })) throw new Error('Couldn’t save');
+        const homes = readHomes(store.getState().kv);
+        const pushes = rehome(view, allFolders(view, was, next), sharedMap(was), sharedMap(next), homes);
+        if (!store.queuePushes(pushes, { [SYNC_KEY]: JSON.stringify(next), ...homesKv(homesAfter(homes, pushes)) })) throw new Error('Couldn’t save');
         onShared(sharedMap(next));
         await sync.now();
       }

@@ -2,8 +2,11 @@
  * Budge 2 — what a change on this phone sends to the server (shared Spaces, Phase 8).
  *
  * Only Spaces the person shared or joined sync; private ones never leave the phone. A folder can be in several Spaces
- * on the phone but lives in one on the server: its *home* is the one of its shared Spaces with the lowest *server* id
- * (so every phone, whatever its own ids, agrees). Lines, schedules and occurrences go with their folder.
+ * on the phone but lives in one on the server — its *home* — and stays there while it's still in that Space: adding it
+ * to another shared Space shows it there on this phone only, it never moves it (someone else's folder can't be taken
+ * out of their Space that way; third review, 2026-10-20). A folder with no home yet gets the one of its shared Spaces
+ * with the lowest *server* id (so every phone, whatever its own ids, agrees). Lines, schedules and occurrences go with
+ * their folder.
  *
  * Only what changed is sent (independent review, 2026-10-20): editing a line sends that line's changed fields, not a
  * whole row that could carry someone else's older values back over their newer ones. Pins and a Space's place in the
@@ -46,8 +49,11 @@ export interface View {
 
 /** Phone Space id → server Space id, for the Spaces that sync. */
 export type SharedMap = ReadonlyMap<string, string>;
+/** Folder id → the phone id of the Space it lives in on the server. */
+export type Homes = ReadonlyMap<string, string>;
 
-export function homeSpace(spaceIds: readonly string[], shared: SharedMap): string | null {
+export function homeSpace(spaceIds: readonly string[], shared: SharedMap, sticky?: string | null): string | null {
+  if (sticky && shared.has(sticky) && spaceIds.includes(sticky)) return sticky;
   let home: string | null = null;
   for (const s of spaceIds) {
     const server = shared.get(s);
@@ -84,11 +90,12 @@ export function outgoing(
   before: View,
   after: View,
   shared: SharedMap,
+  homes: Homes = new Map(),
 ): Push[] {
   const out = new Map<string, Push>();
   const put = (p: Push) => out.set(`${p.table}\u0001${p.spaceId}\u0001${p.id}`, p);
-  const homeBefore = (f: string) => homeSpace(before.spacesOf(f), shared);
-  const homeAfter = (f: string) => homeSpace(after.spacesOf(f), shared);
+  const homeBefore = (f: string) => homeSpace(before.spacesOf(f), shared, homes.get(f));
+  const homeAfter = (f: string) => homeSpace(after.spacesOf(f), shared, homes.get(f));
 
   // A folder that joined, left or changed its shared Space: gone from where it was, whole where it is now.
   const moved = new Set<string>();
@@ -143,18 +150,29 @@ export function outgoing(
  * home can change without the folder itself changing: it's then gone from its old home (if that's still shared) and
  * sent whole to its new one. `folders` are the folders to look at (those in any Space of either map).
  */
-export function rehome(view: View, folders: Iterable<string>, was: SharedMap, now: SharedMap): Push[] {
+export function rehome(view: View, folders: Iterable<string>, was: SharedMap, now: SharedMap, homes: Homes = new Map()): Push[] {
   const out: Push[] = [];
   for (const f of folders) {
     const spaces = view.spacesOf(f);
-    const from = homeSpace(spaces, was);
-    const to = homeSpace(spaces, now);
+    const from = homeSpace(spaces, was, homes.get(f));
+    const to = homeSpace(spaces, now, homes.get(f));
     if (from === to && (from === null || was.get(from) === now.get(from))) continue;
     if (from !== null && now.has(from) && from !== to) out.push({ kind: 'tombstone', table: 'folders', id: f, spaceId: from, row: null });
     const folder = view.get('folders', f);
     if (to === null || !folder) continue;
     out.push({ kind: 'whole', table: 'folders', id: f, spaceId: to, row: serverRow('folders', folder) });
     for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: to, row: serverRow(ch.table, ch.row, view) });
+  }
+  return out;
+}
+
+/** Where folders live after these writes: a folder sent whole lives there; one removed from its home lives nowhere. */
+export function homesAfter(homes: Homes, pushes: readonly Push[]): Map<string, string> {
+  const out = new Map(homes);
+  for (const p of pushes) {
+    if (p.table !== 'folders') continue;
+    if (p.kind === 'whole') out.set(p.id, p.spaceId);
+    else if (p.kind === 'tombstone' && out.get(p.id) === p.spaceId) out.delete(p.id);
   }
   return out;
 }

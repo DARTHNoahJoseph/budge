@@ -65,7 +65,8 @@ function TodayPage() {
       return [];
     }
   }, [kv]);
-  const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now), [folders, schedules, occurrences, now]);
+  const me = useStoreState((s) => s.kv['sync.me'] ?? null);
+  const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now, me), [folders, schedules, occurrences, now, me]);
   const m = useMemo(() => todayModel({ engine, profile: profileFrom(kv), now, dismissed }), [engine, kv, now, dismissed]);
   const todayKey = localDateKey(0, now);
   const phoneEvents = usePhoneEvents(todayKey, 1);

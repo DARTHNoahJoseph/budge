@@ -4,7 +4,7 @@
  * nothing in it removes it (Budge's rule).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { InputAccessoryView, Keyboard, TextInput, View } from 'react-native';
+import { ActionSheetIOS, InputAccessoryView, Keyboard, TextInput, View } from 'react-native';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { shallowEqual } from '../../src/data/memo';
@@ -27,6 +27,8 @@ import { FONTS, TYPE } from '../../src/design/type';
 import { RADIUS, SPACE } from '../../src/design/space';
 import type { BlockKind } from '../../src/data/store';
 import { S } from '../../src/strings';
+import { homeSpace } from '../../src/logic/sync/outgoing';
+import { readHomes, readMembers, readState, sharedMap } from '../../src/sync/engine';
 
 /** Minutes to get there: a number pad with a Done bar; saves on Done, on leaving the field, and if the folder closes mid-edit. */
 function TravelField({ value, onSave }: { value: number | null; onSave: (n: number | null) => void }) {
@@ -90,6 +92,26 @@ export default function FolderScreen() {
   const schedule = times.find((x) => x.startMinute !== null) ?? allSchedules.find((x) => x.startMinute !== null) ?? allSchedules[0] ?? null;
   const [allTimes, setAllTimes] = useState(false);
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
+  // Shared Spaces: the Space this folder is shared in (its home), who's in it, and who's me — for "For …".
+  const syncKv = useStoreState((s) => s.kv['sync.v1']);
+  const membersKv = useStoreState((s) => s.kv['sync.members']);
+  const homesKv = useStoreState((s) => s.kv['sync.homes']);
+  const me = useStoreState((s) => s.kv['sync.me'] ?? null);
+  const people = useMemo(() => {
+    const home = homeSpace(mySpaces ?? [], sharedMap(readState({ 'sync.v1': syncKv ?? '' })), readHomes({ 'sync.homes': homesKv ?? '{}' }).get(id));
+    if (home === null) return null;
+    const list = readMembers({ 'sync.members': membersKv ?? '[]' }).filter((m) => m.spaceId === home);
+    return list.map((m, i) => ({ id: m.userId, name: m.userId === me ? S.me : m.name || S.someone(i + 1) }));
+  }, [mySpaces, syncKv, membersKv, homesKv, me, id]);
+  const whoFor = (to: string | null | undefined) => (to ? (people?.find((x) => x.id === to)?.name ?? S.someone(0)) : S.everyone);
+  function pickWho(scheduleId: string) {
+    if (!people) return;
+    const opts = [S.everyone, ...people.map((x) => x.name), S.cancel];
+    ActionSheetIOS.showActionSheetWithOptions({ options: opts, cancelButtonIndex: opts.length - 1, title: S.forWhomTitle, message: S.forWhomHelp }, (k) => {
+      if (k === 0) store.assignSchedule(scheduleId, null);
+      else if (k > 0 && k <= people.length) store.assignSchedule(scheduleId, people[k - 1].id);
+    });
+  }
   const spaces = useStoreState((s) => s.spaces);
   const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
   // Folded headings (kept per folder in kv): what's shown is the lines outside folded sections.
@@ -221,6 +243,11 @@ export default function FolderScreen() {
             {(allTimes ? times : times.slice(0, 3)).map((sc) => (
               <View key={sc.id} style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
                 <Text variant="callout" color="accentBright">{describeSchedule(sc, localDateKey())}</Text>
+                {people ? (
+                  <Pressable accessibilityLabel={`${S.forWhom(whoFor(sc.assignedTo))}. ${S.forWhomTitle}`} haptic="select" onPress={() => pickWho(sc.id)}>
+                    <Text variant="subhead" color="inkSoft">{S.forWhom(whoFor(sc.assignedTo))}</Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityLabel={`${S.removeSchedule}, ${describeSchedule(sc, localDateKey())}`}
                   onPress={() => {

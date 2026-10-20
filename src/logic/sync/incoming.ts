@@ -165,6 +165,7 @@ export function incoming(
       const folder = String(r.folder_id);
       if (r.deleted_at !== null && r.deleted_at !== undefined) {
         if (!phone.get(table, id)) continue;
+        if (revive.some((x) => x.table === 'folders' && x.id === folder)) continue; // comes back with its folder
         if (held(table, id)) revive.push({ table, id });
         else set(table, id, null);
         continue;

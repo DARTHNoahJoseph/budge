@@ -14,19 +14,20 @@ export function useTouches(): void {
   const profileRaw = useStoreState((s) => s.kv['profile.v1']);
   // Only after the person said yes here (Expo Go's permission may already be on from another app).
   const allowed = useStoreState((s) => s.kv['touches.asked'] === 'granted');
+  const me = useStoreState((s) => s.kv['sync.me'] ?? null);
   const run = useMemo(
     () => () => {
       if (!allowed) return void cancelAll().catch(() => {});
       const now = new Date();
       const plan = planTouches({
-        engine: toEngine({ folders, schedules, occurrences }, now),
+        engine: toEngine({ folders, schedules, occurrences }, now, me),
         profile: profileFrom(profileRaw ? { 'profile.v1': profileRaw } : {}),
         prefs: parseTouchPrefs(prefsRaw),
         now,
       });
       reconcile(plan).catch(() => {});
     },
-    [folders, schedules, occurrences, prefsRaw, profileRaw, allowed],
+    [folders, schedules, occurrences, prefsRaw, profileRaw, allowed, me],
   );
   const latest = useRef(run);
   latest.current = run;

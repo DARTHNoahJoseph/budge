@@ -3,8 +3,8 @@ import { AppState } from 'react-native';
 import { openExpoSql } from './sqlExpo';
 import { createStore, type State, type Store } from './store';
 import { memoSelect } from './memo';
-import { outgoing, type SharedMap } from '../logic/sync/outgoing';
-import { createSync, type Sync } from '../sync/engine';
+import type { SharedMap } from '../logic/sync/outgoing';
+import { createSync, syncHook, type Sync } from '../sync/engine';
 import { remote, restore } from '../sync/remote';
 import { toast } from '../ui/toastBus';
 import { S } from '../strings';
@@ -30,7 +30,7 @@ function open(): { store: Store; sync: Sync; anyShared: () => boolean } {
   const store = createStore(db, {
     onError: saveFailed,
     onReadOnly: () => (readOnly = true),
-    outgoing: (changed, before, after) => (shared.size ? outgoing(changed, before, after, shared) : []),
+    outgoing: syncHook(() => shared),
   });
   if (readOnly || store.isReadOnly()) setTimeout(() => toast(S.readOnly), 1600);
   const sync = createSync(store, remote, (ids) => (shared = ids));

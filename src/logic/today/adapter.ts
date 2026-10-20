@@ -10,6 +10,7 @@ type FolderIn = { id: string; title: string; color: string | null; gravity: numb
 type ScheduleIn = {
   id: string; folderId: string; recur: 'once' | 'weekly'; days: number[]; date: string | null;
   startMinute: number | null; durationMinutes: number | null; travelMinutes: number | null; travelSource: 'user-stated' | null;
+  assignedTo?: string | null;
 };
 
 const GRAVITY: Gravity[] = ['light', 'moderate', 'real', 'heavy', 'critical'];
@@ -51,9 +52,14 @@ export function profileFrom(kv: Record<string, string>): UserProfile {
   };
 }
 
+/**
+ * `me`: who's signed in (shared Spaces). A time assigned to someone else — and its check-ins — isn't part of this
+ * person's day (Today, Calendar, the widget, nudges): it's on theirs. Unassigned times are everyone's.
+ */
 export function toEngine(
   s: { folders: Record<string, FolderIn>; schedules: Record<string, ScheduleIn>; occurrences: Record<string, ScheduleBlock> },
   now: Date,
+  me: string | null = null,
 ): {
   goals: Goal[];
   schedules: Schedule[];
@@ -65,7 +71,10 @@ export function toEngine(
 } {
   const live = Object.values(s.folders).filter((f) => f.completedAt === null);
   const liveIds = new Set(live.map((f) => f.id));
-  const rows = Object.values(s.schedules).filter((x) => liveIds.has(x.folderId));
+  const theirs = (to: string | null | undefined) => !!to && !!me && to !== me;
+  const rows = Object.values(s.schedules).filter((x) => liveIds.has(x.folderId) && !theirs(x.assignedTo));
+  const othersTimes = new Set(Object.values(s.schedules).filter((x) => theirs(x.assignedTo)).map((x) => x.id));
+  const mine = (o: ScheduleBlock) => !theirs(o.assignedTo) && !(o.scheduleId && othersTimes.has(o.scheduleId));
   const byFolder = new Map(rows.map((x) => [x.folderId, x]));
 
   const goals: Goal[] = live.map((f) => {
@@ -116,10 +125,10 @@ export function toEngine(
     if (key) colors[f.id] = key;
   }
 
-  const stored = Object.values(s.occurrences).filter((o) => liveIds.has(o.goalId));
+  const stored = Object.values(s.occurrences).filter((o) => liveIds.has(o.goalId) && mine(o));
   const today = localDateKey(0, now);
   const history = Object.values(s.occurrences)
-    .filter((o) => !liveIds.has(o.goalId) && s.folders[o.goalId] && o.date < today)
+    .filter((o) => !liveIds.has(o.goalId) && s.folders[o.goalId] && o.date < today && mine(o))
     .map((block) => {
       const f = s.folders[block.goalId];
       const key = f.color ? COLOR_KEY[f.color.toLowerCase()] : undefined;

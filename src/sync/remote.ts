@@ -97,7 +97,8 @@ export const remote: Remote = {
     check(await supabase().from(table).upsert(rows, { onConflict: 'space_id,id' }));
   },
   async patch(table, spaceId, id, fields) {
-    return (check(await supabase().from(table).update(fields).eq('space_id', spaceId).eq('id', id).select('id')) as unknown[]).length;
+    // Only a live row: a change for one deleted meanwhile comes back as 0, and the engine sends the row whole.
+    return (check(await supabase().from(table).update(fields).eq('space_id', spaceId).eq('id', id).is('deleted_at', null).select('id')) as unknown[]).length;
   },
   async tombstone(table, spaceId, ids) {
     check(await supabase().from(table).update({ deleted_at: new Date().toISOString() }).eq('space_id', spaceId).in('id', ids));

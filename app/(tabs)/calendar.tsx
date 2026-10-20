@@ -44,7 +44,8 @@ export default function Calendar() {
   const occurrences = useStoreState((s) => s.occurrences);
   const level = (useStoreState((s) => s.kv['calendar.level']) || 'week') as Level;
   const day = useStoreState((s) => s.kv['calendar.day']) || today;
-  const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now), [folders, schedules, occurrences, now]);
+  const me = useStoreState((s) => s.kv['sync.me'] ?? null);
+  const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now, me), [folders, schedules, occurrences, now, me]);
 
   const grid = useMemo(() => monthGrid(day), [day]);
   const week = useMemo(() => weekOf(day), [day]);

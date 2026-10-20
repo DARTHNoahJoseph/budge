@@ -39,7 +39,7 @@ export function useGlance(): void {
         const s = store.getState();
         const now = new Date();
         const nowMin = now.getHours() * 60 + now.getMinutes();
-        const m = todayModel({ engine: toEngine(s, now), profile: profileFrom(s.kv), now, dismissed: [] });
+        const m = todayModel({ engine: toEngine(s, now, s.kv['sync.me'] ?? null), profile: profileFrom(s.kv), now, dismissed: [] });
         const blocks = m.sections.flatMap((x) => x.blocks);
         // iOS rations widget reloads: the timeline already moves on by itself, so only on a real change.
         if (widget) l.nextUpWidget.updateTimeline(widgetTimeline(blocks, now, m.tomorrow));

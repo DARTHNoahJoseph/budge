@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openNodeSql } from './sqlNode';
 import { createStore } from './store';
-import { outgoing } from '../logic/sync/outgoing';
+import { syncHook } from '../sync/engine';
 import { LATEST, MIGRATIONS } from './schema';
 
 /** A store whose shared Spaces are `shared` (sync state lives with the engine; here it's just a set). */
 function sharedStore(shared: Map<string, string>, db = openNodeSql(':memory:')) {
-  return createStore(db, { outgoing: (changed, before, after) => outgoing(changed, before, after, shared) });
+  return createStore(db, { outgoing: syncHook(() => shared) });
 }
 
 test('editing a shared folder queues it for the server; a private one queues nothing', () => {

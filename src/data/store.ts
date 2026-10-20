@@ -138,6 +138,8 @@ export interface Store {
   updateSchedule(folderId: string, patch: Partial<Pick<ScheduleRow, 'startMinute' | 'durationMinutes' | 'days' | 'date' | 'recur'>>, scheduleId?: string): boolean;
   /** Takes one time off a folder (a folder can hold several). */
   removeSchedule(scheduleId: string): boolean;
+  /** Shared Spaces: who a time is for (a member's id), or null for everyone. Undoable. */
+  assignSchedule(scheduleId: string, userId: string | null): boolean;
   /**
    * What "Tell Budge" does, in one undo entry: a Space (existing or new), a folder (existing or new) in it, times
    * added to the folder, lines added after its last. Null when it would do nothing or points at something gone.
@@ -360,8 +362,11 @@ export function createStore(
     now?: () => number;
     onError?: (e: Error) => void;
     onReadOnly?: () => void;
-    /** Shared Spaces: what an action sends to the server. Queued in the same transaction as the action itself. */
-    outgoing?: (changed: { table: Table; key: string }[], before: SyncView, after: SyncView) => Push[];
+    /**
+     * Shared Spaces: what an action sends to the server, and any sync state that changes with it (kv). Both are saved
+     * in the same transaction as the action itself.
+     */
+    outgoing?: (changed: { table: Table; key: string }[], before: SyncView, after: SyncView, kv: Record<string, string>) => { pushes: Push[]; kv?: Record<string, string> };
   } = {},
 ): Store {
   const now = opts.now ?? Date.now;
@@ -418,20 +423,25 @@ export function createStore(
 
   /**
    * The undo entries that remember rows the server is about to change, with the other person's newer fields taken in
-   * (a row they removed is remembered as gone): Undo then puts back only what this phone changed. A row this phone made
-   * that someone else has since changed is no longer this phone's to take away: Undo leaves it (an entry left with
-   * nothing to undo goes). Returns copies.
+   * (a row they removed is remembered as gone): Undo then puts back only what this phone changed. Something this phone
+   * made that someone else has since changed is no longer this phone's to take away: that whole Undo step is retired
+   * (returned with no snapshots, so it's removed) — taking back only part of it (a folder's link but not the folder)
+   * would be worse. Returns copies.
    */
   function rebaseUndo(changes: { table: Table; key: string; row: Row | null }[]): Entry[] {
     const byKey = new Map(changes.map((c) => [`${c.table}\u0001${c.key}`, c]));
     const out: Entry[] = [];
     for (const e of undoStack) {
+      if (e.snaps.some((sn) => sn.before === null && byKey.get(`${sn.table}\u0001${sn.key}`)?.row)) {
+        out.push({ ...e, snaps: [] });
+        continue;
+      }
       let touched = false;
       const snaps = e.snaps.flatMap((sn) => {
         const c = byKey.get(`${sn.table}\u0001${sn.key}`);
         if (!c) return [sn];
         touched = true;
-        if (sn.before === null) return c.row === null ? [sn] : [];
+        if (sn.before === null) return [sn];
         if (c.row === null) return [{ ...sn, before: null }];
         const current = tables[sn.table].get(sn.key) ?? {};
         const before = { ...sn.before };
@@ -479,14 +489,22 @@ export function createStore(
     if (next) shown = next(shown);
     state = shown;
     notify();
+    let syncKv: Record<string, string> | undefined;
     try {
       db.transaction(() => {
         for (const s of snaps) writeRow(s.table, s.key, tables[s.table].get(s.key) ?? null);
         if (queue && opts.outgoing) {
-          for (const p of opts.outgoing(snaps, syncView(prevTables), syncView(tables))) enqueue(p);
+          const out = opts.outgoing(snaps, syncView(prevTables), syncView(tables), state.kv);
+          for (const p of out.pushes) enqueue(p);
+          syncKv = out.kv;
+          for (const [k, v] of Object.entries(syncKv ?? {})) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
         }
         extra(snaps);
       });
+      if (syncKv) {
+        state = { ...state, kv: { ...state.kv, ...syncKv } };
+        notify();
+      }
       return snaps;
     } catch (e) {
       Object.assign(tables, prevTables);
@@ -882,6 +900,11 @@ export function createStore(
         tx.remove('schedules', { id: scheduleId });
         touch(tx, sched.folderId);
       });
+    },
+    assignSchedule(scheduleId, userId) {
+      const sched = state.schedules[scheduleId];
+      if (!sched || (sched.assignedTo ?? null) === userId) return false;
+      return store.mutate(userId ? 'Assigned a time' : 'Made a time everyone’s', (tx) => tx.put('schedules', scheduleRow({ ...sched, assignedTo: userId })));
     },
     applyPlan(plan, label) {
       const t = now();
