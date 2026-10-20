@@ -27,14 +27,8 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .fcard { display: flex; gap: 12px; align-items: stretch; background: var(--surface); border-radius: 14px; padding: 12px 14px 12px 0; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; width: 100%; }
 /* The folder button: the artifact-chip tile, widened to hold the folder's info — a soft shade of the urgency color
    with a fine edge in it, the icon in the full color, then the title and latest note. */
-/* Its outline is a folder: the body, and a tab rising from the top left. Both share the shade and the edge; the
-   tab overlaps the body's top edge so they read as one shape. */
-.fcard { --fill: color-mix(in srgb, var(--tc) 16%, var(--surface)); --edge: color-mix(in srgb, var(--tc) 30%, var(--surface));
-  position: relative; margin-top: 10px; padding: 12px 14px; align-items: center; border-radius: 4px 16px 16px 16px;
-  background: var(--fill); box-shadow: inset 0 0 0 1px var(--edge); }
-.fcard::before { content: ''; position: absolute; left: 0; top: -10px; width: 42%; max-width: 150px; height: 16px;
-  background: var(--fill); border-radius: 9px 12px 0 0; box-shadow: inset 1px 1px 0 var(--edge), inset -1px 0 0 var(--edge); pointer-events: none; }
-.list { gap: 14px; }
+.fcard { padding: 12px 14px; align-items: center; border-radius: 16px;
+  background: color-mix(in srgb, var(--tc) 16%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 24%, transparent); }
 .fcard .tile { width: 28px; height: 28px; flex: none; display: grid; place-items: center; color: var(--tc); }
 .fcard .tile svg { width: 24px; height: 24px; }
 .fcard .txt { min-width: 0; display: grid; gap: 2px; }
@@ -258,7 +252,7 @@ function renderList() {
     const last = f.notes[f.notes.length - 1];
     // Like an artifact chip: a small rounded tile in a soft shade of the urgency color, its icon in the full color.
     const tc = f.urgency ? cssVar(f.urgency) : 'var(--ink-faint)';
-    return `<button class="fcard" data-i="${folders.indexOf(f)}" type="button" style="--tc:${tc}">${f.kind ? `<span class="tile" aria-hidden="true">${KIND[f.kind].icon}</span>` : ''}
+    return `<button class="fcard" data-i="${folders.indexOf(f)}" type="button" style="--tc:${tc}"><span class="tile" aria-hidden="true">${f.kind ? KIND[f.kind].icon : FOLDER}</span>
       <span class="txt"><span class="t">${esc(f.title)}</span><span class="s">${last ? esc(last.t) : (f.schedule || 'No notes yet')}</span></span></button>`;
   }).join('');
 }
