@@ -16,3 +16,5 @@ Design: `docs/superpowers/specs/2026-10-09-budge-2-design.md`. Quality bar and i
 - Dev server: `npm start` (port 8082), beside Budge's on 8081.
 - Full independent reviews for risky changes (data, saving, backend, security).
 - Update `docs/HANDOFF.md` at the end of each phase.
+- The founder often steers from the phone, away from the computer: log every change in `docs/UPDATES.md` (newest
+  first, with commits), and keep its "Waiting on you at the computer" list current — it must be a one-stop catch-up.

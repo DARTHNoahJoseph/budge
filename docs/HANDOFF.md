@@ -1,6 +1,7 @@
 # Budge 2 — handoff
 
-Last updated: 2026-10-12. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+Last updated: 2026-10-20. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+What changed lately, and what is waiting on the founder at the computer: **`docs/UPDATES.md`**.
 
 Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own, X, Facebook,
 Instagram, Things 3, Linear, Superhuman, Airbnb, Headspace, Duolingo, Spotify, Notion). Same

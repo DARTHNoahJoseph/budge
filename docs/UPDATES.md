@@ -1,0 +1,49 @@
+# Budge 2 — update log
+
+Noah steers the work from the phone during the day; this file is the one-stop catch-up for the computer.
+Newest first. Every change made while Noah is away gets an entry here, committed with the work.
+`docs/HANDOFF.md` stays the full picture; this is what changed and what's waiting on you.
+
+## Waiting on you at the computer
+
+Do these in order; tick them off by deleting the line.
+
+1. **Finish the preview build with automatic updates.** Terminal tab "budge 2 build with updates" is waiting at
+   "Do you want to log in to your Apple account?" → **Y**, sign in, 2FA, accept the defaults (reuse the certificate,
+   keep your iPhone selected). If the tab is gone, run in `~/Documents/budge-2`:
+   `EXPO_NO_KEYCHAIN=1 eas build --profile preview --platform ios`
+2. **Install it** from the link/QR the build prints (about 10–20 min). It replaces the earlier preview build.
+3. **Bring your board in once** on that build: Settings → Your data → Import from Budge 1 → your
+   `budge-board-2026-10-20.json` (or Import a Budge 2 export → the converted `budge-2-from-budge-1-2026-10-20.json`).
+4. **Decide on the branch.** All of today's work is on `feat/import-budge1` (not pushed, not merged). `phase-8` has the
+   OrbFan fix (`e481522`) and is one commit ahead of `origin/phase-8` (not pushed). Say "merge and push" when ready.
+5. From then on, a JavaScript-only fix reaches your phone with
+   `eas update --channel preview --message "<what changed>"` — no reinstall.
+
+Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
+`npx expo start --port 8081` in `~/Documents/budge-app`.
+
+## 2026-10-20
+
+All on `feat/import-budge1` unless noted. Tests: 599 passing; `tsc` clean; `expo export --platform ios` OK;
+`expo-doctor`'s one failure (9 Expo packages a few patch versions behind SDK 57) predates this work.
+
+- **Settings: Done button removed** (founder). The sheet keeps the grab bar and "Swipe down to close" at the top.
+- **Updates over the air** (`d4951df`). `expo-updates` + EAS Update; each build profile has its own channel
+  (`development` / `preview` / `production`), `runtimeVersion` follows the app version. Needs one new build (step 1).
+- **Storage 6: Budge 1 folders get their urgency** (`732d3ec`). A one-time database upgrade: folders imported from
+  Budge 1 (`b1:…`) with no urgency and one of the five character colors get Nudge 1 … Judge 5. Urgency you set, and
+  folders made in Budge 2, are untouched.
+- **Home: most urgent first by default** (`eba7296`). Judge → Nudge, no urgency last, ties by last touched; pins keep
+  their order. Most recent / Newest made / A–Z still in Home's menu.
+- **Import from Budge 1 sets urgency and color from the character name** (`01be0ed`, `eeae8d1`). Budge 1 stored
+  colors as names (`hudge`), which Budge 2 couldn't show.
+- **Settings: "Swipe down to close"** (`5b83148`).
+- **Import from Budge 1** (spec `docs/superpowers/specs/2026-10-20-import-from-budge-1.md`, plan
+  `docs/superpowers/plans/2026-10-20-import-from-budge-1.md`). Settings → Your data → Import from Budge 1 reads Budge 1's
+  "Export my board" file and adds it alongside (never into shared Spaces), one Undo, no duplicates on re-import.
+  Independent review done; phone checklist `docs/PHONE-CHECK-BUDGE1.md`. CLAUDE.md records the one-time read-only
+  exception for Budge 1's export format.
+- **OrbFan crash fixed** on `phase-8` (`e481522`): closing the orb menu called a JS function on the UI thread.
+- **EAS**: `eas-cli` 25.2.0; development build installed on your iPhone (device registered, certificates and push key
+  made).
