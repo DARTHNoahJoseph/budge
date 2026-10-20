@@ -16,8 +16,9 @@ checklist steps live in Notes; a folder's color always matches its urgency; Home
 
 ## The page, top to bottom
 
-1. **Top row**, slim: Mark done (left) · Close (right), at the top of the safe area with the page's normal margins —
-   no empty band above it. The title and everything below move up with it.
+1. **Top row**, slim: **Completed** (left; founder: not "Mark done" — on a completed folder it reads "Not completed")
+   · Close (right), at the top of the safe area with the page's normal margins — no empty band above it. The title and
+   everything below move up with it.
 2. **Urgency**: five chips, Nudge · Mudge · Budge · Hudge · Judge, each in its character color; the chosen one is
    filled, the rest outlined. Tapping the chosen one again clears it (no urgency). This replaces both the "How much
    it matters" picker and the folder's color dots (see "One urgency").
@@ -28,6 +29,10 @@ checklist steps live in Notes; a folder's color always matches its urgency; Home
 6. **Schedule** — as now (times, for whom, travel), when there is one.
 7. **Notes** (below).
 8. **Icon** — at the bottom, as now. (The color picker is gone.)
+9. **Delete folder** — at the very bottom, in red. **It needs a double tap** (founder): the first tap changes it to
+   "Tap again to delete" for 3 seconds (a light haptic); a second tap within that time deletes the folder, closes the
+   page and shows the usual toast with Undo. Waiting it out, or scrolling away, resets it. VoiceOver: one activation
+   with a confirm ("Delete folder? · Delete"), since a double tap is VoiceOver's own activate gesture.
 
 ## Notes
 
@@ -90,7 +95,8 @@ update log tells the founder how to set it (or re-import into a fresh install).
   `kind` → `folders.kind`.
 - **Server** (shared Spaces): a Supabase migration adds `blocks.created_at bigint`, `blocks.edited_at bigint`,
   `folders.kind text check (kind in ('habit','task'))`. It must be applied to project `budge-2` **before** a build or
-  update that sends these columns reaches anyone (the founder applies it, or approves applying it).
+  update that sends these columns reaches anyone. Founder approved applying it (2026-10-20): it's applied with the
+  Supabase tools as part of the build, before any update is published.
 - Exports carry the new columns; `checkImport` needs no change (plain column names).
 
 ## Testing
