@@ -23,7 +23,7 @@ test('slashQuery reads after the slash', () => {
   assert.equal(slashQuery('a/b'), null);
 });
 
-const blank = { title: '', color: null, gravity: null, symbol: null, pinned: false };
+const blank = { title: '', color: null, gravity: null, symbol: null, pinned: false, kind: null };
 
 test('a folder with nothing in it is blank', () => {
   assert.equal(isBlankFolder(blank, [], false, []), true);
@@ -38,4 +38,12 @@ test('anything the user gave it keeps it', () => {
   assert.equal(isBlankFolder({ ...blank, color: '#C9962E' }, [], false, []), false);
   assert.equal(isBlankFolder({ ...blank, gravity: 2 }, [], false, []), false);
   assert.equal(isBlankFolder({ ...blank, pinned: true }, [], false, []), false);
+});
+
+test('a kind, or text waiting in the add box, keeps an untitled folder', () => {
+  assert.equal(isBlankFolder({ ...blank, kind: 'habit' }, [], false, []), false);
+  assert.equal(isBlankFolder({ ...blank, kind: 'task' }, [], false, []), false);
+  assert.equal(isBlankFolder(blank, [], false, [], 'buy milk'), false);
+  assert.equal(isBlankFolder(blank, [], false, [], '   '), true);
+  assert.equal(isBlankFolder(blank, [], false, [], undefined), true);
 });

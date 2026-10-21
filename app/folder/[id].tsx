@@ -69,7 +69,7 @@ export default function FolderScreen() {
       if (f) {
         const bl = Object.values(s.blocks).filter((b) => b.folderId === id);
         const has = Object.values(s.schedules).some((x) => x.folderId === id);
-        if (isBlankFolder(f, bl, has, s.folderSpaces[id] ?? [])) store.discardFolder(id);
+        if (isBlankFolder(f, bl, has, s.folderSpaces[id] ?? [], s.drafts[`note:${id}`])) store.discardFolder(id);
       }
       // After this card's own toast host has gone, so it shows on the screen underneath.
       if (toastOnLeave.current) setTimeout(() => undoToast(store, S.deletedFolder), 0);

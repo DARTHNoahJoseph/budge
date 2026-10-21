@@ -1,4 +1,5 @@
 /** Budge 2 — ordering on the board. */
+import { gravityForColor } from '../folder/urgency';
 
 /** A position between a and b (fractional indexing); null means "the end on that side". */
 export function between(a: number | null, b: number | null): number {
@@ -30,8 +31,12 @@ export function parseHomeView(raw: string | undefined): HomeView {
   }
 }
 
-const inScope = (s: { folderSpaces: Record<string, string[]> }, scope: string | null, color: string | null) => (f: Placed) =>
-  (scope === null || (s.folderSpaces[f.id] ?? []).includes(scope)) && (color === null || f.color === color);
+/** The urgency filter is stored as its character hex, and matched by gravity (a hex that isn't an urgency matches nothing). */
+const inScope = (s: { folderSpaces: Record<string, string[]> }, scope: string | null, color: string | null) => {
+  const gravity = color === null ? null : gravityForColor(color);
+  return (f: Placed) =>
+    (scope === null || (s.folderSpaces[f.id] ?? []).includes(scope)) && (color === null || (gravity !== null && f.gravity === gravity));
+};
 
 const ORDER: Record<HomeView['sort'], (a: Placed, b: Placed) => number> = {
   // Judge (5) to Nudge (1); not set yet goes last. Same urgency: last touched first.

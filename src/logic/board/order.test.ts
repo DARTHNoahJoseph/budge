@@ -60,17 +60,28 @@ test('Home can be ordered by most urgent (default), newest made, or A–Z; pins 
   assert.deepEqual(ids(homeSections(st, null, { sort: 'title', color: null }).pinned), ['p']);
 });
 
-test('a color filters Home (pins, the rest and Completed), together with the Space', () => {
+test('an urgency filters Home (pins, the rest and Completed) by gravity, together with the Space', () => {
+  const NUDGE = '#C9962E';
+  const MUDGE = '#3FAE58';
+  // Filtering is by gravity: a folder's stored color doesn't matter (an old violet, or a lower-case hex).
   const st = state(
-    [g('a', 'a', 3, 1, '#F00'), g('b', 'b', 2, 1, '#0F0'), g('c', 'c', 1, 1, '#F00', 1), { ...g('d', 'd', 1, 1, '#F00'), completedAt: 9 }] as never,
+    [
+      { ...g('a', 'a', 3, 1, '#8B5FD1'), gravity: 1 },
+      { ...g('b', 'b', 2, 1, MUDGE), gravity: 2 },
+      { ...g('c', 'c', 1, 1, NUDGE.toLowerCase(), 1), gravity: 1 },
+      { ...g('d', 'd', 1, 1, NUDGE), gravity: 1, completedAt: 9 },
+      { ...g('e', 'e', 1, 1, NUDGE), gravity: null },
+    ] as never,
     { a: ['s'], c: ['s'], d: ['s'] },
   ) as never;
-  const r = homeSections(st, null, { sort: 'recent', color: '#F00' });
+  const r = homeSections(st, null, { sort: 'recent', color: NUDGE });
   assert.deepEqual([ids(r.pinned), ids(r.rest)], [['c'], ['a']]);
-  const both = homeSections(st, 's', { sort: 'recent', color: '#0F0' });
+  const both = homeSections(st, 's', { sort: 'recent', color: MUDGE });
   assert.deepEqual([ids(both.pinned), ids(both.rest)], [[], []]);
-  assert.deepEqual(ids(completedFolders(st, 's', '#F00')), ['d']);
-  assert.deepEqual(ids(completedFolders(st, 's', '#0F0')), []);
+  assert.deepEqual(ids(completedFolders(st, 's', NUDGE)), ['d']);
+  assert.deepEqual(ids(completedFolders(st, 's', MUDGE)), []);
+  // A filter that isn't one of the five urgencies matches nothing (never the folders with no urgency).
+  assert.deepEqual(ids(homeSections(st, null, { sort: 'recent', color: '#F00' }).rest), []);
 });
 
 test('Home view prefs: read safely, defaults when missing or odd', () => {

@@ -13,6 +13,7 @@
  */
 import type { Row, Table } from '../../data/rows';
 import type { SyncTable, View } from './outgoing';
+import { colorForGravity, gravityForColor } from '../folder/urgency';
 
 export interface SyncState {
   /** The pull cursor ('0' before the first pull). */
@@ -69,6 +70,15 @@ const CHILDREN = ['blocks', 'schedules', 'occurrences'] as const;
 /** Integer columns that are never null here: a row from an older phone, without them, gets 0. */
 const ZERO_DEFAULT: ReadonlySet<string> = new Set(['pinned', 'notes_custom']);
 const pick = (row: Row, cols: readonly string[]): Row => Object.fromEntries(cols.map((c) => [c, row[c] ?? (ZERO_DEFAULT.has(c) ? 0 : null)]));
+/**
+ * One urgency on a pulled folder: its gravity when that's one of the five, else the urgency its color stands for; the
+ * color is always that urgency's (or null). The server, and older phones, can still hold an old color or a violet.
+ */
+function oneUrgency(row: Row): Row {
+  const n = row.gravity === null || row.gravity === undefined ? NaN : Number(row.gravity);
+  const g = colorForGravity(n) !== null ? n : gravityForColor(typeof row.color === 'string' ? row.color : null);
+  return { ...row, gravity: g, color: colorForGravity(g) };
+}
 const link = (folderId: string, spaceId: string) => `${folderId}\u0000${spaceId}`;
 
 export function incoming(
@@ -164,7 +174,7 @@ export function incoming(
       continue;
     }
     const have = phone.get('folders', id);
-    set('folders', id, keep('folders', id, { ...pick(r, PHONE_COLUMNS.folders), deleted_at: null, pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
+    set('folders', id, keep('folders', id, { ...oneUrgency(pick(r, PHONE_COLUMNS.folders)), deleted_at: null, pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
     set('folder_spaces', link(id, space), { folder_id: id, space_id: space });
     live.add(id);
   }

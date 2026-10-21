@@ -138,3 +138,24 @@ test('a row without the new columns applies with defaults', () => {
   assert.deepEqual([f.kind, f.notes_custom], [null, 0]);
   assert.deepEqual([b.created_at, b.edited_at, b.pinned], [null, null, 0]);
 });
+
+test('a pulled folder keeps one urgency: gravity wins, color always follows it (Storage 7 on the server too)', () => {
+  const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvA', owner: false } } };
+  const r = incoming(
+    pulled({
+      spaces: [sSpace('srvA')],
+      folders: [
+        sFolder('fromColor', 'srvA', { gravity: null, color: '#3fae58' }), // an older phone: color only → Mudge
+        sFolder('violet', 'srvA', { gravity: 4, color: '#8B5FD1' }), // an older phone pushed violet → Hudge's cyan
+        sFolder('none', 'srvA', { gravity: null, color: '#8B5FD1' }), // violet alone isn't an urgency
+        sFolder('junk', 'srvA', { gravity: 9, color: '#C9453A' }), // out-of-range gravity → read the color (Judge)
+      ],
+    }),
+    phone({}, {}), state, ME, new Map(), 0,
+  );
+  const row = (id: string) => r.changes.find((c) => c.table === 'folders' && c.key === id)!.row!;
+  assert.deepEqual([row('fromColor').gravity, row('fromColor').color], [2, '#3FAE58']);
+  assert.deepEqual([row('violet').gravity, row('violet').color], [4, '#1FA6C9']);
+  assert.deepEqual([row('none').gravity, row('none').color], [null, null]);
+  assert.deepEqual([row('junk').gravity, row('junk').color], [5, '#C9453A']);
+});
