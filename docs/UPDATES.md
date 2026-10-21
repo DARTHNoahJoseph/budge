@@ -11,7 +11,8 @@ Do these in order; tick them off by deleting the line.
 1. **Install the preview build with automatic updates** (built 2026-10-20), if you haven't:
    https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/7b5962e6-2473-449d-afe4-56772c9cb6fe — open on the
    iPhone, Install. It replaces the earlier preview build. Open it twice: the first open downloads the latest update
-   (published 2026-10-20), the second runs it.
+   (published 2026-10-21 — the folder card and Notes), the second runs it. Then go through "What to check on the
+   phone" in the 2026-10-21 entry below and tell Claude what feels off.
 2. **Bring your board in once** on that build: Settings → Your data → Import from Budge 1 → your
    `budge-board-2026-10-20.json` (or Import a Budge 2 export → the converted `budge-2-from-budge-1-2026-10-20.json`).
 3. **Decide on the branch.** All of today's work is on `feat/import-budge1` (not pushed, not merged). `phase-8` has the
@@ -27,7 +28,11 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 - **The folder card, Notes and one urgency** (spec `docs/superpowers/specs/2026-10-20-folder-page-and-notes.md`, plan
   `docs/superpowers/plans/2026-10-20-folder-card-and-notes.md`; commits `4063ad2` Storage 7, `70627c1` sync, `24d4b37`
   logic, `d0f21d7` import, `fd8a30a` + `56ff187` the card, `3f1897c` Schedule calendar, `58f3233` + `83a997c` Notes,
-  `8da0041` + `e905066` Home). Not on your phone yet.
+  `8da0041` + `e905066` Home, `5524a14` + `915a9e0` final-review fixes). **Published to your phone** 2026-10-21 (EAS
+  Update, channel `preview`, group `21231f14-75a8-4da8-a223-d72c3e22f076`, commit `915a9e0`) — open the preview build
+  twice to get it. Independent final review done; its fixes (shared folders keep one urgency on every pull; undated
+  notes say so when tapped; add-box text or a habit/task keeps an untitled folder; the Urgency filter matches by urgency)
+  are in. The Supabase columns were applied first (2026-10-20).
   - **What changed.** Tapping a folder (on Home, Today, Calendar, Search, Capture, Tell, or on launch) opens it as a
     card over the screen it came from: the screen dims and the card rises to 70% of the screen, with faint "SWIPE DOWN
     TO CLOSE" lettering above it. Swipe it down (from its top, or from the page when it is scrolled to the top) or tap
