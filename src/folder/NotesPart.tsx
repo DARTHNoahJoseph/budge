@@ -97,11 +97,12 @@ export function NotesPart({ folderId }: { folderId: string }) {
             haptic('light');
             store.updateBlock(b.id, { checked: !b.checked });
           }}
-          onSave={(text) => {
+          onEdit={(text) => {
+            // Typing coalesces into one Undo; an emptied note keeps its last words.
             const t = text.trim();
             if (t && t !== b.body) store.updateBlock(b.id, { body: t });
-            setEditing((was) => (was === b.id ? null : was));
           }}
+          onEditEnd={() => setEditing((was) => (was === b.id ? null : was))}
           onDrop={(dy) => drop(b.id, ids, dy)}
           onStep={(dir) => step(b.id, ids, dir)}
           canUp={i > 0}

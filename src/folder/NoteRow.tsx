@@ -1,7 +1,7 @@
 /**
  * One note on the Notes part: its text (a heading from before shows as a bold note), a checkbox when it's a subtask,
  * a pin when it's pinned, and its time under it while shown. Tap → the time; hold ≈ 0.5 s → the menu (the parent's).
- * Editing turns the text into a field that saves when it's left (or on Return).
+ * Editing turns the text into a field that saves as it's typed (one Undo); leaving it (or Return) ends editing.
  *
  * The ≡ handle on the right drags it within its group: the row lifts with a shadow and follows the finger; letting go
  * hands the distance to the parent, which works out where it lands. The handle's drag claims the touch before the
@@ -35,8 +35,10 @@ type Props = {
   onTap: () => void;
   onHold: () => void;
   onTick: () => void;
-  /** The edited text (the field was left). */
-  onSave: (body: string) => void;
+  /** The text as it's edited (saved as it's typed: closing the card mid-edit loses nothing). */
+  onEdit: (body: string) => void;
+  /** The field was left. */
+  onEditEnd: () => void;
   /** Let go after dragging this far: true if it moved. */
   onDrop: (dy: number) => boolean;
   /** One step without dragging; each is offered only when it can go that way. */
@@ -46,7 +48,7 @@ type Props = {
   onLayout: (y: number, height: number) => void;
 };
 
-export function NoteRow({ block, time, showTime, editing, onTap, onHold, onTick, onSave, onDrop, onStep, canUp, canDown, onLayout }: Props) {
+export function NoteRow({ block, time, showTime, editing, onTap, onHold, onTick, onEdit, onEditEnd, onDrop, onStep, canUp, canDown, onLayout }: Props) {
   const { p } = useTheme();
   const body = useTextStyle('body');
   const reduce = useReduceMotion();
@@ -104,9 +106,9 @@ export function NoteRow({ block, time, showTime, editing, onTap, onHold, onTick,
         'worklet';
         dy.value = e.translationY;
       })
-      .onEnd((e) => {
+      .onEnd((e, success) => {
         'worklet';
-        runOnJS(drop)(e.translationY);
+        if (success) runOnJS(drop)(e.translationY);
       })
       .onFinalize((_e, success) => {
         'worklet';
@@ -160,13 +162,16 @@ export function NoteRow({ block, time, showTime, editing, onTap, onHold, onTick,
         {editing ? (
           <TextInput
             value={text}
-            onChangeText={setText}
+            onChangeText={(t) => {
+              setText(t);
+              onEdit(t);
+            }}
             autoFocus
             multiline
             scrollEnabled={false}
             submitBehavior="blurAndSubmit"
             returnKeyType="done"
-            onBlur={() => onSave(text)}
+            onBlur={onEditEnd}
             placeholder={S.card.addNote}
             placeholderTextColor={p.inkFaint}
             accessibilityLabel={S.card.note.editLabel}
