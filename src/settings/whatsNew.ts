@@ -8,5 +8,7 @@ export const WHATS_NEW: { version: string; lines: string[] } = {
     'Tell Budge: tap the mic at the top of Home and say what you want — "put my work schedule into my work space for the next two weeks: Monday and Wednesday 9 to 5". Budge shows what it understood; Do it, and it’s done (one Undo).',
     'It also adds lists ("add milk and eggs to groceries"), makes Spaces, and pins, finishes, moves or opens a folder by name.',
     'A folder can now hold several times — a work rota — each listed in the folder, each removable on its own.',
+    'A folder opens as a card: swipe down to close. Tabs hold Urgency, Spaces, Schedule and Notes, and a habit/task button sits at the top right.',
+    'Notes are dated: tap one to see when, hold it to pin it, make it a subtask, edit or delete, and drag ≡ to put them in your own order. Urgency is now a folder’s only color.',
   ],
 };

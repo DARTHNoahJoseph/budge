@@ -24,42 +24,87 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-21
 
-- **Home: cards are folder buttons; the filter is "Urgency…".** Each card is drawn as a folder (tab on the top left) in
-  its urgency color, washed 12% behind the title; no urgency draws in the quiet gray. A habit or task shows its
-  symbol; the line under the title is the newest note's first line, else the time, else "No notes yet". The menu's
-  "Color…" is now "Urgency…" with Nudge … Judge; an old saved color that isn't one of the five means no filter.
-- **The folder card's Notes, in full.** "Add note" on top with a ☐ Subtask switch (Return adds it and keeps the box
-  ready; what you're typing survives closing the app). Pinned notes first under a pin heading, then the rest newest
-  first under day headers. Tap a note to see when it was written (tap again to hide); hold it for a small menu — Make
-  it a subtask / a note, Pin to top / Unpin, Edit, Delete (Undo brings it back), Cancel. Subtasks tick in place. Drag
-  the ≡ on a note's right to move it within its group; the first move switches to "Your order", with a Newest first
-  button to switch back. Old headings show as bold notes. VoiceOver reads each note's time, and Move up / Move down
-  on the ≡ reorder without dragging. Not on your phone yet.
-- **The folder card's Schedule has a calendar.** Under the times, ‹ title › moves a week or a month, with a Week | Month
-  switch. Days the folder occurs on are filled in its urgency color with a dot; today is outlined. Display only.
-- **The folder card (part 2 — the card itself).** Opening a folder (from Home, Today, Calendar, Search, Capture, Tell,
-  or on launch) now shows it as a card over the screen it came from: the screen dims and the card rises to 70% of the
-  screen; faint "SWIPE DOWN TO CLOSE" lettering floats above it. Swipe it down (from its top, or from the page when the
-  page is scrolled to the top) or tap outside it to close; no Close or Mark done buttons (done stays swipe-right and the
-  menu on Home). The title is large and editable in place; the habit/task button at the top right fans out Habit, Task
-  (and Clear) like the orb. Tabs down the left — Urgency, Spaces, Schedule, Notes — light up over about a second; Notes
-  is open to start; tap the open tab to close it and see the overview (each part's value, and Delete folder, which
-  needs a second tap within 3 s; Undo brings it back). Urgency: five chips, Judge first. Spaces: the folder's Spaces
-  and "+ Space". Schedule and Notes are simple for now (the calendar and the full Notes come next). The folder's icon
-  picker is gone (the habit/task icon replaces it). Tapping a folder on Home no longer zooms into a page. Not on your
-  phone yet.
+- **The folder card, Notes and one urgency** (spec `docs/superpowers/specs/2026-10-20-folder-page-and-notes.md`, plan
+  `docs/superpowers/plans/2026-10-20-folder-card-and-notes.md`; commits `4063ad2` Storage 7, `70627c1` sync, `24d4b37`
+  logic, `d0f21d7` import, `fd8a30a` + `56ff187` the card, `3f1897c` Schedule calendar, `58f3233` + `83a997c` Notes,
+  `8da0041` + `e905066` Home). Not on your phone yet.
+  - **What changed.** Tapping a folder (on Home, Today, Calendar, Search, Capture, Tell, or on launch) opens it as a
+    card over the screen it came from: the screen dims and the card rises to 70% of the screen, with faint "SWIPE DOWN
+    TO CLOSE" lettering above it. Swipe it down (from its top, or from the page when it is scrolled to the top) or tap
+    the dim area to close. The title is large and editable in place. Tabs down the left edge — Urgency, Spaces,
+    Schedule, Notes — light up over about a second; Notes is open to start; tap the open tab for the overview (each
+    part's value, "Save as template" and Delete folder, which needs a second tap within 3 s; Undo brings it back).
+  - **Habit / task.** A button at the card's top right fans out Habit, Task (and Clear) like the orb. Tap to open, or
+    press and slide onto a choice and let go. Every folder starts at "not set".
+  - **Notes.** "Add note" on top with a Subtask switch (Return adds it and keeps the box ready; what you're typing
+    survives closing the app). Notes are dated: pinned ones first under a pin heading, then the rest newest first under
+    day headers. Tap a note to see when it was written (tap again to hide); hold it for a small menu — Make it a
+    subtask / a note, Pin to top / Unpin, Edit, Delete (Undo brings it back), Cancel. Subtasks tick in place. Drag the
+    ≡ to move a note within its group; the first move switches to "Your order", with a Newest first button to go back.
+    Old headings show as bold notes. VoiceOver reads each note's time, and Move up / Move down on the ≡ reorder without
+    dragging.
+  - **Schedule** has a week/month calendar under the times: ‹ title › moves a week or a month, days the folder occurs
+    on are filled in its urgency color with a dot, today is outlined (display only).
+  - **Urgency is the only color.** Five chips, Judge first; tap the current one to clear it. A folder with a character
+    color and no urgency got that urgency on update, and other colors went (older exports get the same on import).
+    Home's menu "Color…" is now "Urgency…" (Nudge … Judge); an old saved color that isn't one of the five means no
+    filter.
+  - **Home's folder buttons.** Each card is drawn as a folder (tab on the top left) in its urgency color, washed 12%
+    behind the title; no urgency draws in quiet gray. A habit or task shows its symbol; the line under the title is
+    the newest note's first line, else the time, else "No notes yet".
+  - **Storage 7.** One-time database upgrade: notes get made/edited dates and a pin (notes from before stay undated);
+    folders get a kind (habit or task) and an own-order flag.
+  - **Supabase.** Migration `20261020000003_notes_and_kind.sql` (`notes_and_kind`) was applied to project `budge-2` on
+    2026-10-20 and the columns checked, so shared Spaces carry note dates and pins, a folder's kind and own-order flag
+    (a row from an older phone still applies, with defaults).
+  - **Left out on purpose.** "+ Add a time" inside a folder (no in-folder scheduling exists yet). The icon picker (the
+    habit/task icon replaces it), the slash menu, folds and the line tools are gone. The Completed / Close buttons are
+    gone: complete a folder by swiping right on Home (or its menu), close the card by swiping down.
+  - **Folders imported before this update don't have Habit/Task.** Re-import into a fresh install, or set it on each
+    folder with the button at the card's top right.
+  - **What to check on the phone.**
+    1. Tap a folder on Home: Home dims, the card rises to about 70% with a soft spring, "SWIPE DOWN TO CLOSE" fades in,
+       Notes is open with its tab lit.
+    2. Close the card by dragging down on the title or grab bar, by dragging down on the page at the top, by a fling,
+       and by tapping the dim area. A short drag springs back.
+    3. Scrolling a long Notes list never closes the card, and neither does dragging ≡; a page scrolled a little and
+       dragged back up to the top doesn't turn into a close.
+    4. Tap each tab and watch the ~1 s light-up (icon glows, tab joins the page, others dim with a shade, Urgency tab
+       in the urgency color with a dot). Tapping the lit tab shows the overview.
+    5. Habit/task button: tap to fan out and pick, tap outside to tuck in; press and slide onto a choice and let go;
+       the choices can be tapped where they sit over the page.
+    6. Urgency: tap Judge and the Urgency tab, its dot and Home's color change; tap Judge again to clear; Undo from a
+       shake.
+    7. Overview: Delete folder once ("Tap again to delete" and a light buzz), wait 3 s and it resets; twice closes the
+       card and Home shows "Deleted folder · Undo", which brings it back.
+    8. Title: edit in place; a very long title wraps uncut; a new folder (orb or "Add a folder here") opens with the
+       title focused and the keyboard up, and closing it empty removes it.
+    9. Spaces: "+ Space" opens the Spaces sheet over the card and the chips update.
+    10. Schedule: times, "For …", Remove (with Undo) and "Getting there" still work. Calendar: ‹ › move a week/month
+        (VoiceOver announces the title); Week/Month shows 1 vs 6 rows; scheduled days (weekly and once) show fill and
+        dot in the urgency color; today outlined; other-month days faded; Jan 31 → next month lands on Feb 28; a folder
+        with no urgency uses the accent color.
+    11. Open folders from Today, Calendar, Search, Capture and Tell, and relaunch with a folder open: each shows the
+        card over the right screen. Hold a folder on Home: the preview shows the card flat, and the menu still works.
+    12. Add note: type, Return, and the note appears at the top with the box still focused; with Subtask on it is added
+        as a subtask. Text typed but not added survives killing and relaunching the app.
+    13. Tap a note: its time shows (tap again hides; tapping another moves it). Hold ~0.5 s: haptic and menu — try each
+        option, and Undo after Delete. Edit saves as you type, and the time later shows " · edited". Ticking a subtask
+        works and doesn't open its time.
+    14. Drag ≡ in Pinned and in the rest: the row lifts with a shadow and follows the finger; dropping reorders and
+        switches to "Your order"; Newest first switches back; dragging ≡ downward with the page at the top neither
+        closes the card nor scrolls the page; check the dropped row doesn't flicker as it settles.
+    15. Home cards look like folders in all five urgencies and with none (gray), in light, dark and True black, with
+        legible text; habit/task symbol; pinned, selected outline, drag handle, swipe-right done, hold menu and preview;
+        a folder with only a schedule, and with nothing ("No notes yet"); Urgency… menu shows a check on the current
+        one and clears; long titles wrap and the outline resizes.
+    16. Reduce Motion: the card, tabs, fan and note lift/menu crossfade. VoiceOver: the dim area and grab bar read
+        "Close folder" and the escape gesture closes; tabs read "Notes: 4 notes"; notes read with their time; day,
+        Pinned and Your order are headings; ≡ offers Move up / Move down; "Note options" opens the menu; Delete asks
+        for confirmation. Large Dynamic Type stays legible.
+    17. Dark and True black: the scrim, tab shading, urgency chips and calendar contrast.
 
 ## 2026-10-20
-
-- **Sync carries the new columns.** Note dates and pins, and a folder's kind and own-order flag, now travel in shared
-  Spaces (a row from an older phone still applies, with defaults). The Supabase migration
-  `20261020000003_notes_and_kind.sql` is written but not yet applied to project `budge-2` — apply it before any build
-  that sends these.
-- **Storage 7 (folder card, part 1 — the data).** Notes are dated (made / edited; notes from before stay undated) and
-  can be pinned; a folder can be a habit or a task and can keep its notes in your own order. Urgency is now a folder's
-  only color: on update, a folder with a character color and no urgency gets that urgency, every urgency gets its
-  color, and other colors go (older exports get the same when imported). The folder page loses its color dots (the
-  Urgency picker sets the color); the new card comes in later steps. Not on your phone yet.
 
 - **Update published to your phone** (EAS Update, channel `preview`, update group
   `f0d8ce19-ce83-4a24-9d74-f6adebecbedc`, from commit `920a408`). Brings the installed preview build up to date:

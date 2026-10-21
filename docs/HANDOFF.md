@@ -1,6 +1,6 @@
 # Budge 2 — handoff
 
-Last updated: 2026-10-20. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+Last updated: 2026-10-21. Start a new session with: **"Read docs/HANDOFF.md and continue."**
 What changed lately, and what is waiting on the founder at the computer: **`docs/UPDATES.md`**.
 
 Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own, X, Facebook,
@@ -44,7 +44,7 @@ decide, AI only phrases); **nothing leaves the phone** until there is a backend 
 ## Right now — read this first (2026-10-12)
 
 **Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). **Import from Budge 1 is on
-branch `feat/import-budge1`, not merged yet** (phone check: `docs/PHONE-CHECK-BUDGE1.md`). 593 tests on that branch.
+branch `feat/import-budge1`, not merged yet** (phone check: `docs/PHONE-CHECK-BUDGE1.md`). 650 tests on that branch.
 What's new is **0.11.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
@@ -303,12 +303,16 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
   pruned to 3.
 - **Capture** understands dates, times, ranges, repeats and `@Space` as you type (`src/logic/capture/parse.ts`,
   17 tests), shows what it understood as chips, and offers Spaces after `@`.
-- **Home**: Spaces bar (All · each Space · +), Pinned then everything else by last touched, cards with color
-  edge / first line / schedule / spaces; tap zooms into the folder; hold → native preview + menu (Pin, Move,
+- **Home**: Spaces bar (All · each Space · +), Pinned then everything else by last touched, cards drawn as
+  folder buttons in the urgency color (newest note / time / "No notes yet"; habit/task symbol); tap opens the folder card; hold → native preview + menu (Pin, Move,
   Spaces…, Delete); Select for bulk Pin / Spaces / Delete (one undo); pull down → search (commands, Spaces,
   folders, text inside folders).
-- **Folder**: title, lines (text / heading / checklist, `/` menu, `# ` and `[] ` shortcuts, Return / Backspace),
-  Spaces, color, gravity (Nudge…Judge, never a score), schedule with Remove.
+- **Folder (card, 2026-10-21)**: opens as a 70% card over the screen it came from (route `app/folder/[id].tsx`,
+  `src/folder/Card.tsx`; swipe down or tap the dim area to close), tabs Urgency / Spaces / Schedule / Notes
+  (`TabRail`), habit/task fan (`KindFan`), editable title, overview with Delete folder (two taps). Notes are dated,
+  pinnable, can be subtasks, and can be put in your own order (`NotesPart`, `NoteRow`, `NoteMenu`); Schedule has a
+  week/month calendar. Urgency (Nudge…Judge, never a score) is the folder's only color. Storage version 7; Supabase
+  `notes_and_kind` migration applied. The icon picker, slash menu, folds and line tools are gone.
 - **Spaces sheet**; **reopens where you left off** (tab, open folder, Home scroll).
 - **The orb replaces the tab bar (founder, 2026-10-10)**: the native tab bar is hidden; the orb's home is
   bottom centre (`src/logic/orb/dock.ts`); tap → a glass bar slides out around it (Home · Today · orb ·
