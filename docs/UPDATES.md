@@ -27,8 +27,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 - **Fix: "SWIPE DOWN TO CLOSE" sits just above the folder card again** (founder: it wasn't where it should be). It was
   placed as a percentage inside the card, which didn't land above it on the phone; it's now placed in points from the
-  bottom of the screen (just above the card's top edge) and moves with the card when you swipe. Published to the phone
-  (see below).
+  bottom of the screen (just above the card's top edge) and moves with the card when you swipe (`5a6d41e`). Published to the phone 2026-10-21 (EAS Update group
+  `1047c851-4e4d-4802-b656-5478250646ca`).
 
 - **The folder card, Notes and one urgency** (spec `docs/superpowers/specs/2026-10-20-folder-page-and-notes.md`, plan
   `docs/superpowers/plans/2026-10-20-folder-card-and-notes.md`; commits `4063ad2` Storage 7, `70627c1` sync, `24d4b37`
