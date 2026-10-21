@@ -256,7 +256,6 @@ export const S = {
     isBudge2: 'This is a Budge 2 export — use Import a Budge 2 export instead. Nothing was changed.',
     newer: 'This export is from a newer Budge. Nothing was changed.',
     damaged: 'This Budge 1 export is damaged. Nothing was changed.',
-    logHeading: 'Log',
     dailyLogTitle: 'Budge 1 daily log',
     /** A new space whose name a shared space already has. */
     spaceFromBudge1: (name: string) => `${name} (Budge 1)`,

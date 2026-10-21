@@ -94,6 +94,7 @@ test('coalesced steps keep the first value a kv key had', () => {
 // ---- importBudge1 ----
 import { planBudge1, type Plan } from '../logic/budge1/plan';
 import type { B1Board } from '../logic/budge1/read';
+import { CHARACTER } from '../design/palette';
 import { syncHook } from '../sync/engine';
 
 const NOW = Date.parse('2026-10-20T12:00:00.000Z');
@@ -108,7 +109,7 @@ const planFor = (s: ReturnType<typeof createStore>, board: B1Board, shared: Read
 const smallBoard = (): B1Board => ({
   ideas: {
     i1: {
-      title: 'Run', color: '#ff0000', notes: 'a\n\nb', spaces: ['sp1'],
+      title: 'Run', color: 'judge', notes: 'a\n\nb', spaces: ['sp1'],
       createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-02-01T00:00:00.000Z',
       schedules: [{ id: 's1', recur: 'weekly', days: [1, 3], time: '07:00', endTime: '08:00' }],
     },
@@ -124,7 +125,7 @@ test('importBudge1 writes every row in one undo step and loads as domain objects
   assert.equal(s.importBudge1(p), true);
   const st = s.getState();
   assert.equal(st.folders['b1:i1'].title, 'Run');
-  assert.equal(st.folders['b1:i1'].color, '#ff0000');
+  assert.equal(st.folders['b1:i1'].color, CHARACTER.judge);
   assert.equal(st.folders['b1:i1'].createdAt, Date.parse('2026-01-01T00:00:00.000Z'));
   assert.equal(st.folders['b1:i1'].pinned, false);
   assert.deepEqual(

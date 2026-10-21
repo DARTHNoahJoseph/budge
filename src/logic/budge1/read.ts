@@ -4,7 +4,7 @@ import { S } from '../../strings';
 // field stays `unknown` and plan.ts narrows each one.
 export type B1Schedule = { id?: unknown; recur?: unknown; days?: unknown; date?: unknown; time?: unknown; endTime?: unknown };
 export type B1Idea = {
-  title?: unknown; notes?: unknown; color?: unknown; schedules?: unknown; dayLog?: unknown;
+  title?: unknown; kind?: unknown; notes?: unknown; color?: unknown; schedules?: unknown; dayLog?: unknown;
   completed?: unknown; completedAt?: unknown; createdAt?: unknown; updatedAt?: unknown; spaces?: unknown;
 };
 export type B1Board = {

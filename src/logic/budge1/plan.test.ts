@@ -34,37 +34,53 @@ const oneSchedule = (s: B1Schedule, today = '2026-10-20') => {
 };
 
 test('an idea becomes a folder with Budge 2 columns', () => {
-  const p = planBudge1(input(board({ i1: { title: 'Run', color: '#ff0000', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-02-01T00:00:00.000Z' } })));
+  const p = planBudge1(input(board({ i1: { title: 'Run', color: 'hudge', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-02-01T00:00:00.000Z' } })));
   assert.deepEqual(folder(p, 'b1:i1'), {
-    id: 'b1:i1', title: 'Run', color: '#ff0000', symbol: null, gravity: null, pinned: 0, pin_order: null,
+    id: 'b1:i1', title: 'Run', color: CHARACTER.hudge, symbol: null, gravity: 4, pinned: 0, pin_order: null,
     created_at: Date.parse('2026-01-01T00:00:00.000Z'), touched_at: Date.parse('2026-02-01T00:00:00.000Z'),
-    completed_at: null, deleted_at: null,
+    completed_at: null, deleted_at: null, kind: null, notes_custom: 0,
   });
   assert.equal(p.summary.folders, 1);
   assert.equal(p.summary.done, 0);
 });
 
-test('notes paragraphs become text blocks', () => {
-  const p = planBudge1(input(board({ i1: { notes: 'a\n\nb\n\n\nc' } })));
-  assert.deepEqual(blocksOf(p, 'b1:i1'), [
-    { id: 'b1:i1:n0', folder_id: 'b1:i1', kind: 'text', body: 'a', checked: 0, position: 1024 },
-    { id: 'b1:i1:n1', folder_id: 'b1:i1', kind: 'text', body: 'b', checked: 0, position: 2048 },
-    { id: 'b1:i1:n2', folder_id: 'b1:i1', kind: 'text', body: 'c', checked: 0, position: 3072 },
-  ]);
+test('kind habit or task goes to folders.kind; anything else is null', () => {
+  const p = planBudge1(input(board({ a: { kind: 'habit' }, b: { kind: 'task' }, c: { kind: null }, d: { kind: 'chore' }, e: { kind: 3 }, f: {} })));
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e', 'f'].map((k) => folder(p, `b1:${k}`)?.kind), ['habit', 'task', null, null, null, null]);
+  assert.ok(rowsOf(p, 'folders').every((f) => f.notes_custom === 0));
 });
 
-test('day log after notes, oldest first', () => {
-  const p = planBudge1(input(board({ i1: { notes: 'n', dayLog: [
+test('notes paragraphs become dated text notes (created_at = the idea’s createdAt)', () => {
+  const at = Date.parse('2026-01-01T00:00:00.000Z');
+  const p = planBudge1(input(board({ i1: { notes: 'a\n\nb\n\n\nc', createdAt: '2026-01-01T00:00:00.000Z' } })));
+  const b = (id: string, body: string, position: number) => ({ id, folder_id: 'b1:i1', kind: 'text', body, checked: 0, position, created_at: at, edited_at: null, pinned: 0 });
+  assert.deepEqual(blocksOf(p, 'b1:i1'), [b('b1:i1:n0', 'a', 1024), b('b1:i1:n1', 'b', 2048), b('b1:i1:n2', 'c', 3072)]);
+});
+
+test('a hex color with no character name is no color and no urgency', () => {
+  const p = planBudge1(input(board({ i1: { color: '#ff0000' }, i2: { color: 'judge' } })));
+  assert.equal(folder(p, 'b1:i1')?.color, null);
+  assert.equal(folder(p, 'b1:i1')?.gravity, null);
+  assert.equal(folder(p, 'b1:i2')?.color, CHARACTER.judge);
+});
+
+test('day log entries become notes after the notes, oldest first, dated, with no prefix or heading', () => {
+  const noon = (y: number, m: number, d: number) => new Date(y, m - 1, d, 12).getTime();
+  const p = planBudge1(input(board({ i1: { notes: 'n', createdAt: '2026-01-01T00:00:00.000Z', dayLog: [
     { date: '2026-10-03', text: 'x' },
     { date: '2025-01-02', text: 'y' },
     { date: '2026-10-03', text: '' },
   ] } })));
-  assert.deepEqual(blocksOf(p, 'b1:i1').map((b) => [b.id, b.kind, b.body, b.position]), [
-    ['b1:i1:n0', 'text', 'n', 1024],
-    ['b1:i1:lh', 'heading', S.budge1.logHeading, 2048],
-    ['b1:i1:l0', 'text', 'Jan 2, 2025 — y', 3072],
-    ['b1:i1:l1', 'text', 'Oct 3 — x', 4096],
+  assert.deepEqual(blocksOf(p, 'b1:i1').map((b) => [b.id, b.kind, b.body, b.position, b.created_at]), [
+    ['b1:i1:n0', 'text', 'n', 1024, Date.parse('2026-01-01T00:00:00.000Z')],
+    ['b1:i1:l0', 'text', 'y', 2048, noon(2025, 1, 2)],
+    ['b1:i1:l1', 'text', 'x', 3072, noon(2026, 10, 3)],
   ]);
+});
+
+test('a day-log entry with createdAt is dated by it', () => {
+  const p = planBudge1(input(board({ i1: { dayLog: [{ date: '2026-10-03', text: 'x', createdAt: '2026-10-03T08:15:00.000Z' }] } })));
+  assert.equal(blocksOf(p, 'b1:i1')[0].created_at, Date.parse('2026-10-03T08:15:00.000Z'));
 });
 
 test('day log entries on the same date keep createdAt order', () => {
@@ -72,7 +88,7 @@ test('day log entries on the same date keep createdAt order', () => {
     { date: '2026-10-03', text: 'later', createdAt: '2026-10-03T10:00:00Z' },
     { date: '2026-10-03', text: 'earlier', createdAt: '2026-10-03T09:00:00Z' },
   ] } })));
-  assert.deepEqual(blocksOf(p, 'b1:i1').map((b) => b.body), [S.budge1.logHeading, 'Oct 3 — earlier', 'Oct 3 — later']);
+  assert.deepEqual(blocksOf(p, 'b1:i1').map((b) => b.body), ['earlier', 'later']);
 });
 
 const sched = (r: Row) => ({ recur: r.recur, days: r.days, date: r.date, start: r.start_minute, duration: r.duration_minutes });
@@ -205,10 +221,13 @@ test('board daily log', () => {
   const p = planBudge1(input(board({}, { daylogs })));
   const f = folder(p, 'b1:daylogs');
   assert.equal(f?.title, S.budge1.dailyLogTitle);
+  const noon = (d: number) => new Date(2026, 9, d, 12).getTime();
   assert.deepEqual(blocksOf(p, 'b1:daylogs'), [
-    { id: 'b1:daylogs:2026-10-01', folder_id: 'b1:daylogs', kind: 'text', body: 'Oct 1 — one', checked: 0, position: 1024 },
-    { id: 'b1:daylogs:2026-10-02', folder_id: 'b1:daylogs', kind: 'text', body: 'Oct 2 — two', checked: 0, position: 2048 },
+    { id: 'b1:daylogs:2026-10-01', folder_id: 'b1:daylogs', kind: 'text', body: 'one', checked: 0, position: 1024, created_at: noon(1), edited_at: null, pinned: 0 },
+    { id: 'b1:daylogs:2026-10-02', folder_id: 'b1:daylogs', kind: 'text', body: 'two', checked: 0, position: 2048, created_at: noon(2), edited_at: null, pinned: 0 },
   ]);
+  assert.equal(f?.kind, null);
+  assert.equal(f?.notes_custom, 0);
   assert.deepEqual(rowsOf(p, 'folder_spaces'), []);
   assert.equal(p.summary.logDays, 2);
   assert.equal(p.summary.logFolder, true);
@@ -272,7 +291,7 @@ test('colors: Budge 1 stores a character name; it becomes that character’s col
   assert.equal(folder(p, 'b1:i1')?.color, CHARACTER.hudge);
   assert.equal(folder(p, 'b1:i2')?.color, CHARACTER.judge);
   assert.equal(folder(p, 'b1:i3')?.color, null, 'an unknown name is no color');
-  assert.equal(folder(p, 'b1:i4')?.color, '#ABCDEF', 'a hex color is kept');
+  assert.equal(folder(p, 'b1:i4')?.color, null, 'a hex color has no urgency, so no color');
   assert.equal(folder(p, 'b1:i5')?.color, null);
   assert.equal(rowsOf(p, 'spaces')[0].color, CHARACTER.mudge);
 });

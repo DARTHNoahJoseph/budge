@@ -9,6 +9,7 @@ import type { Row, Table } from '../../data/rows';
 import { CHARACTER } from '../../design/palette';
 import { S } from '../../strings';
 import { durationBetween, weekdayOf } from '../services/schedules';
+import { colorForGravity } from '../folder/urgency';
 import type { B1Board, B1Idea } from './read';
 
 export type PlanInput = {
@@ -31,7 +32,6 @@ export type Plan = { rows: { table: Table; row: Row }[]; imported: string[] /* t
 
 const DAYLOGS = 'daylogs';
 const STEP = 1024;
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -67,11 +67,8 @@ const daysIn = (y: number, mo: number) => new Date(Date.UTC(y, mo, 0)).getUTCDat
 const pad = (n: number) => String(n).padStart(2, '0');
 const key = (y: number, mo: number, d: number) => `${y}-${pad(mo)}-${pad(d)}`;
 
-/** 'Oct 3' this year, 'Oct 3, 2025' otherwise. Fixed English, so it doesn't depend on the phone's locale. */
-function label(date: [number, number, number], todayYear: number): string {
-  const [y, mo, d] = date;
-  return `${MONTHS[mo - 1]} ${d}${y === todayYear ? '' : `, ${y}`}`;
-}
+/** A day at 12:00 local — the time a note gets when Budge 1 only knew its date. */
+const noonOf = (date: [number, number, number]) => new Date(date[0], date[1] - 1, date[2], 12).getTime();
 
 /** 'HH:MM' → minutes after midnight, or null. */
 function minute(v: unknown): number | null {
@@ -186,12 +183,14 @@ export function planBudge1(input: PlanInput): Plan {
     const created = ms(idea.createdAt);
     const updated = ms(idea.updatedAt);
     const done = idea.completed === true;
+    const gravity = gravityOf(idea.color); // urgency is the only color: no character name → no color, no gravity
     rows.push({
       table: 'folders',
       row: {
-        id: fid, title, color: colorOf(idea.color), symbol: null, gravity: gravityOf(idea.color), pinned: 0, pin_order: null,
+        id: fid, title, color: colorForGravity(gravity), symbol: null, gravity, pinned: 0, pin_order: null,
         created_at: created ?? updated ?? now, touched_at: updated ?? created ?? now,
         completed_at: done ? (ms(idea.completedAt) ?? updated ?? now) : null, deleted_at: null,
+        kind: idea.kind === 'habit' || idea.kind === 'task' ? idea.kind : null, notes_custom: 0,
       },
     });
     summary.folders += 1;
@@ -199,22 +198,22 @@ export function planBudge1(input: PlanInput): Plan {
     added.push(ideaId);
 
     // Blocks: note paragraphs, then the day log.
-    const blocks: { id: string; kind: 'text' | 'heading'; body: string }[] = [];
+    const blocks: { id: string; body: string; createdAt: number }[] = [];
     const notes = str(idea.notes);
     if (notes) {
       notes.replace(/\r\n?/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
-        .forEach((body, k) => blocks.push({ id: `${fid}:n${k}`, kind: 'text', body }));
+        .forEach((body, k) => blocks.push({ id: `${fid}:n${k}`, body, createdAt: created ?? updated ?? now }));
     }
     const log = (Array.isArray(idea.dayLog) ? idea.dayLog : [])
       .filter(isObj)
       .map((e) => ({ date: ymd(e.date), text: str(e.text)?.trim() ?? '', createdAt: str(e.createdAt) ?? '' }))
       .filter((e): e is { date: [number, number, number]; text: string; createdAt: string } => !!e.date && !!e.text)
       .sort((a, b) => cmp(key(...a.date), key(...b.date)) || cmp(a.createdAt, b.createdAt));
-    if (log.length) {
-      blocks.push({ id: `${fid}:lh`, kind: 'heading', body: S.budge1.logHeading });
-      log.forEach((e, k) => blocks.push({ id: `${fid}:l${k}`, kind: 'text', body: `${label(e.date, today[0])} — ${e.text}` }));
-    }
-    blocks.forEach((b, i) => rows.push({ table: 'blocks', row: { id: b.id, folder_id: fid, kind: b.kind, body: b.body, checked: 0, position: pos(i) } }));
+    log.forEach((e, k) => blocks.push({ id: `${fid}:l${k}`, body: e.text, createdAt: ms(e.createdAt) ?? noonOf(e.date) }));
+    blocks.forEach((b, i) => rows.push({
+      table: 'blocks',
+      row: { id: b.id, folder_id: fid, kind: 'text', body: b.body, checked: 0, position: pos(i), created_at: b.createdAt, edited_at: null, pinned: 0 },
+    }));
 
     // Schedules.
     const ids = new Set<string>();
@@ -259,11 +258,11 @@ export function planBudge1(input: PlanInput): Plan {
     if (days.length) {
       rows.push({
         table: 'folders',
-        row: { id: LOG_FOLDER, title: S.budge1.dailyLogTitle, color: null, symbol: null, gravity: null, pinned: 0, pin_order: null, created_at: now, touched_at: now, completed_at: null, deleted_at: null },
+        row: { id: LOG_FOLDER, title: S.budge1.dailyLogTitle, color: null, symbol: null, gravity: null, pinned: 0, pin_order: null, created_at: now, touched_at: now, completed_at: null, deleted_at: null, kind: null, notes_custom: 0 },
       });
       days.forEach((e, i) => rows.push({
         table: 'blocks',
-        row: { id: `${LOG_FOLDER}:${key(...e.date)}`, folder_id: LOG_FOLDER, kind: 'text', body: `${label(e.date, today[0])} — ${e.text}`, checked: 0, position: pos(i) },
+        row: { id: `${LOG_FOLDER}:${key(...e.date)}`, folder_id: LOG_FOLDER, kind: 'text', body: e.text, checked: 0, position: pos(i), created_at: noonOf(e.date), edited_at: null, pinned: 0 },
       }));
       summary.logDays = days.length;
       summary.logFolder = true;
