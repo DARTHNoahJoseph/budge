@@ -65,8 +65,8 @@ test('6 — Budge 1 folders get the urgency their character color meant, once, a
   put('b1:chosen', '#C9453A', 2); // urgency someone set themselves stays
   put('b1:violet', '#8B5FD1', null); // not one of the five
   put('b1:daylogs', null, null);
-  put('mine', '#C9453A', null); // made in Budge 2: its color is only a color
-  migrate(db);
+  put('mine', '#C9453A', null); // made in Budge 2: its color is only a color (until Storage 7's one urgency)
+  db.exec(MIGRATIONS[5]);
   const g = Object.fromEntries(db.all<{ id: string; gravity: number | null }>('select id, gravity from folders').map((r) => [r.id, r.gravity]));
   assert.deepEqual(g, {
     'b1:nudge': 1, 'b1:mudge': 2, 'b1:budge': 3, 'b1:hudge': 4, 'b1:judge': 5,
@@ -77,4 +77,40 @@ test('6 — Budge 1 folders get the urgency their character color meant, once, a
 test('6 — its colors are the five characters’ colors, in urgency order', () => {
   const order = [CHARACTER.nudge, CHARACTER.mudge, CHARACTER.budge, CHARACTER.hudge, CHARACTER.judge];
   order.forEach((hex, i) => assert.ok(MIGRATIONS[5].includes(`WHEN '${hex.toUpperCase()}' THEN ${i + 1}`), hex));
+});
+
+test('storage 7: urgency and color become one', () => {
+  const db = openNodeSql(':memory:');
+  for (let v = 1; v <= 6; v++) db.exec(MIGRATIONS[v - 1]);
+  db.exec('PRAGMA user_version = 6');
+  const put = (id: string, color: string | null, gravity: number | null) =>
+    db.run('insert into folders (id, title, color, gravity, pinned, created_at, touched_at) values (?, ?, ?, ?, 0, 1, 1)', [id, id, color, gravity]);
+  put('mudge', '#3fae58', null); // a character color, no urgency → that urgency (and its color as written in CHARACTER)
+  put('hudge-violet', '#8B5FD1', 4); // an urgency → its character color
+  put('judge-none', null, 5);
+  put('violet', '#8B5FD1', null); // no urgency, not a character color → no color
+  put('plain', null, null);
+  db.run("insert into blocks (id, folder_id, kind, body, checked, position) values ('b', 'plain', 'text', 'x', 0, 1)");
+  migrate(db);
+  const rows = Object.fromEntries(
+    db.all<{ id: string; color: string | null; gravity: number | null; kind: string | null; notes_custom: number }>('select * from folders').map((r) => [r.id, r]),
+  );
+  const cg = (id: string) => [rows[id].color, rows[id].gravity];
+  assert.deepEqual(cg('mudge'), [CHARACTER.mudge, 2]);
+  assert.deepEqual(cg('hudge-violet'), [CHARACTER.hudge, 4]);
+  assert.deepEqual(cg('judge-none'), [CHARACTER.judge, 5]);
+  assert.deepEqual(cg('violet'), [null, null]);
+  assert.deepEqual(cg('plain'), [null, null]);
+  assert.equal(rows.plain.kind, null);
+  assert.equal(rows.plain.notes_custom, 0);
+  const b = db.get<{ created_at: number | null; edited_at: number | null; pinned: number }>("select * from blocks where id = 'b'")!;
+  assert.deepEqual([b.created_at, b.edited_at, b.pinned], [null, null, 0]);
+});
+
+test('storage 7 guard: its colors are the five characters’ colors, in urgency order', () => {
+  const order = [CHARACTER.nudge, CHARACTER.mudge, CHARACTER.budge, CHARACTER.hudge, CHARACTER.judge];
+  order.forEach((hex, i) => {
+    assert.ok(MIGRATIONS[6].includes(`WHEN '${hex.toUpperCase()}' THEN ${i + 1}`), hex);
+    assert.ok(MIGRATIONS[6].includes(`WHEN ${i + 1} THEN '${hex.toUpperCase()}'`), hex);
+  });
 });

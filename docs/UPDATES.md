@@ -24,6 +24,12 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-20
 
+- **Storage 7 (folder card, part 1 — the data).** Notes are dated (made / edited; notes from before stay undated) and
+  can be pinned; a folder can be a habit or a task and can keep its notes in your own order. Urgency is now a folder's
+  only color: on update, a folder with a character color and no urgency gets that urgency, every urgency gets its
+  color, and other colors go (older exports get the same when imported). The folder page loses its color dots (the
+  Urgency picker sets the color); the new card comes in later steps. Not on your phone yet.
+
 - **Update published to your phone** (EAS Update, channel `preview`, update group
   `f0d8ce19-ce83-4a24-9d74-f6adebecbedc`, from commit `920a408`). Brings the installed preview build up to date:
   Settings without the Done button, Home most urgent first, the Budge 1 urgency repair, Import from Budge 1 with

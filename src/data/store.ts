@@ -16,11 +16,12 @@
  * transaction) and the store opens read-only: everything readable, every
  * change refused.
  */
-import { LATEST, migrate, userVersion } from './schema';
+import { LATEST, ONE_URGENCY, migrate, userVersion } from './schema';
 import { newId } from './ids';
 import { TABLES, rowKey, type Row, type Snapshot, type Table } from './rows';
 import { LOCAL_KV, TRANSFER_TABLES, checkImport } from './transfer';
 import { between } from '../logic/board/order';
+import { colorForGravity, gravityForColor } from '../logic/folder/urgency';
 import { applyRecovery } from '../logic/services/brief';
 import type { ScheduleBlock } from '../logic/types';
 import type { Push, View as SyncView } from '../logic/sync/outgoing';
@@ -38,10 +39,27 @@ export interface Folder {
   createdAt: number;
   touchedAt: number;
   completedAt: number | null;
+  /** Habit or task; null: not set. */
+  kind: FolderKind;
+  /** Notes in the person's own order (by position) instead of newest first. */
+  notesCustom: boolean;
 }
 
+export type FolderKind = 'habit' | 'task' | null;
 export type BlockKind = 'text' | 'heading' | 'check';
-export interface Block { id: string; folderId: string; kind: BlockKind; body: string; checked: boolean; position: number }
+export interface Block {
+  id: string;
+  folderId: string;
+  kind: BlockKind;
+  body: string;
+  checked: boolean;
+  position: number;
+  /** When the note was made; null for notes from before Storage 7. */
+  createdAt: number | null;
+  /** When its text last changed; null if never. */
+  editedAt: number | null;
+  pinned: boolean;
+}
 export interface Space { id: string; name: string; color: string; position: number; symbol: string | null }
 export interface ScheduleRow {
   id: string;
@@ -73,7 +91,8 @@ export interface State {
   drafts: Record<string, string>;
 }
 
-export type FolderPatch = Partial<Pick<Folder, 'title' | 'color' | 'symbol' | 'gravity' | 'pinned' | 'completedAt'>>;
+/** Urgency (gravity and color) is set with setUrgency, the kind with setKind. */
+export type FolderPatch = Partial<Pick<Folder, 'title' | 'symbol' | 'pinned' | 'completedAt'>>;
 export type BlockPatch = Partial<Pick<Block, 'body' | 'kind' | 'checked'>>;
 
 export interface Tx {
@@ -108,7 +127,10 @@ export interface Store {
   /** How long ago (ms) the newest undoable action was, or null. */
   undoAge(): number | null;
   canUndo(): boolean;
-  /** Returns null when the write didn't hold. clearDraft clears that draft in the same write. */
+  /**
+   * Returns null when the write didn't hold. clearDraft clears that draft in the same write. A color (here and in
+   * createFolderWith) is read as the urgency it's the character color of, else ignored.
+   */
   createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
   /** A folder made with its lines already in it (a template, a Reminders list): one undo entry. Null if it would be blank. */
   createFolderWith(input: { title: string; symbol?: string | null; color?: string | null; spaceIds?: string[]; lines: { kind: BlockKind; body: string; checked?: boolean }[] }, label: string): Folder | null;
@@ -129,7 +151,23 @@ export interface Store {
   /** Pins a folder before a pinned one (null = last) — or, already pinned, moves it there. One undo entry. False if nothing changed. */
   pinAt(id: string, before: string | null): boolean;
   addBlock(folderId: string, kind: BlockKind, after?: string): Block | null;
+  /** A text change also dates the edit (typing coalesces, so it's one edit). */
   updateBlock(id: string, patch: BlockPatch): void;
+  /** A note (or a subtask) dated now: in the folder's own order it goes first after the pinned ones. One undo entry. */
+  addNote(folderId: string, body: string, opts?: { subtask?: boolean }): Block | null;
+  setNotePinned(id: string, pinned: boolean): boolean;
+  /** A subtask or a plain note (a note isn't ticked). */
+  setNoteKind(id: string, kind: 'text' | 'check'): boolean;
+  /**
+   * Moves a note before another in its group (pinned or not; null = the group's end). The folder switches to its own
+   * order, keeping the order the notes were shown in. One undo entry. False if it's in the other group or nothing moved.
+   */
+  moveNote(id: string, beforeId: string | null): boolean;
+  /** Back to newest first. */
+  setNotesNewestFirst(folderId: string): boolean;
+  /** Urgency 1–5 (Nudge … Judge) with its color, or null for neither. */
+  setUrgency(folderId: string, gravity: number | null): boolean;
+  setKind(folderId: string, kind: FolderKind): boolean;
   moveBlock(id: string, before: string | null): void;
   deleteBlock(id: string): boolean;
   createSpace(name: string, color: string): Space | null;
@@ -280,21 +318,49 @@ function toFolder(r: Row): Folder {
     id: String(r.id), title: String(r.title ?? ''), color: (r.color as string) ?? null, symbol: (r.symbol as string) ?? null,
     gravity: num(r.gravity), pinned: pinOrder !== null, pinOrder,
     createdAt: Number(r.created_at), touchedAt: Number(r.touched_at), completedAt: num(r.completed_at),
+    kind: r.kind === 'habit' || r.kind === 'task' ? r.kind : null, notesCustom: Number(r.notes_custom) === 1,
   };
 }
 function folderRow(f: Folder): Row {
   return {
     id: f.id, title: f.title, color: f.color, symbol: f.symbol, gravity: f.gravity, pinned: f.pinOrder === null ? 0 : 1,
     pin_order: f.pinOrder, created_at: f.createdAt, touched_at: f.touchedAt, completed_at: f.completedAt, deleted_at: null,
+    kind: f.kind, notes_custom: f.notesCustom ? 1 : 0,
   };
 }
 const toBlock = (r: Row): Block => ({
   id: String(r.id), folderId: String(r.folder_id), kind: r.kind as BlockKind, body: String(r.body ?? ''),
   checked: Number(r.checked) === 1, position: Number(r.position),
+  createdAt: num(r.created_at), editedAt: num(r.edited_at), pinned: Number(r.pinned) === 1,
 });
 const blockRow = (b: Block): Row => ({
   id: b.id, folder_id: b.folderId, kind: b.kind, body: b.body, checked: b.checked ? 1 : 0, position: b.position,
+  created_at: b.createdAt, edited_at: b.editedAt, pinned: b.pinned ? 1 : 0,
 });
+/** A new block's own fields (dated `at`). */
+const newBlock = (at: number, folderId: string, kind: BlockKind, body: string, position: number, checked = false): Block => ({
+  id: newId(at), folderId, kind, body, checked, position, createdAt: at, editedAt: null, pinned: false,
+});
+/** A new folder's fields; a character color becomes its urgency, any other color is dropped. */
+function newFolder(at: number, title: string, more: { symbol?: string | null; color?: string | null } = {}): Folder {
+  const gravity = gravityForColor(more.color ?? null);
+  return {
+    id: newId(at), title, color: colorForGravity(gravity), symbol: more.symbol ?? null, gravity,
+    pinned: false, pinOrder: null, createdAt: at, touchedAt: at, completedAt: null, kind: null, notesCustom: false,
+  };
+}
+
+/**
+ * A folder's notes as they're shown: pinned first, then the rest. In the folder's own order each group is by
+ * position; otherwise newest first, undated last (each by position).
+ */
+function notesShown(blocks: Block[], custom: boolean): Block[] {
+  const byPosition = (a: Block, b: Block) => a.position - b.position;
+  const newest = (a: Block, b: Block) =>
+    a.createdAt === b.createdAt ? byPosition(a, b) : a.createdAt === null ? 1 : b.createdAt === null ? -1 : b.createdAt - a.createdAt;
+  const order = custom ? byPosition : newest;
+  return [...blocks.filter((b) => b.pinned).sort(order), ...blocks.filter((b) => !b.pinned).sort(order)];
+}
 const toSpace = (r: Row): Space => ({ id: String(r.id), name: String(r.name), color: String(r.color), position: Number(r.position), symbol: r.symbol == null ? null : String(r.symbol) });
 const spaceRow = (s: Space): Row => ({ id: s.id, name: s.name, color: s.color, position: s.position, symbol: s.symbol });
 const toSchedule = (r: Row): ScheduleRow => ({
@@ -668,11 +734,7 @@ export function createStore(
     },
 
     createFolder(input = {}) {
-      const t = now();
-      const f: Folder = {
-        id: newId(t), title: input.title ?? '', color: input.color ?? null, symbol: null, gravity: null,
-        pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
-      };
+      const f = newFolder(now(), input.title ?? '', { color: input.color });
       const draft = input.clearDraft;
       const ok = store.mutate('Made a folder', (tx) => tx.put('folders', folderRow(f)), draft === undefined ? {} : clearing(draft));
       return ok ? f : null;
@@ -682,15 +744,12 @@ export function createStore(
       const title = input.title.trim();
       if (!title && !input.lines.length) return null;
       const t = now();
-      const f: Folder = {
-        id: newId(t), title, color: input.color ?? null, symbol: input.symbol ?? null, gravity: null,
-        pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
-      };
+      const f = newFolder(t, title, input);
       const ok = store.mutate(label, (tx) => {
         tx.put('folders', folderRow(f));
         for (const sid of input.spaceIds ?? []) if (state.spaces[sid]) tx.put('folder_spaces', { folder_id: f.id, space_id: sid });
         input.lines.forEach((l, i) =>
-          tx.put('blocks', blockRow({ id: newId(t), folderId: f.id, kind: l.kind, body: l.body, checked: !!l.checked, position: (i + 1) * 1024 })),
+          tx.put('blocks', blockRow(newBlock(t, f.id, l.kind, l.body, (i + 1) * 1024, !!l.checked))),
         );
       });
       return ok ? f : null;
@@ -698,10 +757,7 @@ export function createStore(
 
     captureFolder({ title, spaceIds, schedule, clearDraft }) {
       const t = now();
-      const f: Folder = {
-        id: newId(t), title, color: null, symbol: null, gravity: null,
-        pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
-      };
+      const f = newFolder(t, title);
       const ok = store.mutate(
         'Caught a thought',
         (tx) => {
@@ -813,7 +869,7 @@ export function createStore(
       const list = blocksOf(folderId);
       const i = after === undefined ? list.length : list.findIndex((b) => b.id === after) + 1;
       const position = between(list[i - 1]?.position ?? null, list[i]?.position ?? null);
-      const b: Block = { id: newId(now()), folderId, kind, body: '', checked: false, position };
+      const b = newBlock(now(), folderId, kind, '', position);
       return store.mutate('Added a line', (tx) => {
         tx.put('blocks', blockRow(b));
         touch(tx, folderId);
@@ -825,10 +881,11 @@ export function createStore(
       const cur = state.blocks[id];
       if (!cur) return;
       const textOnly = Object.keys(patch).every((k) => k === 'body');
+      const edited = patch.body !== undefined && patch.body !== cur.body;
       store.mutate(
         'Edited a line',
         (tx) => {
-          tx.put('blocks', blockRow({ ...cur, ...patch }));
+          tx.put('blocks', blockRow({ ...cur, ...patch, ...(edited ? { editedAt: now() } : {}) }));
           touch(tx, cur.folderId);
         },
         textOnly ? { coalesce: `block:${id}` } : {},
@@ -849,6 +906,74 @@ export function createStore(
         tx.remove('blocks', { id });
         touch(tx, cur.folderId);
       });
+    },
+
+    addNote(folderId, body, o = {}) {
+      const f = state.folders[folderId];
+      if (!f) return null;
+      const list = blocksOf(folderId);
+      // Position only orders the folder's own order: there, first after the pinned notes.
+      const first = f.notesCustom ? notesShown(list, true).find((b) => !b.pinned) : undefined;
+      const i = first ? list.indexOf(first) : list.length;
+      const b = newBlock(now(), folderId, o.subtask ? 'check' : 'text', body, between(list[i - 1]?.position ?? null, list[i]?.position ?? null));
+      return store.mutate(o.subtask ? 'Added a subtask' : 'Added a note', (tx) => {
+        tx.put('blocks', blockRow(b));
+        touch(tx, folderId);
+      })
+        ? b
+        : null;
+    },
+    setNotePinned(id, pinned) {
+      const cur = state.blocks[id];
+      if (!cur || cur.pinned === pinned) return false;
+      return store.mutate(pinned ? 'Pinned a note' : 'Unpinned a note', (tx) => tx.put('blocks', blockRow({ ...cur, pinned })));
+    },
+    setNoteKind(id, kind) {
+      const cur = state.blocks[id];
+      if (!cur || cur.kind === kind) return false;
+      return store.mutate(kind === 'check' ? 'Made it a subtask' : 'Made it a note', (tx) =>
+        tx.put('blocks', blockRow({ ...cur, kind, checked: kind === 'check' && cur.checked })),
+      );
+    },
+    moveNote(id, beforeId) {
+      const cur = state.blocks[id];
+      const f = cur && state.folders[cur.folderId];
+      if (!cur || !f || beforeId === id) return false;
+      const shown = notesShown(blocksOf(f.id), f.notesCustom);
+      const group = shown.filter((b) => b.pinned === cur.pinned && b.id !== id);
+      const i = beforeId === null ? group.length : group.findIndex((b) => b.id === beforeId);
+      if (i < 0) return false;
+      group.splice(i, 0, cur);
+      const order = cur.pinned ? [...group, ...shown.filter((b) => !b.pinned)] : [...shown.filter((b) => b.pinned), ...group];
+      if (f.notesCustom && order.every((b, k) => b === shown[k])) return false;
+      // Every note gets its place as shown, so leaving newest first keeps what the person saw.
+      return store.mutate('Moved a note', (tx) => {
+        order.forEach((b, k) => {
+          const position = (k + 1) * 1024;
+          if (b.position !== position) tx.put('blocks', blockRow({ ...b, position }));
+        });
+        if (!f.notesCustom) tx.put('folders', folderRow({ ...f, notesCustom: true }));
+      });
+    },
+    setNotesNewestFirst(folderId) {
+      const f = state.folders[folderId];
+      if (!f || !f.notesCustom) return false;
+      return store.mutate('Newest first', (tx) => tx.put('folders', folderRow({ ...f, notesCustom: false })));
+    },
+    setUrgency(folderId, gravity) {
+      const f = state.folders[folderId];
+      const color = colorForGravity(gravity);
+      if (!f || (gravity !== null && color === null) || (f.gravity === gravity && f.color === color)) return false;
+      return store.mutate(gravity === null ? 'Cleared urgency' : 'Set urgency', (tx) =>
+        tx.put('folders', folderRow({ ...f, gravity, color, touchedAt: now() })),
+      );
+    },
+    setKind(folderId, kind) {
+      const f = state.folders[folderId];
+      if (!f || f.kind === kind || (kind !== null && kind !== 'habit' && kind !== 'task')) return false;
+      return store.mutate(kind === null ? 'Cleared habit or task' : kind === 'habit' ? 'Made it a habit' : 'Made it a task', (tx) =>
+        tx.put('folders', folderRow({ ...f, kind, touchedAt: now() })),
+      );
     },
 
     createSpace(name, color) {
@@ -982,10 +1107,7 @@ export function createStore(
           ? { id: newId(t), name: plan.space.name.trim(), color: plan.space.color, position: between(Object.values(state.spaces).reduce<number | null>((m, x) => (m === null || x.position > m ? x.position : m), null), null), symbol: null }
           : null;
       const spaceId = inSpace?.id ?? newSpace?.id ?? null;
-      const folder: Folder = existing ?? {
-        id: newId(t), title, color: null, symbol: null, gravity: null,
-        pinned: false, pinOrder: null, createdAt: t, touchedAt: t, completedAt: null,
-      };
+      const folder: Folder = existing ?? newFolder(t, title);
       const travel = Object.values(state.schedules).find((x) => x.folderId === folder.id);
       // Never a time the folder already has (saying a rota again), nor the same one twice in one plan.
       const sig = (x: { recur: string; date: string | null; days: number[]; startMinute: number | null; durationMinutes: number | null }) =>
@@ -1011,7 +1133,7 @@ export function createStore(
           }));
         for (const l of plan.lines) {
           pos += 1024;
-          tx.put('blocks', blockRow({ id: newId(t), folderId: folder.id, kind: l.kind, body: l.body, checked: false, position: pos }));
+          tx.put('blocks', blockRow(newBlock(t, folder.id, l.kind, l.body, pos)));
         }
         if (existing) touch(tx, folder.id);
       });
@@ -1129,6 +1251,8 @@ export function createStore(
               db.run(`insert into ${n} (${cols.map((c) => `"${c}"`).join(', ')}) values (${cols.map(() => '?').join(', ')})`, cols.map((c) => r[c] as SqlValue));
             }
           }
+          // An export from before Storage 7 gets its one-urgency update, as the phone it came from would have.
+          if ((file as { version: number }).version < 7) db.exec(ONE_URGENCY);
           if (linked) db.run("insert into kv (key, value) values ('sync.v1', ?)", [restartCursor(linked)]);
         });
       } catch {

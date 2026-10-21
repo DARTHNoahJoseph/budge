@@ -21,7 +21,7 @@ import { localDateKey } from '../../src/logic/services/time';
 import { BlockRow } from '../../src/folder/BlockRow';
 import { SlashMenu } from '../../src/folder/SlashMenu';
 import { Tip, toast } from '../../src/ui';
-import { Chip, ColorDots, Empty, GravityPicker, Pressable, Screen, Text, ToastHost, undoToast, useTextStyle, useTheme } from '../../src/ui';
+import { Chip, Empty, GravityPicker, Pressable, Screen, Text, ToastHost, undoToast, useTextStyle, useTheme } from '../../src/ui';
 import { haptic } from '../../src/design/haptics';
 import { FONTS, TYPE } from '../../src/design/type';
 import { RADIUS, SPACE } from '../../src/design/space';
@@ -399,11 +399,8 @@ export default function FolderScreen() {
           })}
         </View>
 
-        <Label>{S.color}</Label>
-        <ColorDots value={folder.color} onChange={(c) => store.updateFolder(id, { color: c })} />
-
         <Label>{S.gravityTitle}</Label>
-        <GravityPicker value={folder.gravity} onChange={(g) => store.updateFolder(id, { gravity: g })} />
+        <GravityPicker value={folder.gravity} onChange={(g) => store.setUrgency(id, g)} />
 
         {blocks.some((b) => b.body.trim()) ? (
           <Pressable

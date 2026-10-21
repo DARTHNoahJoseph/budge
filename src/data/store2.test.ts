@@ -216,7 +216,7 @@ test('pinning several folders is one undo entry', () => {
 test('discarding a blank folder leaves no undo entry', () => {
   const s = createStore(openNodeSql(':memory:'));
   const kept = s.createFolder({ title: 'kept' })!;
-  s.updateFolder(kept.id, { color: '#C9962E' });
+  s.updateFolder(kept.id, { symbol: 'star' });
   const blank = s.createFolder()!;
   s.discardFolder(blank.id);
   assert.equal(s.getState().folders[blank.id], undefined);
@@ -242,7 +242,7 @@ test('a toast undoes only the action it announced', () => {
 test('discarding a folder that had lines leaves nothing undo can bring back', () => {
   const s = createStore(openNodeSql(':memory:'));
   const keep = s.createFolder({ title: 'keep' })!;
-  s.updateFolder(keep.id, { color: '#C9962E' });
+  s.updateFolder(keep.id, { symbol: 'star' });
   const f = s.createFolder()!;
   const b = s.addBlock(f.id, 'text')!;
   s.updateBlock(b.id, { body: 'x' });

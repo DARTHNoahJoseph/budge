@@ -84,7 +84,36 @@ export const MIGRATIONS: readonly string[] = [
     WHEN '#C9962E' THEN 1 WHEN '#3FAE58' THEN 2 WHEN '#1E8F76' THEN 3 WHEN '#1FA6C9' THEN 4 WHEN '#C9453A' THEN 5 END
   WHERE id LIKE 'b1:%' AND gravity IS NULL AND upper(color) IN ('#C9962E', '#3FAE58', '#1E8F76', '#1FA6C9', '#C9453A');
   `,
+  // 7 — The folder card. Notes are dated (existing ones stay undated) and can be pinned; a folder is a habit or a task
+  // and can keep its notes in the person's own order. Then one urgency: urgency is a folder's only color. Only adds
+  // columns, so older exports still import (they get ONE_URGENCY too).
+  `
+  ALTER TABLE blocks ADD COLUMN created_at INTEGER;
+  ALTER TABLE blocks ADD COLUMN edited_at INTEGER;
+  ALTER TABLE blocks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE folders ADD COLUMN kind TEXT;
+  ALTER TABLE folders ADD COLUMN notes_custom INTEGER NOT NULL DEFAULT 0;
+  ${oneUrgency()}
+  `,
 ];
+
+/**
+ * Urgency is a folder's only color (CHARACTER in src/design/palette.ts, Nudge 1 … Judge 5): a folder with no urgency
+ * and a character color gets that urgency; every folder with an urgency gets its color; any other color goes.
+ */
+function oneUrgency(): string {
+  return `
+  UPDATE folders SET gravity = CASE upper(color)
+    WHEN '#C9962E' THEN 1 WHEN '#3FAE58' THEN 2 WHEN '#1E8F76' THEN 3 WHEN '#1FA6C9' THEN 4 WHEN '#C9453A' THEN 5 END
+  WHERE gravity IS NULL AND upper(color) IN ('#C9962E', '#3FAE58', '#1E8F76', '#1FA6C9', '#C9453A');
+  UPDATE folders SET color = CASE gravity
+    WHEN 1 THEN '#C9962E' WHEN 2 THEN '#3FAE58' WHEN 3 THEN '#1E8F76' WHEN 4 THEN '#1FA6C9' WHEN 5 THEN '#C9453A' END
+  WHERE gravity IS NOT NULL;
+  UPDATE folders SET color = NULL WHERE gravity IS NULL AND color IS NOT NULL;
+  `;
+}
+/** Storage 7's one-urgency update on its own (an import of an older export runs it on what it read in). */
+export const ONE_URGENCY = oneUrgency();
 
 export const LATEST = MIGRATIONS.length;
 
