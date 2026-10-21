@@ -171,7 +171,10 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
   const cardStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }], opacity: fade.value }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: interpolate(y.value, [0, cardH], [1, 0], Extrapolation.CLAMP) * fade.value }));
   // The lettering arrives with the card: it shows once the card is nearly in place, and leaves as it's pulled down.
-  const letteringStyle = useAnimatedStyle(() => ({ opacity: 0.42 * interpolate(y.value, [0, 60], [1, 0], Extrapolation.CLAMP) * fade.value }));
+  const letteringStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: y.value }],
+    opacity: 0.42 * interpolate(y.value, [0, 60], [1, 0], Extrapolation.CLAMP) * fade.value,
+  }));
 
   const grab = (
     <View
@@ -212,20 +215,6 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
             cardStyle,
           ]}
         >
-          <Animated.View
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            style={[{ position: 'absolute', left: 0, right: 0, bottom: '100%', marginBottom: 10, alignItems: 'center' }, letteringStyle]}
-          >
-            <Text
-              maxFontSizeMultiplier={1.2}
-              numberOfLines={1}
-              style={{ fontFamily: FONTS.uiMedium, fontSize: 13, lineHeight: 15, letterSpacing: 2, color: p.ink }}
-            >
-              {S.card.swipeToClose.toUpperCase()}
-            </Text>
-          </Animated.View>
           <GestureDetector gesture={topPan}>
             <View style={{ zIndex: 10 }}>
               {grab}
@@ -234,6 +223,22 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
           </GestureDetector>
           {/* Room for the home indicator is the page's own (CardPage pads its content). */}
           <View style={{ flex: 1 }}>{children}</View>
+        </Animated.View>
+        {/* "SWIPE DOWN TO CLOSE", just above the card's top edge. Placed in points from the screen's bottom (the card's top
+            is cardH up), not as a percentage inside the card, which didn't land there on the phone; it moves with the card. */}
+        <Animated.View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[{ position: 'absolute', left: 0, right: 0, bottom: cardH + 10, alignItems: 'center' }, letteringStyle]}
+        >
+          <Text
+            maxFontSizeMultiplier={1.2}
+            numberOfLines={1}
+            style={{ fontFamily: FONTS.uiMedium, fontSize: 13, lineHeight: 15, letterSpacing: 2, color: p.ink }}
+          >
+            {S.card.swipeToClose.toUpperCase()}
+          </Text>
         </Animated.View>
       </View>
     </Ctx.Provider>
