@@ -1,6 +1,6 @@
 /**
  * Schedule: the folder's times as they were on the old folder page — each time ahead, who it's for (shared Spaces),
- * Remove, and the travel time ("Getting there"). Task 6 adds the calendar under them.
+ * Remove, and the travel time ("Getting there"). The calendar sits under them.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, InputAccessoryView, Keyboard, TextInput, View } from 'react-native';
@@ -14,6 +14,8 @@ import { FONTS, TYPE } from '../design/type';
 import { SPACE } from '../design/space';
 import { Pressable, Text, undoToast, useTheme } from '../ui';
 import { PartHeading } from './PartHeading';
+import { CalendarStrip } from './CalendarStrip';
+import { colorForGravity } from '../logic/folder/urgency';
 import { S } from '../strings';
 
 /** Minutes to get there: a number pad with a Done bar; saves on Done, on leaving the field, and if the card closes mid-edit. */
@@ -64,6 +66,7 @@ export function SchedulePart({ folderId }: { folderId: string }) {
   const times = useMemo(() => upcomingSchedules(allSchedules, localDateKey()), [allSchedules]);
   // The travel field follows the first timed time still ahead (else any timed one).
   const schedule = times.find((x) => x.startMinute !== null) ?? allSchedules.find((x) => x.startMinute !== null) ?? allSchedules[0] ?? null;
+  const gravity = useStoreState((s) => s.folders[id]?.gravity ?? null);
   const [allTimes, setAllTimes] = useState(false);
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
   // Shared Spaces: the Space this folder is shared in (its home), who's in it, and who's me — for "For …".
@@ -124,6 +127,7 @@ export function SchedulePart({ folderId }: { folderId: string }) {
           <Text variant="footnote" color="inkFaint">{S.travelHelp}</Text>
         </View>
       ) : null}
+      <CalendarStrip schedules={allSchedules} color={colorForGravity(gravity)} />
     </View>
   );
 }

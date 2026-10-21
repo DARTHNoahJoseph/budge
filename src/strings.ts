@@ -120,6 +120,17 @@ export const S = {
     gone: "This folder isn't here anymore",
     goneBody: 'It may have been deleted. Undo on Home can bring it back.',
     addNote: 'Add note',
+    /** The schedule's calendar. */
+    cal: {
+      week: 'Week',
+      month: 'Month',
+      previous: (view: 'week' | 'month') => `Previous ${view}`,
+      next: (view: 'week' | 'month') => `Next ${view}`,
+      view: 'Calendar view',
+      weekdays: ['S', 'M', 'T', 'W', 'T', 'F', 'S'],
+      dayOn: (date: string) => `${date}, scheduled`,
+      dayToday: (date: string) => `${date}, today`,
+    },
   },
   deletedFolder: 'Deleted folder',
   deletedFolders: (n: number) => (n === 1 ? 'Deleted folder' : `Deleted ${n} folders`),

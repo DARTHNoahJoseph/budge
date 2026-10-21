@@ -24,6 +24,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-21
 
+- **The folder card's Schedule has a calendar.** Under the times, ‹ title › moves a week or a month, with a Week | Month
+  switch. Days the folder occurs on are filled in its urgency color with a dot; today is outlined. Display only.
 - **The folder card (part 2 — the card itself).** Opening a folder (from Home, Today, Calendar, Search, Capture, Tell,
   or on launch) now shows it as a card over the screen it came from: the screen dims and the card rises to 70% of the
   screen; faint "SWIPE DOWN TO CLOSE" lettering floats above it. Swipe it down (from its top, or from the page when the
