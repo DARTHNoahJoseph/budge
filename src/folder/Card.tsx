@@ -1,0 +1,264 @@
+/**
+ * The folder card: the screen it came from dims (scrim) and the card rises from the bottom to 70% of the screen
+ * (SPRINGS.calm; Reduce Motion: a crossfade). "SWIPE DOWN TO CLOSE" floats just above its top edge.
+ *
+ * Closing: swipe the card down — from its top (grab bar and title row), or from the page while the page is scrolled to
+ * the top — past ≈ 90 pt or with a downward fling; else it springs back. Or tap the scrim. VoiceOver: the scrim is a
+ * "Close folder" button, the grab bar is one too, and the escape gesture closes it. Scrolling the page (or dragging
+ * anything inside it, which claims its own gesture) never closes it.
+ *
+ * The card is drawn here, not by the navigator: the route is a transparent modal with no animation of its own.
+ */
+import { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode } from 'react';
+import { Pressable as RNPressable, StyleSheet, View, useWindowDimensions, type ScrollViewProps } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  Extrapolation, interpolate, runOnJS, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue,
+  withSpring, withTiming, type SharedValue,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CROSSFADE_MS, SPRINGS } from '../design/motion';
+import { FONTS } from '../design/type';
+import { RADIUS, SPACE } from '../design/space';
+import { Text, useTheme } from '../ui';
+import { S } from '../strings';
+
+/** The card's share of the screen's height. */
+export const CARD_HEIGHT = 0.7;
+/** Past this far down, letting go closes the card. */
+const CLOSE_AT = 90;
+/** A downward fling this fast (pt/s) closes it from anywhere. */
+const FLING = 800;
+/** The card runs this far below the screen, so the calm spring's small overshoot never shows a gap at the bottom. */
+const BELOW = 80;
+/** The scrim (the mockup's): ink at 28% on light, black at 50% on dark. */
+const SCRIM = { light: 'rgba(12,32,28,0.28)', dark: 'rgba(0,0,0,0.5)' } as const;
+
+export type CardHandle = { close: () => void };
+
+type CardCtx = { close: () => void; scrollY: SharedValue<number>; pagePan: ReturnType<typeof Gesture.Pan> | null };
+const Ctx = createContext<CardCtx | null>(null);
+
+/** The card's close (animates out, then the route goes back), for anything inside it. */
+export function useCard(): CardCtx {
+  const c = useContext(Ctx);
+  if (!c) throw new Error('useCard outside <Card>');
+  return c;
+}
+
+type Props = {
+  /** Called once the card has gone (the route goes back here). */
+  onClosed: () => void;
+  /** The title row: under the grab bar; swiping down on it closes the card. */
+  top: ReactNode;
+  /** The rail and the page. */
+  children: ReactNode;
+  /** Shown in Home's hold preview: just the card, filling the preview, no scrim, no motion. */
+  preview?: boolean;
+};
+
+export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top, children, preview = false }, ref) {
+  const { p, name } = useTheme();
+  const { height } = useWindowDimensions();
+  const cardH = Math.round(height * CARD_HEIGHT);
+  const OFF = cardH + BELOW + 40; // fully below the screen, shadow and lettering included
+  // Reanimated's reading of Reduce Motion is there on the first frame (the arrival can't wait for an async answer).
+  const reduce = useReducedMotion();
+
+  /** How far the card sits below its resting place. */
+  const y = useSharedValue(preview ? 0 : reduce ? 0 : OFF);
+  /** Reduce Motion: the card and scrim crossfade instead of moving. */
+  const fade = useSharedValue(preview || !reduce ? 1 : 0);
+  const closing = useSharedValue(false);
+  const scrollY = useSharedValue(0);
+  const atTop = useSharedValue(false);
+
+  useEffect(() => {
+    if (preview) return;
+    if (reduce) fade.value = withTiming(1, { duration: CROSSFADE_MS });
+    else y.value = withSpring(0, { ...SPRINGS.calm });
+    // Arrives once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const gone = useRef(false);
+  const finish = useCallback(() => {
+    if (gone.current) return;
+    gone.current = true;
+    onClosed();
+  }, [onClosed]);
+  // Gone as soon as it's off screen (or faded out): no waiting for the spring to settle to the last decimal.
+  useAnimatedReaction(
+    () => closing.value && (y.value >= OFF - 2 || fade.value <= 0.02),
+    (now, was) => {
+      if (now && !was) runOnJS(finish)();
+    },
+  );
+
+  const dismiss = (vy: number) => {
+    'worklet';
+    if (closing.value) return;
+    closing.value = true;
+    if (reduce) fade.value = withTiming(0, { duration: CROSSFADE_MS });
+    else y.value = withSpring(OFF, { ...SPRINGS.snappy, velocity: Math.max(vy, 0) });
+  };
+  const settle = (vy: number) => {
+    'worklet';
+    y.value = withSpring(0, { ...SPRINGS.snappy, velocity: vy });
+  };
+  const release = (dy: number, vy: number) => {
+    'worklet';
+    // Past the line (unless flung back up), or flung down from anywhere.
+    if ((dy > CLOSE_AT && vy > -FLING) || vy > FLING) dismiss(vy);
+    else settle(vy);
+  };
+  const close = useCallback(() => dismiss(0), [reduce, OFF]); // eslint-disable-line react-hooks/exhaustive-deps
+  useImperativeHandle(ref, () => ({ close }), [close]);
+
+  // The top: the card follows the finger down (never up past its place).
+  const topPan = Gesture.Pan()
+    .enabled(!preview)
+    .activeOffsetY(8)
+    .failOffsetY(-8)
+    .onUpdate((e) => {
+      'worklet';
+      if (!closing.value) y.value = Math.max(0, e.translationY);
+    })
+    .onEnd((e) => {
+      'worklet';
+      if (!closing.value) release(e.translationY, e.velocityY);
+    });
+
+  // The page: only a downward drag that starts with the page at its top moves the card; any other drag is the scroll's.
+  const pagePan = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(!preview)
+        .activeOffsetY(10)
+        .failOffsetY(-6)
+        .failOffsetX([-24, 24])
+        .onStart(() => {
+          'worklet';
+          atTop.value = scrollY.value <= 0.5;
+        })
+        .onUpdate((e) => {
+          'worklet';
+          if (atTop.value && !closing.value) y.value = Math.max(0, e.translationY);
+        })
+        .onEnd((e) => {
+          'worklet';
+          if (atTop.value && !closing.value) release(e.translationY, e.velocityY);
+          atTop.value = false;
+        }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [preview, reduce, OFF],
+  );
+
+  const ctx = useMemo<CardCtx>(() => ({ close, scrollY, pagePan: preview ? null : pagePan }), [close, scrollY, pagePan, preview]);
+
+  const cardStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }], opacity: fade.value }));
+  const scrimStyle = useAnimatedStyle(() => ({ opacity: interpolate(y.value, [0, cardH], [1, 0], Extrapolation.CLAMP) * fade.value }));
+  // The lettering arrives with the card: it shows once the card is nearly in place, and leaves as it's pulled down.
+  const letteringStyle = useAnimatedStyle(() => ({ opacity: 0.42 * interpolate(y.value, [0, 60], [1, 0], Extrapolation.CLAMP) * fade.value }));
+
+  const grab = (
+    <View
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={S.closeFolder}
+      onAccessibilityTap={close}
+      style={{ alignSelf: 'center', paddingTop: SPACE.s, paddingBottom: 2, paddingHorizontal: SPACE.l }}
+    >
+      <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: p.inkFaint, opacity: 0.45 }} />
+    </View>
+  );
+
+  if (preview) {
+    return (
+      <Ctx.Provider value={ctx}>
+        <View style={{ flex: 1, backgroundColor: p.surface }}>
+          {top}
+          <View style={{ flex: 1 }}>{children}</View>
+        </View>
+      </Ctx.Provider>
+    );
+  }
+
+  return (
+    <Ctx.Provider value={ctx}>
+      <View style={StyleSheet.absoluteFill} onAccessibilityEscape={close} accessibilityViewIsModal>
+        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: name === 'light' ? SCRIM.light : SCRIM.dark }, scrimStyle]}>
+          <RNPressable accessibilityRole="button" accessibilityLabel={S.closeFolder} onPress={close} style={{ flex: 1 }} />
+        </Animated.View>
+        <Animated.View
+          style={[
+            {
+              position: 'absolute', left: 0, right: 0, bottom: -BELOW, height: cardH + BELOW, paddingBottom: BELOW,
+              backgroundColor: p.surface, borderTopLeftRadius: RADIUS.l, borderTopRightRadius: RADIUS.l,
+              shadowColor: '#000', shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.18, shadowRadius: 15,
+            },
+            cardStyle,
+          ]}
+        >
+          <Animated.View
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[{ position: 'absolute', left: 0, right: 0, bottom: '100%', marginBottom: 10, alignItems: 'center' }, letteringStyle]}
+          >
+            <Text
+              maxFontSizeMultiplier={1.2}
+              numberOfLines={1}
+              style={{ fontFamily: FONTS.uiMedium, fontSize: 13, lineHeight: 15, letterSpacing: 2, color: p.ink }}
+            >
+              {S.card.swipeToClose.toUpperCase()}
+            </Text>
+          </Animated.View>
+          <GestureDetector gesture={topPan}>
+            <View style={{ zIndex: 10 }}>
+              {grab}
+              {top}
+            </View>
+          </GestureDetector>
+          {/* Room for the home indicator is the page's own (CardPage pads its content). */}
+          <View style={{ flex: 1 }}>{children}</View>
+        </Animated.View>
+      </View>
+    </Ctx.Provider>
+  );
+});
+
+/**
+ * The card's page: one scroll. Wired to the card so a downward drag that starts at the top of the page closes the
+ * card; the page doesn't bounce (the card moves instead).
+ */
+export function CardPage({ children, contentContainerStyle, ...rest }: Omit<ScrollViewProps, 'onScroll'> & { children: ReactNode }) {
+  const { scrollY, pagePan } = useCard();
+  const insets = useSafeAreaInsets();
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollY.value = e.contentOffset.y;
+    },
+  });
+  const native = useMemo(() => Gesture.Native(), []);
+  // A new page starts at its top (a part switch remounts it).
+  useEffect(() => {
+    scrollY.value = 0;
+  }, [scrollY]);
+  const scroll = (
+    <Animated.ScrollView
+      bounces={false}
+      scrollEventThrottle={16}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets
+      onScroll={onScroll}
+      contentContainerStyle={[{ paddingBottom: insets.bottom + SPACE.xxl }, contentContainerStyle]}
+      {...rest}
+    >
+      {children}
+    </Animated.ScrollView>
+  );
+  if (!pagePan) return scroll;
+  return <GestureDetector gesture={Gesture.Simultaneous(pagePan, native)}>{scroll}</GestureDetector>;
+}

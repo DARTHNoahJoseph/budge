@@ -98,7 +98,11 @@ function Shell() {
           name="folder-spaces/[id]"
           options={{ presentation: 'formSheet', sheetAllowedDetents: [0.4, 0.8], sheetGrabberVisible: true, sheetCornerRadius: 22 }}
         />
-        <Stack.Screen name="folder/[id]" />
+        {/* The folder card draws its own scrim and rise over whatever screen it came from. */}
+        <Stack.Screen
+          name="folder/[id]"
+          options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } }}
+        />
         <Stack.Screen name="onboarding" options={{ presentation: 'fullScreenModal', gestureEnabled: false }} />
         <Stack.Screen name="whats-new" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 22 }} />
       </Stack>

@@ -22,6 +22,20 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-21
+
+- **The folder card (part 2 — the card itself).** Opening a folder (from Home, Today, Calendar, Search, Capture, Tell,
+  or on launch) now shows it as a card over the screen it came from: the screen dims and the card rises to 70% of the
+  screen; faint "SWIPE DOWN TO CLOSE" lettering floats above it. Swipe it down (from its top, or from the page when the
+  page is scrolled to the top) or tap outside it to close; no Close or Mark done buttons (done stays swipe-right and the
+  menu on Home). The title is large and editable in place; the habit/task button at the top right fans out Habit, Task
+  (and Clear) like the orb. Tabs down the left — Urgency, Spaces, Schedule, Notes — light up over about a second; Notes
+  is open to start; tap the open tab to close it and see the overview (each part's value, and Delete folder, which
+  needs a second tap within 3 s; Undo brings it back). Urgency: five chips, Judge first. Spaces: the folder's Spaces
+  and "+ Space". Schedule and Notes are simple for now (the calendar and the full Notes come next). The folder's icon
+  picker is gone (the habit/task icon replaces it). Tapping a folder on Home no longer zooms into a page. Not on your
+  phone yet.
+
 ## 2026-10-20
 
 - **Sync carries the new columns.** Note dates and pins, and a folder's kind and own-order flag, now travel in shared

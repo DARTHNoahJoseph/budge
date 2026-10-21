@@ -1,6 +1,6 @@
 /**
  * A folder on the board: color edge, title, first line, when it's scheduled,
- * its Spaces. Tap zooms into it; hold for a live preview and its menu (native).
+ * its Spaces. Tap opens it as a card over Home; hold for a live preview and its menu (native).
  * In select mode it's a plain toggle.
  */
 import { memo } from 'react';
@@ -119,7 +119,7 @@ export const FolderCard = memo(function FolderCard(props: CardProps) {
   }
   return (
     <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }} asChild>
-      <Link.Trigger withAppleZoom>
+      <Link.Trigger>
         <Pressable accessibilityLabel={label} accessibilityHint={S.a11y.openFolderHint}>
           <Body {...props} />
         </Pressable>
