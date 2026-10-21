@@ -13,7 +13,7 @@ import type { Folder, Space } from '../data/store';
 import { SPACE } from '../design/space';
 import { mixHex } from '../design/tint';
 import { folderPath } from '../logic/folder/shape';
-import { colorForGravity } from '../logic/folder/urgency';
+import { URGENCY, colorForGravity } from '../logic/folder/urgency';
 import { Pressable, Sym, Text, useTheme } from '../ui';
 import { justPinned } from '../logic/app/recent';
 import { S } from '../strings';
@@ -46,12 +46,15 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
   const showWhen = !!firstLine && !!when;
   return (
     <View
-      onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+      onLayout={(e) => {
+        const { width: w, height: h } = e.nativeEvent.layout;
+        setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+      }}
       style={{ paddingHorizontal: SPACE.l, paddingBottom: SPACE.m, paddingTop: SPACE.m + 10, gap: 2 }}
     >
       {size.w > 0 ? (
         <Svg width={size.w} height={size.h} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
-          <Path d={folderPath(size.w, size.h)} fill={fill} stroke={selected ? p.accentBright : edge} strokeWidth={selected ? 3 : 1.8} strokeLinejoin="round" />
+          <Path d={folderPath(size.w, size.h, selected ? 3 : 1.8)} fill={fill} stroke={selected ? p.accentBright : edge} strokeWidth={selected ? 3 : 1.8} strokeLinejoin="round" />
         </Svg>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
@@ -69,7 +72,7 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
           <Sym name={selected ? 'checkmark.circle.fill' : 'circle'} size={22} tintColor={selected ? p.accentBright : p.inkFaint} playOn={selected} />
         ) : null}
       </View>
-      <Text variant="subhead" color="inkSoft" numberOfLines={2}>{line}</Text>
+      <Text variant="subhead" color="inkSoft" numberOfLines={1}>{line}</Text>
       {showWhen || spaces.length ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s, marginTop: 2 }}>
           {showWhen ? <Text variant="footnote" color="accentBright">{when}</Text> : null}
@@ -122,7 +125,9 @@ function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActi
 /** Re-renders only when what it shows changes (handlers close over the same folder). */
 export const FolderCard = memo(function FolderCard(props: CardProps) {
   const { folder, selectMode, onToggle, actions } = props;
-  const label = [folder.title || S.untitled, props.when, props.firstLine].filter(Boolean).join(', ');
+  const urgency = URGENCY.find((u) => u.gravity === folder.gravity)?.key;
+  const kind = folder.kind === 'habit' ? S.habitFolder : folder.kind === 'task' ? S.taskFolder : null;
+  const label = [folder.title || S.untitled, urgency ? urgency[0].toUpperCase() + urgency.slice(1) : null, kind, props.when, props.firstLine].filter(Boolean).join(', ');
   if (selectMode) {
     const toggle = (
       <Pressable accessibilityLabel={label} accessibilityState={{ selected: props.selected }} haptic="select" onPress={onToggle} style={props.onDrag ? { flex: 1 } : undefined}>
