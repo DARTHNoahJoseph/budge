@@ -8,22 +8,26 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
-1. **Finish the preview build with automatic updates.** Terminal tab "budge 2 build with updates" is waiting at
-   "Do you want to log in to your Apple account?" → **Y**, sign in, 2FA, accept the defaults (reuse the certificate,
-   keep your iPhone selected). If the tab is gone, run in `~/Documents/budge-2`:
-   `EXPO_NO_KEYCHAIN=1 eas build --profile preview --platform ios`
-2. **Install it** from the link/QR the build prints (about 10–20 min). It replaces the earlier preview build.
-3. **Bring your board in once** on that build: Settings → Your data → Import from Budge 1 → your
+1. **Install the preview build with automatic updates** (built 2026-10-20), if you haven't:
+   https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/7b5962e6-2473-449d-afe4-56772c9cb6fe — open on the
+   iPhone, Install. It replaces the earlier preview build. Open it twice: the first open downloads the latest update
+   (published 2026-10-20), the second runs it.
+2. **Bring your board in once** on that build: Settings → Your data → Import from Budge 1 → your
    `budge-board-2026-10-20.json` (or Import a Budge 2 export → the converted `budge-2-from-budge-1-2026-10-20.json`).
-4. **Decide on the branch.** All of today's work is on `feat/import-budge1` (not pushed, not merged). `phase-8` has the
+3. **Decide on the branch.** All of today's work is on `feat/import-budge1` (not pushed, not merged). `phase-8` has the
    OrbFan fix (`e481522`) and is one commit ahead of `origin/phase-8` (not pushed). Say "merge and push" when ready.
-5. From then on, a JavaScript-only fix reaches your phone with
-   `eas update --channel preview --message "<what changed>"` — no reinstall.
+From then on, a JavaScript-only fix reaches your phone with
+`eas update --channel preview --message "<what changed>"` — no reinstall (Claude publishes these as fixes land).
 
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
 ## 2026-10-20
+
+- **Update published to your phone** (EAS Update, channel `preview`, update group
+  `f0d8ce19-ce83-4a24-9d74-f6adebecbedc`, from commit `920a408`). Brings the installed preview build up to date:
+  Settings without the Done button, Home most urgent first, the Budge 1 urgency repair, Import from Budge 1 with
+  urgency. The folder page redesign is **not** in it yet — it's still the mockup, waiting on your OK of the spec.
 
 - **Mockup: the folder card with side tabs** — `docs/mockups/folder-card-tabs.html`, published at
   https://claude.ai/artifact/F4zLg3Veg9cd8MfJ2nznHB. Tapping a folder rolls up a card (~70% of the screen) with binder
