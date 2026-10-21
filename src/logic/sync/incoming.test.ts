@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EMPTY_SYNC, incoming, waitingFrom, type Pulled, type SyncState } from './incoming';
+import { serverRow } from './outgoing';
 import type { Row, Table } from '../../data/rows';
 
 function phone(rows: Partial<Record<Table, Row[]>>, folderSpaces: Record<string, string[]> = {}) {
@@ -28,7 +29,7 @@ test('joining: the Space arrives under the server’s id, with its folders and l
   assert.deepEqual(keys(r.changes), ['+spaces:srvA', '+folders:f1', '+folder_spaces:f1/srvA', '+blocks:b1']);
   assert.deepEqual(r.state, { cursor: '10', spaces: { srvA: { server: 'srvA', owner: false } } });
   assert.deepEqual(r.changes[0].row, { id: 'srvA', name: 'Home', color: 'teal', symbol: null, position: 5 });
-  assert.deepEqual(r.changes[3].row, { id: 'b1', folder_id: 'f1', kind: 'check', body: 'b1', checked: 0, position: 1 }, 'only the phone’s columns');
+  assert.deepEqual(r.changes[3].row, { id: 'b1', folder_id: 'f1', kind: 'check', body: 'b1', checked: 0, position: 1, created_at: null, edited_at: null, pinned: 0 }, 'only the phone’s columns');
   assert.deepEqual(r.members, [{ spaceId: 'srvA', userId: 'u-sam', role: 'owner', name: 'Sam' }]);
 });
 
@@ -116,4 +117,24 @@ test('what’s waiting: patches add up their fields; a whole row or tombstone ho
   assert.deepEqual([...(w.get('blocks\u0001b1') as Set<string>)], ['body', 'checked']);
   assert.equal(w.get('blocks\u0001b2'), 'all');
   assert.equal(w.get('folders\u0001f1'), 'all');
+});
+
+test('new columns round-trip phone → server row → phone', () => {
+  const folder: Row = { id: 'f1', title: 'Run', color: null, symbol: null, gravity: null, created_at: 1, touched_at: 2, completed_at: null, kind: 'habit', notes_custom: 1, pinned: 1, pin_order: 4, deleted_at: null };
+  const block: Row = { id: 'b1', folder_id: 'f1', kind: 'note', body: 'x', checked: 0, position: 1, created_at: 100, edited_at: 200, pinned: 1 };
+  const r = incoming(
+    pulled({ spaces: [sSpace('srvA')], folders: [{ space_id: 'srvA', ...serverRow('folders', folder) }], blocks: [{ space_id: 'srvA', ...serverRow('blocks', block) }] }),
+    phone({}), EMPTY_SYNC, ME, new Map(), 5,
+  );
+  const f = r.changes.find((c) => c.table === 'folders')!.row!;
+  assert.deepEqual([f.kind, f.notes_custom], ['habit', 1]);
+  assert.deepEqual(r.changes.find((c) => c.table === 'blocks')!.row, block);
+});
+
+test('a row without the new columns applies with defaults', () => {
+  const r = incoming(pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA')], blocks: [sBlock('b1', 'f1', 'srvA')] }), phone({}), EMPTY_SYNC, ME, new Map(), 5);
+  const f = r.changes.find((c) => c.table === 'folders')!.row!;
+  const b = r.changes.find((c) => c.table === 'blocks')!.row!;
+  assert.deepEqual([f.kind, f.notes_custom], [null, 0]);
+  assert.deepEqual([b.created_at, b.edited_at, b.pinned], [null, null, 0]);
 });

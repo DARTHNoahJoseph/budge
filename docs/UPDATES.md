@@ -24,6 +24,10 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-20
 
+- **Sync carries the new columns.** Note dates and pins, and a folder's kind and own-order flag, now travel in shared
+  Spaces (a row from an older phone still applies, with defaults). The Supabase migration
+  `20261020000003_notes_and_kind.sql` is written but not yet applied to project `budge-2` — apply it before any build
+  that sends these.
 - **Storage 7 (folder card, part 1 — the data).** Notes are dated (made / edited; notes from before stay undated) and
   can be pinned; a folder can be a habit or a task and can keep its notes in your own order. Urgency is now a folder's
   only color: on update, a folder with a character color and no urgency gets that urgency, every urgency gets its
