@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { URGENCY, colorForGravity, gravityForColor } from './urgency';
+import { URGENCY, URGENCY_FILTERS, colorForGravity, gravityForColor, readUrgencyFilter } from './urgency';
 import { CHARACTER } from '../../design/palette';
 
 test('urgency 1–5 is Nudge … Judge, each in its character color', () => {
@@ -21,4 +21,17 @@ test('gravityForColor: matches a character hex in any case, else null', () => {
   assert.equal(gravityForColor(CHARACTER.workspace), null);
   assert.equal(gravityForColor('#123456'), null);
   assert.equal(gravityForColor(null), null);
+});
+
+test('URGENCY_FILTERS lists Nudge … Judge with their hex', () => {
+  assert.deepEqual(URGENCY_FILTERS.map((f) => f.label), ['Nudge', 'Mudge', 'Budge', 'Hudge', 'Judge']);
+  URGENCY_FILTERS.forEach((f, i) => assert.equal(f.hex, URGENCY[i].color));
+});
+
+test('readUrgencyFilter keeps a character hex and drops anything else', () => {
+  assert.equal(readUrgencyFilter(CHARACTER.budge), CHARACTER.budge);
+  assert.equal(readUrgencyFilter(CHARACTER.judge.toLowerCase()), CHARACTER.judge);
+  assert.equal(readUrgencyFilter(CHARACTER.workspace), null);
+  assert.equal(readUrgencyFilter('#123456'), null);
+  assert.equal(readUrgencyFilter(null), null);
 });
