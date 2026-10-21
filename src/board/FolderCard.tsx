@@ -1,15 +1,19 @@
 /**
- * A folder on the board: color edge, title, first line, when it's scheduled,
- * its Spaces. Tap opens it as a card over Home; hold for a live preview and its menu (native).
+ * A folder on the board, drawn as a folder button in its urgency color: title, latest note's line, when it's
+ * scheduled, its Spaces. Tap opens it as a card over Home; hold for a live preview and its menu (native).
  * In select mode it's a plain toggle.
  */
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { View } from 'react-native';
 import { Link } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SymbolView } from 'expo-symbols';
+import Svg, { Path } from 'react-native-svg';
 import type { Folder, Space } from '../data/store';
-import { RADIUS, SPACE } from '../design/space';
+import { SPACE } from '../design/space';
+import { mixHex } from '../design/tint';
+import { folderPath } from '../logic/folder/shape';
+import { colorForGravity } from '../logic/folder/urgency';
 import { Pressable, Sym, Text, useTheme } from '../ui';
 import { justPinned } from '../logic/app/recent';
 import { S } from '../strings';
@@ -27,40 +31,56 @@ export type DragAt = { dx: number; dy: number; x: number; y: number };
 /** Hold the handle (Select), then drag: Home pins it, moves the pin, or adds it to a Space, where it's dropped. */
 export type CardDrag = { start: () => void; move: (at: DragAt) => void; end: (at: DragAt | null) => void };
 
+/** Washed color behind the title: the urgency color at 12% over the card surface. */
+export const FOLDER_FILL = 0.12;
+
 function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
   folder: Folder; firstLine: string | null; when: string | null; spaces: Space[]; selectMode: boolean; selected: boolean;
 }) {
   const { p } = useTheme();
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const edge = colorForGravity(folder.gravity) ?? p.inkFaint;
+  const fill = mixHex(p.surface, edge, FOLDER_FILL);
+  // The latest note's line; with no notes the schedule stands in, else "No notes yet". The when row only repeats under a note.
+  const line = firstLine ?? when ?? S.noNotesYet;
+  const showWhen = !!firstLine && !!when;
   return (
     <View
-      style={{
-        flexDirection: 'row', backgroundColor: p.surface, borderRadius: RADIUS.m, overflow: 'hidden',
-        borderWidth: selected ? 2 : 0, borderColor: p.accentBright,
-      }}
+      onLayout={(e) => setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}
+      style={{ paddingHorizontal: SPACE.l, paddingBottom: SPACE.m, paddingTop: SPACE.m + 10, gap: 2 }}
     >
-      <View style={{ width: 4, backgroundColor: folder.color ?? 'transparent' }} />
-      <View style={{ flex: 1, paddingHorizontal: SPACE.l, paddingVertical: SPACE.m, gap: 2 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
-          {folder.pinned ? <Sym name="pin.fill" size={13} tintColor={p.inkFaint} playIf={() => justPinned.take(folder.id, Date.now())} /> : null}
-          {folder.symbol ? <SymbolView name={folder.symbol as never} size={17} tintColor={folder.color ?? p.accentBright} /> : null}
-          <Text variant="headline" numberOfLines={2} style={{ flex: 1 }}>{folder.title || S.untitled}</Text>
-          {selectMode ? (
-            <Sym name={selected ? 'checkmark.circle.fill' : 'circle'} size={22} tintColor={selected ? p.accentBright : p.inkFaint} playOn={selected} />
-          ) : null}
-        </View>
-        {firstLine ? <Text variant="subhead" color="inkSoft" numberOfLines={2}>{firstLine}</Text> : null}
-        {when || spaces.length ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s, marginTop: 2 }}>
-            {when ? <Text variant="footnote" color="accentBright">{when}</Text> : null}
-            {spaces.map((sp) => (
-              <View key={sp.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: sp.color }} />
-                <Text variant="footnote" color="inkFaint">{sp.name}</Text>
-              </View>
-            ))}
-          </View>
+      {size.w > 0 ? (
+        <Svg width={size.w} height={size.h} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
+          <Path d={folderPath(size.w, size.h)} fill={fill} stroke={selected ? p.accentBright : edge} strokeWidth={selected ? 3 : 1.8} strokeLinejoin="round" />
+        </Svg>
+      ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
+        {folder.pinned ? <Sym name="pin.fill" size={13} tintColor={p.inkFaint} playIf={() => justPinned.take(folder.id, Date.now())} /> : null}
+        {folder.kind ? (
+          <SymbolView
+            name={(folder.kind === 'habit' ? 'arrow.triangle.2.circlepath' : 'checkmark.circle') as never}
+            size={17}
+            tintColor={edge}
+            accessibilityLabel={folder.kind === 'habit' ? S.habitFolder : S.taskFolder}
+          />
+        ) : null}
+        <Text variant="headline" numberOfLines={2} style={{ flex: 1 }}>{folder.title || S.untitled}</Text>
+        {selectMode ? (
+          <Sym name={selected ? 'checkmark.circle.fill' : 'circle'} size={22} tintColor={selected ? p.accentBright : p.inkFaint} playOn={selected} />
         ) : null}
       </View>
+      <Text variant="subhead" color="inkSoft" numberOfLines={2}>{line}</Text>
+      {showWhen || spaces.length ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s, marginTop: 2 }}>
+          {showWhen ? <Text variant="footnote" color="accentBright">{when}</Text> : null}
+          {spaces.map((sp) => (
+            <View key={sp.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: sp.color }} />
+              <Text variant="footnote" color="inkFaint">{sp.name}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }

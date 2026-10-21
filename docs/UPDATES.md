@@ -24,6 +24,10 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-21
 
+- **Home: cards are folder buttons; the filter is "Urgency…".** Each card is drawn as a folder (tab on the top left) in
+  its urgency color, washed 12% behind the title; no urgency draws in the quiet gray. A habit or task shows its
+  symbol; the line under the title is the newest note's first line, else the time, else "No notes yet". The menu's
+  "Color…" is now "Urgency…" with Nudge … Judge; an old saved color that isn't one of the five means no filter.
 - **The folder card's Notes, in full.** "Add note" on top with a ☐ Subtask switch (Return adds it and keeps the box
   ready; what you're typing survives closing the app). Pinned notes first under a pin heading, then the rest newest
   first under day headers. Tap a note to see when it was written (tap again to hide); hold it for a small menu — Make

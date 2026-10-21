@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PALETTES, contrastRatio, type ThemeName } from './palette';
+import { mixHex } from './tint';
+import { URGENCY } from '../logic/folder/urgency';
 import { TYPE } from './type';
 import { SPRINGS, dampingRatio } from './motion';
 
@@ -48,5 +50,13 @@ test('type sizes never go below 12 and line heights exceed sizes', () => {
   for (const [name, t] of Object.entries(TYPE)) {
     assert.ok(t.size >= 12, name);
     assert.ok(t.lineHeight > t.size, name);
+  }
+});
+
+test('the folder button\'s 12% urgency fill keeps ink readable in every theme', () => {
+  for (const t of THEMES) for (const u of URGENCY) {
+    const fill = mixHex(PALETTES[t].surface, u.color, 0.12);
+    assert.ok(contrastRatio(PALETTES[t].ink, fill) >= 4.5, `${t} ${u.key}`);
+    assert.ok(contrastRatio(PALETTES[t].inkSoft, fill) >= 4.5, `${t} ${u.key} inkSoft`);
   }
 });

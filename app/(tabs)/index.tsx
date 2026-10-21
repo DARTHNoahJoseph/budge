@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
 import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
+import { URGENCY_FILTERS, readUrgencyFilter } from '../../src/logic/folder/urgency';
 import { completedFolders, homeSections, parseHomeView, type HomeView } from '../../src/logic/board/order';
 import { describeSchedules } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
@@ -23,7 +24,7 @@ import { orbDone } from '../../src/logic/orb/mood';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { StartCards } from '../../src/board/StartCards';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
-import { COLORS, Empty, Pressable, Screen, Text, Tip, toast, undoToast, useTheme } from '../../src/ui';
+import { Empty, Pressable, Screen, Text, Tip, toast, undoToast, useTheme } from '../../src/ui';
 import { SymbolView } from 'expo-symbols';
 import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 import { CROSSFADE_MS, SPRINGS } from '../../src/design/motion';
@@ -57,9 +58,12 @@ export default function Home() {
   const viewRaw = useStoreState((s) => s.kv['home.view']);
   const view = useMemo(() => parseHomeView(viewRaw), [viewRaw]);
   const setView = (v: HomeView) => store.setKv('home.view', JSON.stringify(v));
-  const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId, view), [folders, folderSpaces, spaces, spaceId, view]);
-  const done = useMemo(() => completedFolders({ folders, folderSpaces, spaces }, spaceId, view.color), [folders, folderSpaces, spaces, spaceId, view.color]);
-  const colorChip = view.color ? { hex: view.color, name: COLORS.find((c) => c.hex === view.color)?.name ?? S.colorFilter } : null;
+  // The saved filter is a character hex; anything that isn't one of the five urgencies means no filter.
+  const urgencyHex = readUrgencyFilter(view.color);
+  const effView = useMemo(() => ({ ...view, color: urgencyHex }), [view, urgencyHex]);
+  const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId, effView), [folders, folderSpaces, spaces, spaceId, effView]);
+  const done = useMemo(() => completedFolders({ folders, folderSpaces, spaces }, spaceId, urgencyHex), [folders, folderSpaces, spaces, spaceId, urgencyHex]);
+  const colorChip = urgencyHex ? { hex: urgencyHex, name: URGENCY_FILTERS.find((u) => u.hex === urgencyHex)?.label ?? S.colorFilter } : null;
 
   function chooseView() {
     const sorts = (['urgent', 'recent', 'created', 'title'] as const);
@@ -70,10 +74,10 @@ export default function Home() {
           if (sorts[i] !== view.sort) haptic('select');
           setView({ ...view, sort: sorts[i] });
         } else if (i === sorts.length) {
-          const opts = [S.anyColor, ...COLORS.map((c) => (c.hex === view.color ? `✓ ${c.name}` : c.name)), S.cancel];
+          const opts = [S.anyColor, ...URGENCY_FILTERS.map((u) => (u.hex === urgencyHex ? `✓ ${u.label}` : u.label)), S.cancel];
           ActionSheetIOS.showActionSheetWithOptions({ title: S.colorFilter, options: opts, cancelButtonIndex: opts.length - 1 }, (k) => {
             if (k === 0) setView({ ...view, color: null });
-            else if (k <= COLORS.length) setView({ ...view, color: COLORS[k - 1].hex });
+            else if (k <= URGENCY_FILTERS.length) setView({ ...view, color: URGENCY_FILTERS[k - 1].hex });
             haptic('select');
           });
         }
@@ -83,11 +87,13 @@ export default function Home() {
   const spaceList = useMemo(() => Object.values(spaces).sort((a, b) => a.position - b.position), [spaces]);
   const today = localDateKey();
   const firstLines = useMemo(() => {
-    const out: Record<string, { pos: number; text: string }> = {};
+    // The newest dated note's first line; folders whose notes are all undated keep the first note's first line.
+    const out: Record<string, { at: number; pos: number; text: string }> = {};
     for (const b of Object.values(blocks)) {
       if (b.kind === 'heading' || !b.body.trim()) continue;
+      const at = b.createdAt || 0;
       const cur = out[b.folderId];
-      if (!cur || b.position < cur.pos) out[b.folderId] = { pos: b.position, text: b.body.split('\n')[0] };
+      if (!cur || at > cur.at || (at === cur.at && b.position < cur.pos)) out[b.folderId] = { at, pos: b.position, text: b.body.split('\n')[0] };
     }
     return out;
   }, [blocks]);
@@ -336,7 +342,7 @@ export default function Home() {
             ) : null}
             {!selecting ? (
               <Pressable accessibilityLabel={S.homeView} haptic="light" onPress={chooseView}>
-                <SymbolView name={view.sort !== 'recent' || view.color ? 'line.3.horizontal.decrease.circle.fill' : 'line.3.horizontal.decrease.circle'} size={24} tintColor={p.accentBright} />
+                <SymbolView name={view.sort !== 'recent' || urgencyHex ? 'line.3.horizontal.decrease.circle.fill' : 'line.3.horizontal.decrease.circle'} size={24} tintColor={p.accentBright} />
               </Pressable>
             ) : null}
             {empty ? null : (
@@ -365,7 +371,7 @@ export default function Home() {
           }}
         />
         {empty ? (
-          view.color ? (
+          urgencyHex ? (
             <View>
               <Empty title={S.colorEmpty} body={S.colorEmptyBody} />
               <Pressable
@@ -398,7 +404,7 @@ export default function Home() {
         ) : (
           // Cards visibly go where they went (Things): pinned ones rise into Pinned, unpinned and done ones come down;
           // the rest make room on the snappy spring. Nothing moves on first load or when the Space or order changes.
-          <LayoutAnimationConfig skipEntering skipExiting key={`${sections.spaceId}|${view.sort}|${view.color}`}>
+          <LayoutAnimationConfig skipEntering skipExiting key={`${sections.spaceId}|${view.sort}|${urgencyHex}`}>
           <GestureDetector gesture={sweepGesture}>
           <View style={{ gap: SPACE.xl }}>
             {!selecting ? <StartCards /> : null}
