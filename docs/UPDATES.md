@@ -24,6 +24,13 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-21
 
+- **The folder card's Notes, in full.** "Add note" on top with a ☐ Subtask switch (Return adds it and keeps the box
+  ready; what you're typing survives closing the app). Pinned notes first under a pin heading, then the rest newest
+  first under day headers. Tap a note to see when it was written (tap again to hide); hold it for a small menu — Make
+  it a subtask / a note, Pin to top / Unpin, Edit, Delete (Undo brings it back), Cancel. Subtasks tick in place. Drag
+  the ≡ on a note's right to move it within its group; the first move switches to "Your order", with a Newest first
+  button to switch back. Old headings show as bold notes. VoiceOver reads each note's time, and Move up / Move down
+  on the ≡ reorder without dragging. Not on your phone yet.
 - **The folder card's Schedule has a calendar.** Under the times, ‹ title › moves a week or a month, with a Week | Month
   switch. Days the folder occurs on are filled in its urgency color with a dot; today is outlined. Display only.
 - **The folder card (part 2 — the card itself).** Opening a folder (from Home, Today, Calendar, Search, Capture, Tell,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dropLineY, dropTarget } from './reorder';
+import { dropLineY, dropTarget, stepTarget } from './reorder';
 
 // Four lines, 40 pt each, stacked from y = 0.
 const tops = [0, 40, 80, 120];
@@ -34,4 +34,19 @@ test('the drop line sits at the top of the card it goes before, or under the las
   // Dragging the last one to the end: the line sits under the one before it.
   assert.equal(dropLineY(ids, tops, heights, 3, null), 120);
   assert.equal(dropLineY(['a'], [0], [40], 0, null), 0);
+});
+
+test('moving a line up one puts it before the line above', () => {
+  assert.equal(stepTarget(ids, 'c', 'up'), 'b');
+});
+
+test('moving a line down one puts it before the line two below, or last', () => {
+  assert.equal(stepTarget(ids, 'a', 'down'), 'c');
+  assert.equal(stepTarget(ids, 'c', 'down'), null);
+});
+
+test("the first line can't go up, the last can't go down, and a stranger goes nowhere", () => {
+  assert.equal(stepTarget(ids, 'a', 'up'), undefined);
+  assert.equal(stepTarget(ids, 'd', 'down'), undefined);
+  assert.equal(stepTarget(ids, 'z', 'up'), undefined);
 });

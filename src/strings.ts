@@ -120,6 +120,42 @@ export const S = {
     gone: "This folder isn't here anymore",
     goneBody: 'It may have been deleted. Undo on Home can bring it back.',
     addNote: 'Add note',
+    /** The Notes part: the add box, the groups, a note's menu, moving notes. */
+    note: {
+      subtask: 'Subtask',
+      subtaskHint: 'New notes are subtasks with a checkbox while this is on.',
+      pinned: 'Pinned',
+      yourOrder: 'Your order',
+      newestFirst: 'Newest first',
+      newestFirstHint: 'Puts the notes back newest first under their days.',
+      empty: 'No notes yet. The first one goes above.',
+      hint: 'Tap a note to see when it was written. Hold a note for more. Drag ≡ to reorder.',
+      /** VoiceOver: "Pinned. Subtask, done. Call the venue. Tue 14 Oct · 3:42 PM". */
+      label: (o: { body: string; time: string | null; pinned: boolean; check: boolean; done: boolean }) =>
+        [o.pinned ? 'Pinned' : '', o.check ? (o.done ? 'Subtask, done' : 'Subtask') : '', o.body, o.time ?? '']
+          .filter(Boolean)
+          .join('. '),
+      tapHint: 'Shows or hides when it was written. Hold for options.',
+      options: 'Note options',
+      makeSubtask: 'Make it a subtask',
+      makeNote: 'Make it a note',
+      pin: 'Pin to top',
+      unpin: 'Unpin',
+      edit: 'Edit',
+      editLabel: 'Note text',
+      delete: 'Delete',
+      cancel: 'Cancel',
+      deleted: 'Deleted note',
+      done: 'Done',
+      notDone: 'Not done',
+      tick: (body: string) => `Subtask: ${body}`,
+      move: (body: string) => `Move: ${body}`,
+      moveHint: 'Drag up or down to reorder. Or use the actions to move it up or down.',
+      moveUp: 'Move up',
+      moveDown: 'Move down',
+      movedUp: 'Moved up',
+      movedDown: 'Moved down',
+    },
     /** The schedule's calendar. */
     cal: {
       week: 'Week',

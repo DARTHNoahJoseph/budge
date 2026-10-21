@@ -21,3 +21,14 @@ export function dropLineY(ids: string[], tops: number[], heights: number[], from
   const last = ids.map((_, i) => i).filter((i) => i !== from).pop();
   return last === undefined ? 0 : tops[last] + heights[last];
 }
+
+/**
+ * One step up or down without dragging (VoiceOver's "Move up / Move down"): the id it now goes before (null = last),
+ * or undefined when it can't go that way. Pure.
+ */
+export function stepTarget(ids: string[], id: string, dir: 'up' | 'down'): string | null | undefined {
+  const i = ids.indexOf(id);
+  if (i < 0) return undefined;
+  if (dir === 'up') return i > 0 ? ids[i - 1] : undefined;
+  return i < ids.length - 1 ? (ids[i + 2] ?? null) : undefined;
+}
