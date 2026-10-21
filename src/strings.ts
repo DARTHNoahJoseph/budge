@@ -136,6 +136,9 @@ export const S = {
           .filter(Boolean)
           .join('. '),
       tapHint: 'Shows or hides when it was written. Hold for options.',
+      /** Under a note with no date (written before notes were dated), on tap; VoiceOver reads it in the label. */
+      undated: 'From before notes were dated',
+      undatedHint: 'This note has no date. Hold for options.',
       options: 'Note options',
       makeSubtask: 'Make it a subtask',
       makeNote: 'Make it a note',

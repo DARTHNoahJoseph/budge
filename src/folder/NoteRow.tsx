@@ -1,6 +1,7 @@
 /**
  * One note on the Notes part: its text (a heading from before shows as a bold note), a checkbox when it's a subtask,
- * a pin when it's pinned, and its time under it while shown. Tap → the time; hold ≈ 0.5 s → the menu (the parent's).
+ * a pin when it's pinned, and its time under it while shown (a note from before notes were dated says so instead).
+ * Tap → the time; hold ≈ 0.5 s → the menu (the parent's).
  * Editing turns the text into a field that saves as it's typed (one Undo); leaving it (or Return) ends editing.
  *
  * The ≡ handle on the right drags it within its group: the row lifts with a shadow and follows the finger; letting go
@@ -128,7 +129,9 @@ export function NoteRow({ block, time, showTime, editing, onTap, onHold, onTick,
   }));
 
   const check = block.kind === 'check';
-  const label = S.card.note.label({ body: block.body, time, pinned: block.pinned, check, done: check && block.checked });
+  // A note from before notes were dated says so (on tap, and to VoiceOver) rather than showing nothing.
+  const when = time ?? S.card.note.undated;
+  const label = S.card.note.label({ body: block.body, time: when, pinned: block.pinned, check, done: check && block.checked });
   const textStyle = {
     ...body,
     ...(block.kind === 'heading' ? { fontFamily: FONTS.uiBold } : null),
@@ -180,7 +183,7 @@ export function NoteRow({ block, time, showTime, editing, onTap, onHold, onTick,
         ) : (
           <Pressable
             accessibilityLabel={label}
-            accessibilityHint={S.card.note.tapHint}
+            accessibilityHint={time ? S.card.note.tapHint : S.card.note.undatedHint}
             accessibilityActions={[{ name: 'longpress', label: S.card.note.options }]}
             onAccessibilityAction={(e) => {
               if (e.nativeEvent.actionName === 'longpress') onHold();
@@ -197,9 +200,9 @@ export function NoteRow({ block, time, showTime, editing, onTap, onHold, onTick,
               <Text style={[textStyle, { flex: 1 }]}>{block.body}</Text>
               {block.pinned ? <SymbolView name="pin.fill" size={13} tintColor={p.accentBright} style={{ marginTop: 4 }} /> : null}
             </View>
-            {showTime && time ? (
+            {showTime ? (
               <Text variant="caption" color="inkFaint">
-                {time}
+                {when}
               </Text>
             ) : null}
           </Pressable>

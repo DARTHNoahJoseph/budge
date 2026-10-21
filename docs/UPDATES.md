@@ -57,6 +57,11 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   - **Supabase.** Migration `20261020000003_notes_and_kind.sql` (`notes_and_kind`) was applied to project `budge-2` on
     2026-10-20 and the columns checked, so shared Spaces carry note dates and pins, a folder's kind and own-order flag
     (a row from an older phone still applies, with defaults).
+  - **Review fixes (2026-10-21).** A shared folder no longer slips back to its old color on a pull: what arrives from
+    the server keeps one urgency too (its urgency if set, else the one its character color stands for; violet goes).
+    Tapping a note from before notes were dated shows "From before notes were dated" (VoiceOver says so too). An
+    untitled folder holding only text in the Add note box, or only a habit/task, is no longer thrown away on close.
+    Home's Urgency filter matches by urgency, not stored color. The calendar's ‹ › reach 46 pt to touch.
   - **Left out on purpose.** "+ Add a time" inside a folder (no in-folder scheduling exists yet). The icon picker (the
     habit/task icon replaces it), the slash menu, folds and the line tools are gone. The Completed / Close buttons are
     gone: complete a folder by swiping right on Home (or its menu), close the card by swiping down.

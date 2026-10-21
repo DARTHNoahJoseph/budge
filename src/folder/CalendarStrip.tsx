@@ -37,6 +37,8 @@ export function CalendarStrip({ schedules, color }: { schedules: ScheduleRow[]; 
       accessibilityLabel={label}
       haptic="select"
       onPress={() => setAnchor((a) => shift(view, a, by))}
+      // 34 pt drawn, 46 pt to touch (at least 44).
+      hitSlop={6}
       style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: p.ground }}
     >
       <Text style={{ fontSize: 20, lineHeight: 24, color: p.ink }}>{glyph}</Text>
