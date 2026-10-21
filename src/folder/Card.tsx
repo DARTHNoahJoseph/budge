@@ -72,6 +72,8 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
   const closing = useSharedValue(false);
   const scrollY = useSharedValue(0);
   const atTop = useSharedValue(false);
+  /** The page drag's translation when it activated. */
+  const startDy = useSharedValue(0);
 
   useEffect(() => {
     if (preview) return;
@@ -137,17 +139,27 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
         .activeOffsetY(10)
         .failOffsetY(-6)
         .failOffsetX([-24, 24])
-        .onStart(() => {
+        // At touch down, not on activation: by the time the finger has gone 10 pt, a scroll back up may already
+        // have reached the top, and that drag must stay a scroll.
+        .onBegin(() => {
           'worklet';
           atTop.value = scrollY.value <= 0.5;
         })
+        // Follow from where it activated, so the card doesn't jump by the first 10 pt.
+        .onStart((e) => {
+          'worklet';
+          startDy.value = e.translationY;
+        })
         .onUpdate((e) => {
           'worklet';
-          if (atTop.value && !closing.value) y.value = Math.max(0, e.translationY);
+          if (atTop.value && !closing.value) y.value = Math.max(0, e.translationY - startDy.value);
         })
         .onEnd((e) => {
           'worklet';
-          if (atTop.value && !closing.value) release(e.translationY, e.velocityY);
+          if (atTop.value && !closing.value) release(e.translationY - startDy.value, e.velocityY);
+        })
+        .onFinalize(() => {
+          'worklet';
           atTop.value = false;
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
