@@ -1,6 +1,9 @@
 /**
- * Notes, as messages: the "Add note" box on top with a ☐ Subtask toggle (Return adds a note dated now and keeps the
- * box ready; its text is a draft, so it survives a relaunch). Then the pinned notes under a small "Pinned" label, in
+ * Notes, as messages: the "Add note" box on top with a ✓ and a ☐ Subtask toggle; while typing, the same ✓ and Subtask
+ * sit in a bar just above the keyboard. ✓ (either one, or the keyboard's) adds the note dated now and keeps the box
+ * ready; tapping away or closing the folder adds whatever is typed too, with Undo — nothing typed is lost or left
+ * behind as a hidden draft (rules: src/logic/folder/addNote.ts). The new note shows at once under the box: the page
+ * scrolls to it and it glows briefly. Then the pinned notes under a small "Pinned" label, in
  * the order set; then every other note newest first (undated last). No day headers, no handles.
  *
  * Each note is a block with when it was written under it (NoteRow). Tap a note or hold it still → its options fan out
@@ -10,12 +13,13 @@
  * Blank lines from before don't show.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Keyboard, TextInput, View } from 'react-native';
+import { AccessibilityInfo, InputAccessoryView, Keyboard, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { useStore, useStoreState } from '../data/StoreProvider';
 import { shallowEqual } from '../data/memo';
 import { noteFanSpots, noteMeta, notesView } from '../logic/folder/notesView';
 import { dropTarget, stepTarget } from '../logic/folder/reorder';
+import { noteToAdd } from '../logic/folder/addNote';
 import type { Block } from '../data/store';
 import { haptic } from '../design/haptics';
 import { FONTS } from '../design/type';
@@ -26,6 +30,26 @@ import { NoteFan, type FanOption } from './NoteFan';
 import { NoteRow, type NoteWhen } from './NoteRow';
 import { PartHeading } from './PartHeading';
 import { S } from '../strings';
+
+const BAR = 'note-add-bar';
+
+/** ✓ — adds the note. */
+function AddButton({ onPress, disabled = false, big = false }: { onPress: () => void; disabled?: boolean; big?: boolean }) {
+  const { p } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={S.card.note.add}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={8}
+      style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.35 : 1 }}
+    >
+      <SymbolView name="checkmark.circle.fill" size={big ? 30 : 26} tintColor={p.accentBright} />
+    </Pressable>
+  );
+}
 
 type Fan = { id: string; seq: number; options: FanOption[]; origin: { x: number; y: number }; spots: { x: number; y: number }[] };
 
@@ -44,7 +68,7 @@ export function NotesPart({ folderId }: { folderId: string }) {
   const store = useStore();
   const { p } = useTheme();
   const body = useTextStyle('body');
-  const { showLayer, layerFrame } = useCard();
+  const { showLayer, layerFrame, scrollPageTo } = useCard();
   const blocks = useStoreState((s) => Object.values(s.blocks).filter((b) => b.folderId === folderId && b.body.trim() !== ''), shallowEqual);
   /** Each scheduled subtask's time, by block id. */
   const times = useStoreState(
@@ -69,11 +93,40 @@ export function NotesPart({ folderId }: { folderId: string }) {
 
   const pinnedIds = view.pinned.map((b) => b.id);
 
-  const add = () => {
-    const t = draft.trim();
+  /** The note just added (it glows briefly) and the last text added (so a double tap is one note). */
+  const [fresh, setFresh] = useState<string | null>(null);
+  const lastAdded = useRef<{ text: string; at: number } | null>(null);
+  const subtaskRef = useRef(subtask);
+  subtaskRef.current = subtask;
+  /**
+   * Adds what's in the box. `how`: 'tap' (✓ or the keyboard's ✓) stays quiet; 'away' (tapping elsewhere, the fan, a
+   * tab switch, closing the folder) says so with Undo, since the person didn't press ✓. Reads the store, not render
+   * state, so it's right even while the part is going away.
+   */
+  const add = (how: 'tap' | 'away') => {
+    const now = Date.now();
+    const t = noteToAdd(store.getState().drafts[draftKey] ?? '', lastAdded.current, now);
     if (!t) return;
-    if (store.addNote(folderId, t, { subtask })) store.clearDraft(draftKey);
+    const b = store.addNote(folderId, t, { subtask: subtaskRef.current });
+    if (!b) return;
+    lastAdded.current = { text: t, at: now };
+    store.clearDraft(draftKey);
+    haptic('light');
+    if (how === 'away') undoToast(store, S.card.note.added);
+    setFresh(b.id);
+    // The new note is right under the box: bring the box and it into view.
+    scrollPageTo(0);
   };
+  const addRef = useRef(add);
+  addRef.current = add;
+  // Closing the folder or switching tabs adds what was typed (the part goes away without a blur first).
+  useEffect(() => () => addRef.current('away'), []);
+  useEffect(() => {
+    if (!fresh) return;
+    const t = setTimeout(() => setFresh(null), 1600);
+    return () => clearTimeout(t);
+  }, [fresh]);
+  const hasText = draft.trim() !== '';
 
   const openFan = (b: Block, x: number, y: number) => {
     Keyboard.dismiss();
@@ -161,6 +214,7 @@ export function NotesPart({ folderId }: { folderId: string }) {
         scheduled={b.kind === 'check' ? (times[b.id] ?? null) : null}
         editing={editing === b.id}
         scheduling={scheduling === b.id}
+        fresh={fresh === b.id}
         draggable={pinned}
         canUp={i > 0}
         canDown={pinned && i < pinnedIds.length - 1}
@@ -194,7 +248,9 @@ export function NotesPart({ folderId }: { folderId: string }) {
         <TextInput
           value={draft}
           onChangeText={(t) => store.setDraft(draftKey, t)}
-          onSubmitEditing={add}
+          onSubmitEditing={() => add('tap')}
+          onBlur={() => add('away')}
+          inputAccessoryViewID={BAR}
           submitBehavior="submit"
           returnKeyType="done"
           placeholder={S.card.addNote}
@@ -202,6 +258,7 @@ export function NotesPart({ folderId }: { folderId: string }) {
           accessibilityLabel={S.card.addNote}
           style={{ flex: 1, minHeight: 44, paddingVertical: SPACE.s, color: p.ink, ...body }}
         />
+        {hasText ? <AddButton onPress={() => add('tap')} /> : null}
         <Pressable
           accessibilityRole="switch"
           accessibilityLabel={S.card.note.subtask}
@@ -235,6 +292,24 @@ export function NotesPart({ folderId }: { folderId: string }) {
       <Text variant="caption" color="inkFaint" style={{ marginTop: SPACE.xs }}>
         {empty ? S.card.note.empty : S.card.note.hint}
       </Text>
+
+      {/* While typing: ✓ and Subtask just above the keyboard, in thumb reach. */}
+      <InputAccessoryView nativeID={BAR}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: SPACE.m, paddingVertical: 6, backgroundColor: p.surface, borderTopWidth: 0.5, borderTopColor: p.line }}>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel={S.card.note.subtask}
+            accessibilityState={{ checked: subtask }}
+            haptic="select"
+            onPress={() => setSubtask((v) => !v)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 6 }}
+          >
+            <SymbolView name={subtask ? 'checkmark.square.fill' : 'square'} size={18} tintColor={subtask ? p.accentBright : p.inkSoft} />
+            <Text variant="subhead" color={subtask ? 'accentBright' : 'inkSoft'}>{S.card.note.subtask}</Text>
+          </Pressable>
+          <AddButton disabled={!hasText} onPress={() => add('tap')} big />
+        </View>
+      </InputAccessoryView>
     </View>
   );
 }

@@ -25,6 +25,16 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-23
 
+- **Fix: adding a note is one motion and never loses what you typed** (founder: a note typed in Designers table
+  didn't show). Cause: the only way to add was the keyboard's ✓; tapping away or closing the folder left the text as a
+  hidden draft in the box. Now: a ✓ in the box (as soon as you type) and a bar just above the keyboard with ✓ and
+  Subtask; ✓ (any of them) adds and keeps the box ready for the next; tapping away, opening a note's options, switching
+  tabs or closing the folder adds what you typed too, with "Added your note · Undo"; blank text is never a note and a
+  double tap adds one note. The new note shows right under the box — the page scrolls to it and it glows for about a
+  second. Rules and tests: `src/logic/folder/addNote.ts`. Phone checks: type a note and tap ✓ (box stays ready, note
+  glows under it); type one and tap away / close the folder (it's added, with Undo); add three quickly; on a small
+  screen the box and the new note stay visible above the keyboard.
+
 - **Notes as messages** (spec `docs/superpowers/specs/2026-10-23-notes-as-messages.md`, plan
   `docs/superpowers/plans/2026-10-23-notes-as-messages.md`; commits `8d69e8d`, `6f880d1`, `c087d8f`, `cac68ee`,
   `975c3b8`, `a23a781`). Independent final review: ready. **Published to your phone** 2026-10-23 (EAS Update group

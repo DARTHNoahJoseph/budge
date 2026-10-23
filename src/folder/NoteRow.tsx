@@ -48,6 +48,8 @@ type Props = {
   scheduled: NoteWhen | null;
   editing: boolean;
   scheduling: boolean;
+  /** Just added: it glows briefly so the eye finds it. */
+  fresh?: boolean;
   /** Pinned: it can be dragged among the pinned, and moved a step with VoiceOver. */
   draggable: boolean;
   canUp: boolean;
@@ -209,6 +211,7 @@ export function NoteRow(props: Props) {
         rowStyle,
       ]}
     >
+      {props.fresh ? <FreshGlow color={p.accentBright} /> : null}
       <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
         {check ? (
           <Pressable
@@ -383,4 +386,15 @@ function SchedulePicker({ scheduled, onSet, onClear, onCancel }: {
       </View>
     </View>
   );
+}
+
+/** The glow on a note just added: the accent at 18%, fading out over about a second (a quick fade with Reduce Motion). */
+function FreshGlow({ color }: { color: string }) {
+  const reduce = useReduceMotion();
+  const o = useSharedValue(1);
+  useLayoutEffect(() => {
+    o.value = withTiming(0, { duration: reduce ? CROSSFADE_MS : 1200 });
+  }, [o, reduce]);
+  const style = useAnimatedStyle(() => ({ opacity: 0.18 * o.value }));
+  return <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: 16, backgroundColor: color }, style]} />;
 }

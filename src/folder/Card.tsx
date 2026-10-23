@@ -49,6 +49,10 @@ type CardCtx = {
   /** Shows this over the whole screen (null takes it away). */
   showLayer: (node: ReactNode) => void;
   layerFrame: () => LayerFrame;
+  /** Scrolls the card's page (to show a note just added, for one). */
+  scrollPageTo: (y: number) => void;
+  /** Where the page's scroll view registers itself. */
+  page: { current: { scrollTo: (o: { y: number; animated?: boolean }) => void } | null };
 };
 const Ctx = createContext<CardCtx | null>(null);
 
@@ -197,9 +201,11 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
     return { origin: { x: f.x, y: f.y }, card: { x: 0, y: h - cardH, width: f.width || width, height: cardH - insets.bottom } };
   }, [cardH, height, width, insets.bottom]);
 
+  const page = useRef<CardCtx['page']['current']>(null);
+  const scrollPageTo = useCallback((y: number) => page.current?.scrollTo({ y, animated: true }), []);
   const ctx = useMemo<CardCtx>(
-    () => ({ close, scrollY, pagePan: preview ? null : pagePan, showLayer: preview ? () => {} : setLayer, layerFrame }),
-    [close, scrollY, pagePan, preview, layerFrame],
+    () => ({ close, scrollY, pagePan: preview ? null : pagePan, showLayer: preview ? () => {} : setLayer, layerFrame, scrollPageTo, page }),
+    [close, scrollY, pagePan, preview, layerFrame, scrollPageTo],
   );
 
   const cardStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }], opacity: fade.value }));
@@ -285,7 +291,7 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
  * card; the page doesn't bounce (the card moves instead).
  */
 export function CardPage({ children, contentContainerStyle, ...rest }: Omit<ScrollViewProps, 'onScroll'> & { children: ReactNode }) {
-  const { scrollY, pagePan } = useCard();
+  const { scrollY, pagePan, page } = useCard();
   const insets = useSafeAreaInsets();
   const onScroll = useAnimatedScrollHandler({
     onScroll: (e) => {
@@ -299,6 +305,7 @@ export function CardPage({ children, contentContainerStyle, ...rest }: Omit<Scro
   }, [scrollY]);
   const scroll = (
     <Animated.ScrollView
+      ref={page as never}
       bounces={false}
       scrollEventThrottle={16}
       keyboardShouldPersistTaps="handled"

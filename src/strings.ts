@@ -122,6 +122,9 @@ export const S = {
     addNote: 'Add note',
     /** The Notes part: the add box, the groups, a note's menu, moving notes. */
     note: {
+      add: 'Add note',
+      /** After a note was added by tapping away or closing the folder (not ✓). */
+      added: 'Added your note',
       subtask: 'Subtask',
       subtaskHint: 'New notes are subtasks with a checkbox while this is on.',
       pinned: 'Pinned',
