@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { openNodeSql } from './sqlNode';
 import { createStore, noteSchedule } from './store';
 import type { Row } from './rows';
+import { toEngine } from '../logic/today/adapter';
 
 /** A folder with one subtask, on a store whose clock moves only when told. */
 function setup() {
@@ -132,4 +133,26 @@ test('a block_id survives export and import; a version-7 export (no block_id) st
   assert.deepEqual(c.importAll(file), { ok: true });
   const [only] = Object.values(c.getState().schedules);
   assert.deepEqual([only.folderId, only.blockId], [f.id, null]);
+});
+
+test('a subtask’s time takes the folder’s travel; the goal keeps the folder’s travel and length', () => {
+  const { s, f, sub } = setup();
+  s.setSchedule(f.id, { recur: 'weekly', days: [1], date: null, startMinute: 600, durationMinutes: 30 });
+  s.setTravel(f.id, 20);
+  s.setNoteSchedule(sub.id, { date: '2026-10-24', startMinute: 540 });
+  const sc = noteSchedule(s.getState(), sub.id)!;
+  assert.deepEqual([sc.travelMinutes, sc.travelSource], [20, 'user-stated']);
+  const g = toEngine(s.getState(), new Date(2026, 9, 23, 9)).goals.find((x) => x.id === f.id)!;
+  assert.deepEqual([g.travelMinutes, g.sessionMinutes], [20, 30]);
+});
+
+test('updateSchedule without an id, and Tell Budge’s duplicate check, mean the folder’s own times', () => {
+  const { s, f, sub } = setup();
+  s.setNoteSchedule(sub.id, { date: '2026-10-24', startMinute: 540 });
+  const mine = noteSchedule(s.getState(), sub.id)!;
+  assert.equal(s.updateSchedule(f.id, { startMinute: 600 }), false, 'no time of its own to change');
+  assert.deepEqual(noteSchedule(s.getState(), sub.id), mine);
+  const r = s.applyPlan({ folder: { id: f.id }, schedules: [{ recur: 'once', days: [], date: '2026-10-24', startMinute: 540, durationMinutes: 60 }], lines: [] }, 'Told Budge');
+  assert.ok(r, 'the same time as the subtask’s is still a new time for the folder');
+  assert.equal(Object.values(s.getState().schedules).filter((x) => x.blockId === null).length, 1);
 });

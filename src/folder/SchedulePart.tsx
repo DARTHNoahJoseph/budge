@@ -65,7 +65,10 @@ export function SchedulePart({ folderId }: { folderId: string }) {
   // Its times still ahead (a folder can hold several — a work rota); the first carries the travel time for all.
   const times = useMemo(() => upcomingSchedules(allSchedules, localDateKey()), [allSchedules]);
   // The travel field follows the first timed time still ahead (else any timed one).
-  const schedule = times.find((x) => x.startMinute !== null) ?? allSchedules.find((x) => x.startMinute !== null) ?? allSchedules[0] ?? null;
+  // The folder's own times first: a subtask's time isn't the folder's.
+  const schedule =
+    times.find((x) => x.startMinute !== null && x.blockId === null) ?? allSchedules.find((x) => x.startMinute !== null && x.blockId === null) ??
+    times.find((x) => x.startMinute !== null) ?? allSchedules.find((x) => x.startMinute !== null) ?? allSchedules[0] ?? null;
   const gravity = useStoreState((s) => s.folders[id]?.gravity ?? null);
   const [allTimes, setAllTimes] = useState(false);
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);

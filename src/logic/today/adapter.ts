@@ -11,6 +11,8 @@ type ScheduleIn = {
   id: string; folderId: string; recur: 'once' | 'weekly'; days: number[]; date: string | null;
   startMinute: number | null; durationMinutes: number | null; travelMinutes: number | null; travelSource: 'user-stated' | null;
   assignedTo?: string | null;
+  /** A subtask's time. */
+  blockId?: string | null;
 };
 
 const GRAVITY: Gravity[] = ['light', 'moderate', 'real', 'heavy', 'critical'];
@@ -75,7 +77,8 @@ export function toEngine(
   const rows = Object.values(s.schedules).filter((x) => liveIds.has(x.folderId) && !theirs(x.assignedTo));
   const othersTimes = new Set(Object.values(s.schedules).filter((x) => theirs(x.assignedTo)).map((x) => x.id));
   const mine = (o: ScheduleBlock) => !theirs(o.assignedTo) && !(o.scheduleId && othersTimes.has(o.scheduleId));
-  const byFolder = new Map(rows.map((x) => [x.folderId, x]));
+  // The goal's length and travel are the folder's own time's (a subtask's time only when it has none).
+  const byFolder = new Map([...rows.filter((x) => x.blockId), ...rows.filter((x) => !x.blockId)].map((x) => [x.folderId, x]));
 
   const goals: Goal[] = live.map((f) => {
     const sc = byFolder.get(f.id);

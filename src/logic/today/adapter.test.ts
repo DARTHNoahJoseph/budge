@@ -87,3 +87,12 @@ test('a folder with several weekly times aims for all their days together', () =
   assert.equal(e.goals[0].cadencePerWeek, 3);
   assert.equal(e.schedules.length, 2);
 });
+
+test('the goal takes its length and travel from the folder’s own time, not a subtask’s', () => {
+  const own = sched('s1', 'g', { durationMinutes: 45, travelMinutes: 20, travelSource: 'user-stated' });
+  const sub = sched('s2', 'g', { recur: 'once', days: [], date: '2026-10-12', durationMinutes: 60, blockId: 'b1' });
+  for (const schedules of [{ s1: own, s2: sub }, { s2: sub, s1: own }]) {
+    const g = toEngine({ folders: { g: folder('g') }, schedules, occurrences: {} }, NOW).goals[0];
+    assert.deepEqual([g.sessionMinutes, g.travelMinutes], [45, 20]);
+  }
+});

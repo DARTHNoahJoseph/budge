@@ -1062,8 +1062,10 @@ export function createStore(
       const { date, startMinute } = when;
       if (block.kind !== 'check' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
       if (startMinute !== null && !(Number.isInteger(startMinute) && startMinute >= 0 && startMinute < 24 * 60)) return false;
+      // Every time of a folder shares its travel: a new one takes the folder's own.
+      const own = Object.values(state.schedules).find((x) => x.folderId === block.folderId && x.blockId === null);
       const next: ScheduleRow = {
-        travelMinutes: null, travelSource: null, assignedTo: null, ...had,
+        travelMinutes: own?.travelMinutes ?? null, travelSource: own?.travelSource ?? null, assignedTo: null, ...had,
         id: had?.id ?? newId(now()), folderId: block.folderId, blockId, recur: 'once', days: [],
         date, startMinute, durationMinutes: startMinute === null ? null : 60,
       };
@@ -1099,7 +1101,7 @@ export function createStore(
     updateSchedule(folderId, patch, scheduleId) {
       const sched = scheduleId
         ? state.schedules[scheduleId]?.folderId === folderId ? state.schedules[scheduleId] : undefined
-        : Object.values(state.schedules).find((x) => x.folderId === folderId);
+        : Object.values(state.schedules).find((x) => x.folderId === folderId && x.blockId === null);
       if (!sched) return false;
       if (patch.durationMinutes != null && (patch.durationMinutes < 5 || patch.durationMinutes > 24 * 60)) return false;
       if (patch.startMinute != null && (patch.startMinute < 0 || patch.startMinute >= 24 * 60)) return false;
@@ -1147,11 +1149,13 @@ export function createStore(
           : null;
       const spaceId = inSpace?.id ?? newSpace?.id ?? null;
       const folder: Folder = existing ?? newFolder(t, title);
-      const travel = Object.values(state.schedules).find((x) => x.folderId === folder.id);
+      // The folder's own times (a subtask's time is the subtask's).
+      const own = Object.values(state.schedules).filter((x) => x.folderId === folder.id && x.blockId === null);
+      const travel = own[0];
       // Never a time the folder already has (saying a rota again), nor the same one twice in one plan.
       const sig = (x: { recur: string; date: string | null; days: number[]; startMinute: number | null; durationMinutes: number | null }) =>
         `${x.recur}|${x.date}|${[...x.days].sort().join(',')}|${x.startMinute}|${x.durationMinutes}`;
-      const have = new Set(Object.values(state.schedules).filter((x) => x.folderId === folder.id).map(sig));
+      const have = new Set(own.map(sig));
       const fresh = plan.schedules.filter((x) => {
         const k = sig(x);
         if (have.has(k)) return false;
