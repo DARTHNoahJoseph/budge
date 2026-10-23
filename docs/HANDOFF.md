@@ -1,6 +1,6 @@
 # Budge 2 — handoff
 
-Last updated: 2026-10-21. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+Last updated: 2026-10-23. Start a new session with: **"Read docs/HANDOFF.md and continue."**
 What changed lately, and what is waiting on the founder at the computer: **`docs/UPDATES.md`**.
 
 Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own, X, Facebook,
@@ -44,7 +44,7 @@ decide, AI only phrases); **nothing leaves the phone** until there is a backend 
 ## Right now — read this first (2026-10-12)
 
 **Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). **Import from Budge 1 is on
-branch `feat/import-budge1`, not merged yet** (phone check: `docs/PHONE-CHECK-BUDGE1.md`). 650 tests on that branch.
+branch `feat/import-budge1`, not merged yet** (phone check: `docs/PHONE-CHECK-BUDGE1.md`). 675 tests on that branch.
 What's new is **0.11.0**. Everything after 0.5.0 was built in cloud sessions (2026-10-11/12), so **it is not on the
 phone yet**. On the Mac, in `~/Documents/budge-2`:
 `git worktree remove --force ../budge-2-b2` (the old WIP worktree; everything in it is on `main`), `git pull`,
@@ -309,10 +309,12 @@ database `budge2.db`, port 8082, no backend. Nothing is shared at runtime or in 
   folders, text inside folders).
 - **Folder (card, 2026-10-21)**: opens as a 70% card over the screen it came from (route `app/folder/[id].tsx`,
   `src/folder/Card.tsx`; swipe down or tap the dim area to close), tabs Urgency / Spaces / Schedule / Notes
-  (`TabRail`), habit/task fan (`KindFan`), editable title, overview with Delete folder (two taps). Notes are dated,
-  pinnable, can be subtasks, and can be put in your own order (`NotesPart`, `NoteRow`, `NoteMenu`); Schedule has a
-  week/month calendar. Urgency (Nudge…Judge, never a score) is the folder's only color. Storage version 7; Supabase
-  `notes_and_kind` migration applied. The icon picker, slash menu, folds and line tools are gone.
+  (`TabRail`), habit/task fan (`KindFan`), editable title, overview with Delete folder (two taps). Notes are message blocks with their date and time
+  under each (add box + Subtask on top; pinned first and draggable, the rest newest first; tap or hold opens a fan of
+  Pin, Subtask/Note, Schedule, Edit, Delete: `NotesPart`, `NoteRow`, `NoteFan`); a subtask can be scheduled
+  (`schedules.block_id`) and shows on Today and the Calendar under its own text; Schedule has a
+  week/month calendar. Urgency (Nudge…Judge, never a score) is the folder's only color. Storage version 8; Supabase
+  `notes_and_kind` and `schedule_block` (2026-10-23) migrations applied. `@expo/ui` pinned at 57.0.22. The icon picker, slash menu, folds and line tools are gone.
 - **Spaces sheet**; **reopens where you left off** (tab, open folder, Home scroll).
 - **The orb replaces the tab bar (founder, 2026-10-10)**: the native tab bar is hidden; the orb's home is
   bottom centre (`src/logic/orb/dock.ts`); tap → a glass bar slides out around it (Home · Today · orb ·

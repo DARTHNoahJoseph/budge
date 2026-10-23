@@ -25,6 +25,34 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-23
 
+- **Notes as messages** (spec `docs/superpowers/specs/2026-10-23-notes-as-messages.md`, plan
+  `docs/superpowers/plans/2026-10-23-notes-as-messages.md`; commits `8d69e8d`, `6f880d1`, `c087d8f`, `cac68ee`,
+  `975c3b8`). Not yet tried on a phone.
+  - **What changed.** Every note is its own message block with its date and time under it. The add box and Subtask
+    toggle are on top. Pinned notes come first (hold one and drag to reorder them); everything else is newest first.
+    Tap or hold a note and its options fan out like the orb: Pin, Subtask/Note, Schedule, Edit, Delete. Tapping
+    anywhere else closes the fan and does nothing more. A subtask can be scheduled (date + time, or all day); it then
+    shows on Today, the Calendar and the Schedule tab under its own text, with the folder's title beside it.
+  - **Under the hood.** Storage 8 (`schedules.block_id`); the Supabase column was applied 2026-10-23. `@expo/ui` is
+    pinned at 57.0.22 (already in the build, so this ships over the air; `expo-doctor` now also lists it in its
+    patch-version check, which is expected).
+  - **Question for you.** Should Home keep showing each folder's latest note line? Notifications still use the
+    folder's title for a subtask's time.
+  - **What to check on the phone.**
+    1. Tap a note: the fan springs out from your finger (icon and name, glow when pressed) and stays inside the card near every edge.
+    2. With the fan open, tap empty space, another note, the add box, a tab, the title or the dim area, or try to scroll: the fan closes and nothing else happens.
+    3. Hold an unpinned note still: haptic, and the fan opens while you hold.
+    4. Hold a pinned note and let go: the fan opens. Hold and move: it lifts and follows; drop it between pinned notes and it lands there; Undo restores the order. The page doesn't scroll and the card doesn't close while dragging.
+    5. A plain vertical swipe on a note scrolls the page; a downward swipe from a note at the top of the page still closes the card.
+    6. Pin a note: it goes first under "Pinned", tinted, with a pin. Unpin: it returns among the rest by date.
+    7. Subtask/Note toggles the checkbox; ticking it doesn't open the fan; a done subtask is struck through and faint.
+    8. Schedule a subtask: the picker appears under it and fits the narrow page. Set: the chip shows the date and time, and it appears on Today, the Calendar and the Schedule tab. Reschedule starts at that time; Clear removes it; All day is date only.
+    9. Edit: the text edits in place and saves as you type; Return or tapping away ends it.
+    10. Delete: the note goes with an Undo toast; Undo brings it back with its schedule.
+    11. VoiceOver: a note reads its text, Pinned/Subtask/Done, "Written…" and "Scheduled…"; double-tap opens the options; pinned notes offer Move up and Move down.
+    12. Reduce Motion: the options fade in place and the lift is a crossfade.
+    13. Switch tab or close the card with the fan open: the fan is gone.
+
 - **Notes as messages, step 2: Today and the Calendar show a subtask's time by its text.** A subtask's time reads as
   the subtask's first line (the folder's title if it has no text), in the folder's urgency color; tapping still opens
   the folder and check-ins work as for any point. The folder's title sits beside it on Today and under it on tall
@@ -34,7 +62,7 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   time). Making the subtask a plain note or deleting it takes the time off in the same Undo; ticking it doesn't. The
   folder's own times leave subtask times alone. `block_id` syncs with shared Spaces; the server needs
   `supabase/migrations/20261023000001_schedule_block.sql` applied before this update ships (Claude applies it).
-- **Mockup: Notes as messages** (for your OK before the app changes) — https://claude.ai/artifact/F4zLg3Veg9cd8MfJ2nznHB,
+- **Mockup: Notes as messages** (built — see above) — https://claude.ai/artifact/F4zLg3Veg9cd8MfJ2nznHB,
   Notes tab. Each note is its own soft block with its date and time always under it (bottom left, smaller); "+ Add
   note" and "☐ Subtask" on top; pinned notes first (hold one and drag to move it), the rest newest first; tap or hold a
   note and its options fan out like the orb (Pin, Subtask/Note, Schedule for subtasks, Edit, Delete); a subtask can be
