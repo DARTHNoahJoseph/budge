@@ -2,7 +2,8 @@
 
 Noah steers the work from the phone during the day; this file is the one-stop catch-up for the computer.
 Newest first. Every change made while Noah is away gets an entry here, committed with the work.
-`docs/HANDOFF.md` stays the full picture; this is what changed and what's waiting on you.
+`docs/HANDOFF.md` stays the full picture; this is what changed and what's waiting on you. Starting a new chat:
+`docs/NEXT-CHAT.md`.
 
 ## Waiting on you at the computer
 
