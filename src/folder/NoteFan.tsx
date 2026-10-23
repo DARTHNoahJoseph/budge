@@ -106,6 +106,8 @@ export function NoteFan({ options, origin, spots, onChoose, onClose }: {
   const progress = [useSharedValue(0), useSharedValue(0), useSharedValue(0), useSharedValue(0), useSharedValue(0)];
   const shown = options.slice(0, MAX);
   const closing = useRef(false);
+  const backstop = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (backstop.current) clearTimeout(backstop.current); }, []);
 
   useEffect(() => {
     progress.forEach((v, i) => {
@@ -124,6 +126,8 @@ export function NoteFan({ options, origin, spots, onChoose, onClose }: {
       'worklet';
       if (done) runOnJS(onClose)();
     };
+    // Backstop: if the completion ever reports done=false, the fan still goes (onClose is seq-guarded, so a second call is harmless).
+    backstop.current = setTimeout(onClose, (reduce ? CROSSFADE_MS : 140) + 250);
     progress.forEach((v, i) => {
       v.value = withTiming(0, { duration: reduce ? CROSSFADE_MS : 140 }, i === 0 ? closed : undefined);
     });
@@ -139,7 +143,7 @@ export function NoteFan({ options, origin, spots, onChoose, onClose }: {
   const dot = useAnimatedStyle(() => ({ opacity: 0.35 * progress[0].value }));
 
   return (
-    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+    <View style={StyleSheet.absoluteFill} accessibilityViewIsModal onAccessibilityEscape={tuck}>
       {/* The catcher: any touch that isn't on an option tucks the fan in, and goes no further. */}
       <RNPressable accessibilityLabel={S.a11y.closeMenu} onPressIn={tuck} onPress={tuck} style={StyleSheet.absoluteFill} />
       <Animated.View

@@ -36,6 +36,7 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   - **Under the hood.** Storage 8 (`schedules.block_id`); the Supabase column was applied 2026-10-23. `@expo/ui` is
     pinned at 57.0.22 (already in the build, so this ships over the air; `expo-doctor` now also lists it in its
     patch-version check, which is expected).
+  - Fan backstops: it always closes; VoiceOver escape closes just the fan.
   - **Question for you.** Should Home keep showing each folder's latest note line? Notifications still use the
     folder's title for a subtask's time.
   - **What to check on the phone.**
