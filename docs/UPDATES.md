@@ -23,6 +23,14 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-23
+
+- **Mockup: Notes as messages** (for your OK before the app changes) — https://claude.ai/artifact/F4zLg3Veg9cd8MfJ2nznHB,
+  Notes tab. Each note is its own soft block with its date and time always under it (bottom left, smaller); "+ Add
+  note" and "☐ Subtask" on top; pinned notes first (hold one and drag to move it), the rest newest first; tap or hold a
+  note and its options fan out like the orb (Pin, Subtask/Note, Schedule for subtasks, Edit, Delete); a subtask can be
+  given a date and time, shown on it and marked in the Schedule calendar.
+
 ## 2026-10-21
 
 - **Fix: "SWIPE DOWN TO CLOSE" sits just above the folder card again** (founder: it wasn't where it should be). It was

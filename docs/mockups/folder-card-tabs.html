@@ -161,6 +161,45 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
 .n .box { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--ink-faint); flex: none; margin-top: 1px; display: grid; place-items: center; color: #fff; font-size: 13px; }
 .n .box.on { background: var(--accent); border-color: var(--accent); }
 .n .ts { font-size: 12px; color: var(--ink-faint); }
+/* Notes as messages: each its own soft block, text over the background, its date and time under it on the left. */
+.msgs { display: grid; gap: 8px; }
+.grouplabel { display: flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
+.grouplabel svg { width: 13px; height: 13px; }
+.msg { background: var(--ground); border-radius: 16px; padding: 11px 13px 8px; display: grid; gap: 6px; cursor: pointer; position: relative;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: pan-y; transition: transform .18s ease, box-shadow .18s ease; }
+.msg.pinned { background: color-mix(in srgb, var(--accent) 9%, var(--ground)); }
+.msg.held { transform: scale(.985); }
+.msg.dragging { transition: none; z-index: 5; box-shadow: 0 12px 26px var(--tab-shade); background: var(--surface); }
+.msg .mrow { display: flex; gap: 10px; align-items: flex-start; }
+.msg .mt { flex: 1; min-width: 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
+.msg.done .mt { color: var(--ink-faint); text-decoration: line-through; }
+.msg .box { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--ink-faint); flex: none; margin-top: 1px; display: grid; place-items: center; color: #fff; font-size: 13px; }
+.msg .box.on { background: var(--accent); border-color: var(--accent); }
+.msg .pinmark { color: var(--accent); flex: none; }
+.msg .pinmark svg { width: 14px; height: 14px; }
+.msg .meta { font-size: 11.5px; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.msg .due { display: inline-flex; align-items: center; gap: 5px; justify-self: start; font-size: 12.5px; font-weight: 600; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent); padding: 4px 9px; border-radius: 999px; }
+.msg .due svg { width: 14px; height: 14px; }
+.msgedit { width: 100%; border: 0; background: var(--surface); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 15px; color: var(--ink); }
+.pick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pick input { border: 0; background: var(--surface); border-radius: 10px; padding: 8px; font: inherit; color: var(--ink); }
+.pick button { border: 0; background: var(--accent); color: #fff; border-radius: 10px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+.pick button.ghost { background: transparent; color: var(--ink-soft); }
+.msgfan { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
+.msgfan.open { pointer-events: auto; }
+.morigin { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--accent); opacity: .35; }
+.mopt { position: absolute; width: 64px; height: 54px; margin: -27px 0 0 -32px; border: 0; background: transparent; display: grid; place-items: center; align-content: center; gap: 2px;
+  color: var(--ink); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; isolation: isolate;
+  opacity: 0; transform: translate(0, 0) scale(.6); transition: transform .34s cubic-bezier(.2,.9,.25,1) var(--d), opacity .2s ease var(--d); }
+.mopt::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; z-index: -1; opacity: 0; transition: opacity .09s ease;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 45%, transparent) 0%, color-mix(in srgb, var(--accent) 20%, transparent) 38%, transparent 72%); }
+.mopt:hover::before, .mopt:active::before { opacity: 1; }
+.mopt svg { width: 24px; height: 24px; }
+.mopt span { text-shadow: 0 1px 6px var(--surface), 0 0 2px var(--surface); }
+.mopt.danger { color: var(--stop); }
+.msgfan.open .mopt { opacity: 1; transform: translate(var(--x), var(--y)) scale(1); }
+@media (prefers-reduced-motion: reduce) { .mopt { transition: opacity .2s ease; transform: translate(var(--x), var(--y)); } }
 .add { display: flex; gap: 8px; align-items: center; background: var(--ground); border-radius: 14px; padding: 6px 6px 6px 12px; }
 .add .plus { color: var(--accent); font-size: 20px; font-weight: 600; line-height: 1; }
 .add input { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: var(--ink); padding: 8px 0; }
@@ -194,6 +233,7 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 700; letter
     <nav class="rail" id="rail" role="tablist" aria-label="Folder parts"></nav>
     <div class="panel" id="panel"></div>
   </div>
+  <div class="msgfan" id="msgfan" hidden></div>
 </section>
 
 <script>
@@ -208,8 +248,8 @@ const folders = [
     notes: [
       { t: 'Talk to everyone: Vargas and gang', at: '2026-10-02T00:19', step: true, done: true },
       { t: 'About five cameras, three main sewers including me, 2 assistants', at: '2026-10-02T00:21' },
-      { t: 'Co-manager, possibly Kai', at: '2026-10-09T16:20', step: true },
-      { t: 'Invites need to go out. A creative-focused evening.', at: '2026-10-20T09:05' },
+      { t: 'Co-manager, possibly Kai', at: '2026-10-09T16:20', step: true, due: '2026-10-24T10:00' },
+      { t: 'Invites need to go out. A creative-focused evening.', at: '2026-10-20T09:05', pin: true },
     ] },
   { title: 'Sewing Club', urgency: 'nudge', kind: null, spaces: ['SoHarlem'], schedule: 'Wednesdays · 7–11 pm', days: [3], once: null,
     notes: [{ t: 'Helped Marcus; we sewed his sweater together for the most part. One or two more sessions.', at: '2026-09-23T23:45' }] },
@@ -301,7 +341,7 @@ function renderRail() {
 }
 
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const on = (f, d) => (f.days || []).includes(d.getDay()) || f.once === ymd(d);
+const on = (f, d) => (f.days || []).includes(d.getDay()) || f.once === ymd(d) || (f.notes || []).some((n) => n.step && n.due && n.due.slice(0, 10) === ymd(d));
 function calendar(f) {
   const today = ymd(TODAY);
   const cell = (d, dim) => `<span class="cd${dim ? ' dim' : ''}${ymd(d) === today ? ' today' : ''}${on(f, d) ? ' on' : ''}" ${on(f, d) && f.urgency ? `style="--cc:${cssVar(f.urgency)}"` : ''}>${d.getDate()}</span>`;
@@ -356,25 +396,130 @@ function renderPanel() {
   } else if (open === 'schedule') {
     html += section('schedule', `${f.schedule ? `<p class="when">${f.schedule}</p>` : `<button class="pill" type="button">+ Add a time</button>`}${calendar(f)}`);
   } else if (open === 'notes') {
-    // Pinned notes on top; the rest newest first under day headers, until someone drags them into their own order.
-    const { pinned, rest } = noteOrder(f);
-    const note = (i) => { const n = f.notes[i]; return `<div class="nwrap" data-i="${i}">
-        <button class="n" type="button" data-note="${i}" aria-label="${n.pin ? 'Pinned. ' : ''}${esc(n.t)}. ${timeLabel(new Date(n.at))}"><span class="row">${n.step ? `<span class="box ${n.done ? 'on' : ''}" data-tick="${i}">${n.done ? '✓' : ''}</span>` : ''}<span class="nt">${esc(n.t)}</span>${n.pin ? `<span class="pinmark" aria-hidden="true">${PIN}</span>` : ''}</span>${shownTs === i ? `<span class="ts">${timeLabel(new Date(n.at))}</span>` : ''}</button>
-        <span class="grip" data-grip role="button" aria-label="Drag to reorder ${esc(n.t)}">≡</span></div>${holdAsk === i ? `
-        <div class="ask" role="group" aria-label="Note options"><button type="button" class="askopt" data-askstep="${i}">${n.step ? 'Make it a note' : 'Make it a subtask'}</button><button type="button" class="askopt" data-askpin="${i}">${n.pin ? 'Unpin' : 'Pin to top'}</button><button type="button" class="askno" data-askno>Cancel</button></div>` : ''}`; };
-    let restHtml;
-    if (f.custom) restHtml = `<div class="day ordhead"><span>Your order</span><button type="button" class="reset" data-resetorder>Newest first</button></div>${rest.map(note).join('')}`;
-    else {
-      let last = null; restHtml = rest.map((i) => { const l = dayLabel(new Date(f.notes[i].at)); const h = l !== last ? `<div class="day" role="heading" aria-level="3">${l}</div>` : ''; last = l; return h + note(i); }).join('');
-    }
-    html += section('notes', `
-      <form class="add" id="addForm"><span class="plus" aria-hidden="true">+</span><input id="noteInput" placeholder="Add note" aria-label="Add note" autocomplete="off" enterkeyhint="done"><button class="stepbtn" type="button" id="stepBtn" aria-pressed="${stepMode}">☐ Subtask</button></form>
-      ${pinned.length ? `<div class="notes ngroup" data-group="pin"><div class="day pinhead" role="heading" aria-level="3">${PIN}Pinned</div>${pinned.map(note).join('')}</div>` : ''}
-      <div class="notes ngroup" data-group="rest">${restHtml || (pinned.length ? '' : '<p class="muted">No notes yet. The first one goes above.</p>')}</div>
-      <p class="hint">Tap a note to see when it was written. Hold a note to pin it or make it a subtask. Drag ≡ to reorder.</p>`);
+    html += section('notes', notesHTML(f));
   }
   document.getElementById('panel').innerHTML = html;
 }
+
+// ── Notes as messages (founder, 2026-10-23) ───────────────────────────────────────────────────────────────────────
+// Each note is its own block: text over a soft background, its date and time always shown under it on the left in a
+// smaller size. Pinned notes on top (in their own order — hold one and drag to move it); the rest newest first.
+// Tap a note, or hold it still, and its options fan out like the orb. A subtask can be given a date and time.
+let editing = null, scheduling = null;
+const ICON = {
+  pin: PIN,
+  unpin: SVG('<path d="M9 4h6l-1 6 3 3H7l3-3-1-6Z"/><path d="M12 13v7M4 4l16 16"/>'),
+  sub: SVG('<rect x="4.5" y="4.5" width="15" height="15" rx="4"/><path d="m8.5 12.3 2.4 2.4 4.6-4.9"/>'),
+  note: SVG('<path d="M6 4h9l4 4v12H6z"/><path d="M9 12h7M9 15.5h5"/>'),
+  sched: SVG('<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/>'),
+  edit: SVG('<path d="M5 19h4L19 9l-4-4L5 15z"/><path d="m13.5 6.5 4 4"/>'),
+  del: SVG('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>'),
+};
+function dueLabel(s) { const d = new Date(s); let h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0'); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]} · ${h}:${m} ${ap}`; }
+function msgOrder(f) {
+  f.pinOrder = (f.pinOrder || []).filter((i) => f.notes[i] && f.notes[i].pin);
+  f.notes.forEach((n, i) => { if (n.pin && !f.pinOrder.includes(i)) f.pinOrder.unshift(i); });
+  const rest = f.notes.map((_, i) => i).filter((i) => !f.notes[i].pin).sort((a, b) => f.notes[b].at.localeCompare(f.notes[a].at));
+  return { pinned: [...f.pinOrder], rest };
+}
+function notesHTML(f) {
+  const { pinned, rest } = msgOrder(f);
+  const msg = (i) => {
+    const n = f.notes[i];
+    const body = editing === i
+      ? `<input class="msgedit" id="msgEdit" data-editof="${i}" value="${esc(n.t)}" aria-label="Edit note">`
+      : `<span class="mt">${esc(n.t)}</span>`;
+    return `<div class="msg${n.pin ? ' pinned' : ''}${n.step && n.done ? ' done' : ''}" data-msg="${i}" role="button" tabindex="0"
+        aria-label="${n.pin ? 'Pinned. ' : ''}${n.step ? (n.done ? 'Done subtask. ' : 'Subtask. ') : ''}${esc(n.t)}. ${timeLabel(new Date(n.at))}${n.due ? `. Scheduled ${dueLabel(n.due)}` : ''}">
+      <div class="mrow">${n.step ? `<span class="box ${n.done ? 'on' : ''}" data-tick="${i}" role="checkbox" aria-checked="${!!n.done}">${n.done ? '✓' : ''}</span>` : ''}${body}${n.pin ? `<span class="pinmark" aria-hidden="true">${PIN}</span>` : ''}</div>
+      ${n.due ? `<div class="due">${ICON.sched}<span>${dueLabel(n.due)}</span></div>` : ''}
+      ${scheduling === i ? `<div class="pick"><input type="datetime-local" id="dueInput" data-dueof="${i}" value="${n.due || '2026-10-24T10:00'}" aria-label="Date and time"><button type="button" data-savedue="${i}">Set</button>${n.due ? `<button type="button" class="ghost" data-cleardue="${i}">Clear</button>` : ''}</div>` : ''}
+      <div class="meta">${timeLabel(new Date(n.at))}</div>
+    </div>`;
+  };
+  return `
+    <form class="add" id="addForm"><span class="plus" aria-hidden="true">+</span><input id="noteInput" placeholder="Add note" aria-label="Add note" autocomplete="off" enterkeyhint="send"><button class="stepbtn" type="button" id="stepBtn" aria-pressed="${stepMode}">☐ Subtask</button></form>
+    ${pinned.length ? `<div class="msgs" data-group="pin"><div class="grouplabel">${PIN}Pinned</div>${pinned.map(msg).join('')}</div>` : ''}
+    <div class="msgs" data-group="rest">${rest.map(msg).join('') || (pinned.length ? '' : '<p class="muted">No notes yet. Write one above.</p>')}</div>
+    <p class="hint">Tap or hold a note for its options. Hold a pinned note and drag to move it.</p>`;
+}
+
+// The note's options fan out from where it was touched, like the orb: icon and name, no circles, a glow under the finger.
+let msgFanFor = null;
+function msgFanOut(i, x, y) {
+  const n = cur.notes[i]; msgFanFor = i;
+  const opts = [
+    [n.pin ? 'unpin' : 'pin', n.pin ? 'Unpin' : 'Pin'],
+    [n.step ? 'note' : 'sub', n.step ? 'Note' : 'Subtask'],
+    ...(n.step ? [['sched', n.due ? 'Reschedule' : 'Schedule']] : []),
+    ['edit', 'Edit'], ['del', 'Delete'],
+  ];
+  const fan = document.getElementById('msgfan'); const box = sheet.getBoundingClientRect();
+  const R = 74, cx = Math.min(Math.max(x - box.left, R + 36), box.width - R - 36), cy = Math.max(y - box.top, R + 40);
+  // Spread over the top, from 9 o'clock to 3 o'clock.
+  fan.innerHTML = opts.map(([k, label], j) => {
+    const a = (180 - (180 * j) / (opts.length - 1)) * Math.PI / 180;
+    return `<button type="button" class="mopt${k === 'del' ? ' danger' : ''}" data-mopt="${k}" aria-label="${label}"
+      style="left:${cx}px;top:${cy}px;--x:${Math.round(Math.cos(a) * R)}px;--y:${Math.round(-Math.sin(a) * R)}px;--d:${j * 30}ms">${ICON[k]}<span>${label}</span></button>`;
+  }).join('') + `<span class="morigin" style="left:${cx}px;top:${cy}px"></span>`;
+  fan.hidden = false; requestAnimationFrame(() => requestAnimationFrame(() => fan.classList.add('open')));
+  if (navigator.vibrate) navigator.vibrate(8);
+}
+function msgFanShut() { const fan = document.getElementById('msgfan'); fan.classList.remove('open'); msgFanFor = null; setTimeout(() => { if (!fan.classList.contains('open')) fan.hidden = true; }, 250); }
+
+// Wired once the card exists (see the bottom of the script).
+const initMsgs = () => {
+  // Tap / hold-still → fan; hold then move on a pinned note → drag to reorder pinned notes.
+  let p = null;
+  sheet.addEventListener('pointerdown', (e) => {
+    const m = e.target.closest('[data-msg]');
+    if (!m || e.target.closest('[data-tick], .pick, #msgEdit') || msgFanFor !== null) return;
+    const i = +m.dataset.msg;
+    p = { i, el: m, x: e.clientX, y: e.clientY, held: false, dragging: false, moved: false };
+    p.timer = setTimeout(() => { if (!p) return; p.held = true; m.classList.add('held'); if (navigator.vibrate) navigator.vibrate(10); }, 420);
+  }, true);
+  sheet.addEventListener('pointermove', (e) => {
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    if (!p.held) { if (Math.hypot(dx, dy) > 8) { clearTimeout(p.timer); p = null; } return; } // moved first: it's a scroll
+    if (!p.dragging && Math.abs(dy) > 6 && cur.notes[p.i].pin) { p.dragging = true; p.el.classList.add('dragging'); p.el.setPointerCapture?.(e.pointerId); }
+    if (p.dragging) { e.preventDefault(); p.el.style.transform = `translateY(${dy}px)`; }
+  }, true);
+  const end = (e) => {
+    if (!p) return; const q = p; p = null; clearTimeout(q.timer); q.el.classList.remove('held');
+    if (q.dragging) {
+      const r = q.el.getBoundingClientRect(), mid = r.top + r.height / 2;
+      const group = q.el.parentElement, others = [...group.querySelectorAll(':scope > .msg')].filter((x) => x !== q.el);
+      const at = others.filter((x) => { const b = x.getBoundingClientRect(); return b.top + b.height / 2 < mid; }).length;
+      const ids = others.map((x) => +x.dataset.msg); ids.splice(at, 0, q.i); cur.pinOrder = ids;
+      q.el.style.transform = ''; suppressClick = true; renderPanel(); return;
+    }
+    if (e.type === 'pointerup') { suppressClick = true; msgFanOut(q.i, q.x, q.y); }
+  };
+  sheet.addEventListener('pointerup', end, true); sheet.addEventListener('pointercancel', end, true);
+  let suppressClick = false;
+  sheet.addEventListener('click', (e) => {
+    if (suppressClick && e.target.closest('[data-msg]')) { suppressClick = false; e.stopPropagation(); return; }
+    suppressClick = false;
+    const o = e.target.closest('[data-mopt]');
+    if (o) {
+      e.stopPropagation(); const i = msgFanFor, n = cur.notes[i], k = o.dataset.mopt; msgFanShut();
+      if (k === 'pin' || k === 'unpin') { n.pin = !n.pin; if (n.pin) cur.pinOrder = [i, ...(cur.pinOrder || [])]; }
+      else if (k === 'sub' || k === 'note') { n.step = !n.step; if (!n.step) { n.done = false; delete n.due; } }
+      else if (k === 'sched') scheduling = i;
+      else if (k === 'edit') editing = i;
+      else if (k === 'del') cur.notes.splice(i, 1), cur.pinOrder = (cur.pinOrder || []).filter((x) => x !== i).map((x) => (x > i ? x - 1 : x));
+      render(); if (k === 'edit') { const inp = document.getElementById('msgEdit'); inp && (inp.focus(), inp.select()); }
+      return;
+    }
+    if (msgFanFor !== null && !e.target.closest('#msgfan')) { e.stopPropagation(); msgFanShut(); return; }
+    const sv = e.target.closest('[data-savedue]'); if (sv) { e.stopPropagation(); const i = +sv.dataset.savedue, v = document.getElementById('dueInput').value; if (v) cur.notes[i].due = v; scheduling = null; renderPanel(); return; }
+    const cl = e.target.closest('[data-cleardue]'); if (cl) { e.stopPropagation(); delete cur.notes[+cl.dataset.cleardue].due; scheduling = null; renderPanel(); return; }
+  }, true);
+  const saveEdit = () => { const inp = document.getElementById('msgEdit'); if (!inp) return; const t = inp.value.trim(); if (t) cur.notes[+inp.dataset.editof].t = t; editing = null; renderPanel(); };
+  sheet.addEventListener('keydown', (e) => { if (e.target.id === 'msgEdit' && e.key === 'Enter') { e.preventDefault(); saveEdit(); } });
+  sheet.addEventListener('focusout', (e) => { if (e.target.id === 'msgEdit') setTimeout(saveEdit, 0); });
+};
 
 function render() { renderRail(); renderPanel(); }
 function openFolder(i) { calAt = new Date('2026-10-20T12:00'); document.getElementById('rail').dataset.f = ''; cur = folders[i]; open = 'notes'; shownTs = null; delArmed = null; holdAsk = null; fanShut(); render(); scrim.classList.add('on'); sheet.classList.add('on'); }
@@ -505,5 +650,6 @@ let suppressKindClick = false;
   zone.addEventListener('pointerup', end); zone.addEventListener('pointercancel', end);
 })();
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.classList.contains('on')) closeFolder(); });
+initMsgs();
 renderList();
 </script>
