@@ -128,6 +128,7 @@ export function DayView({
                   }
                 >
                   <Text variant="footnote" numberOfLines={height > 40 ? 2 : 1} style={{ color: b.external ? p.inkSoft : '#FFFFFF' }}>{b.title}</Text>
+                  {b.folderTitle && height > 40 ? <Text variant="caption" numberOfLines={1} style={{ color: '#FFFFFF', opacity: 0.85 }}>{b.folderTitle}</Text> : null}
                   {resizing?.id === o.id ? <Text variant="caption" style={{ color: '#FFFFFF' }}>{formatMinute(b.startMinute)}–{formatMinute((b.startMinute + len) % 1440)}</Text> : null}
                 </View>
                 {b.resizable && onResize ? (

@@ -4,7 +4,8 @@ import type { toEngine } from '../logic/today/adapter';
 import { isResizable } from '../logic/calendar/geometry';
 import { CHARACTER } from '../design/palette';
 
-export type CalBlock = { id: string; folderId: string; title: string; startMinute: number; endMinute: number; color: string; done: boolean; finished?: boolean;
+export type CalBlock = { id: string; folderId: string; title: string; startMinute: number; endMinute: number; color: string; done: boolean;
+  /** The folder's title, when `title` is a subtask's text. */ folderTitle?: string; finished?: boolean;
   /** A schedule's own regular point (not a moved one): its length can be dragged. */ resizable?: boolean;
   /** An event from the phone's calendar: shown, never opened or changed. */ external?: boolean;
   /** The schedule it comes from (a folder can hold several). */ scheduleId?: string };
@@ -19,8 +20,9 @@ export function blocksByDay(engine: ReturnType<typeof toEngine>, from: string, d
     // A decided miss that was moved shows where it went, not where it was.
     if (b.status === 'missed' && b.recoveryChoice && b.recoveryChoice !== 'skip' && b.recoveryChoice !== 'acknowledge') continue;
     const key = engine.colors[b.goalId] as keyof typeof CHARACTER | undefined;
+    const own = b.scheduleId ? engine.scheduleTitles[b.scheduleId] : undefined;
     (out[b.date] ??= []).push({
-      id: b.id, folderId: b.goalId, title: titles.get(b.goalId)!, startMinute: b.startMinute,
+      id: b.id, folderId: b.goalId, title: own || titles.get(b.goalId)!, ...(own ? { folderTitle: titles.get(b.goalId)! } : {}), startMinute: b.startMinute,
       endMinute: b.startMinute + b.durationMinutes, color: key ? CHARACTER[key] : CHARACTER.budge, done: b.status === 'done',
       resizable: isResizable(b, storedIds), scheduleId: b.scheduleId,
     });

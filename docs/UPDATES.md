@@ -25,6 +25,10 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-23
 
+- **Notes as messages, step 2: Today and the Calendar show a subtask's time by its text.** A subtask's time reads as
+  the subtask's first line (the folder's title if it has no text), in the folder's urgency color; tapping still opens
+  the folder and check-ins work as for any point. The folder's title sits beside it on Today and under it on tall
+  Calendar blocks; the Schedule tab's list names the subtask too.
 - **Notes as messages, step 1: a subtask can hold a time (storage only, nothing on screen yet).** Storage 8 adds
   `schedules.block_id`: a subtask's time is a one-time schedule of its folder pointing at it (an hour when it has a
   time). Making the subtask a plain note or deleting it takes the time off in the same Undo; ticking it doesn't. The

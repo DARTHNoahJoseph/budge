@@ -34,6 +34,8 @@ export interface Bullet {
 export interface PlannerBlock {
   id: string;
   title: string;
+  /** The folder's title, when `title` is a subtask's text. */
+  folderTitle?: string;
   startMinute: number;
   endMinute: number;
   time: string;
@@ -104,6 +106,8 @@ export function buildWeekPayload(input: {
   dismissed: string[];
   /** Goal id → urgency color key (from the board's ideas). */
   colors: Record<string, string>;
+  /** Schedule id → a subtask's text, for a subtask's time. */
+  scheduleTitles?: Record<string, string>;
 }): WeekPayload {
   const { goals, view, profile, now, colors } = input;
   const today = localDateKey(0, now);
@@ -122,7 +126,8 @@ export function buildWeekPayload(input: {
         const leave = leaveByMinute(b, goal);
         return {
           id: b.id,
-          title: goal.title,
+          title: (b.scheduleId && input.scheduleTitles?.[b.scheduleId]) || goal.title,
+          ...(b.scheduleId && input.scheduleTitles?.[b.scheduleId] ? { folderTitle: goal.title } : {}),
           startMinute: b.startMinute,
           endMinute: end,
           time: `${formatMinute(b.startMinute)}–${formatMinute(end % 1440)}`,

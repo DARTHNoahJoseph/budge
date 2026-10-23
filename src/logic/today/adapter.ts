@@ -54,12 +54,17 @@ export function profileFrom(kv: Record<string, string>): UserProfile {
   };
 }
 
+/** A subtask's text as a title: its first line, trimmed ('' when it has none or is gone). */
+export function subtaskTitle(body: string | undefined): string {
+  return (body ?? '').split('\n')[0].trim();
+}
+
 /**
  * `me`: who's signed in (shared Spaces). A time assigned to someone else — and its check-ins — isn't part of this
  * person's day (Today, Calendar, the widget, nudges): it's on theirs. Unassigned times are everyone's.
  */
 export function toEngine(
-  s: { folders: Record<string, FolderIn>; schedules: Record<string, ScheduleIn>; occurrences: Record<string, ScheduleBlock> },
+  s: { folders: Record<string, FolderIn>; schedules: Record<string, ScheduleIn>; occurrences: Record<string, ScheduleBlock>; blocks?: Record<string, { body: string }> },
   now: Date,
   me: string | null = null,
 ): {
@@ -68,6 +73,8 @@ export function toEngine(
   stored: ScheduleBlock[];
   colors: Record<string, string>;
   anytime: { folderId: string; title: string; date: string | null; days: number[] }[];
+  /** Schedule id → the subtask's text, for a subtask's time (the folder's own times keep the folder's title). */
+  scheduleTitles: Record<string, string>;
   /** Done folders' past check-ins: finished work stays visible on the days it happened (never in the engines). */
   history: { block: ScheduleBlock; title: string; color: string | null }[];
 } {
@@ -103,11 +110,16 @@ export function toEngine(
     };
   });
 
+  const scheduleTitles: Record<string, string> = {};
+  for (const x of rows) {
+    const t = x.blockId ? subtaskTitle(s.blocks?.[x.blockId]?.body) : '';
+    if (t) scheduleTitles[x.id] = t;
+  }
   const schedules: Schedule[] = [];
   const anytime: { folderId: string; title: string; date: string | null; days: number[] }[] = [];
   for (const x of rows) {
     if (x.startMinute === null) {
-      anytime.push({ folderId: x.folderId, title: s.folders[x.folderId].title || 'Untitled', date: x.date, days: x.days });
+      anytime.push({ folderId: x.folderId, title: scheduleTitles[x.id] ?? (s.folders[x.folderId].title || 'Untitled'), date: x.date, days: x.days });
       continue;
     }
     schedules.push({
@@ -137,5 +149,5 @@ export function toEngine(
       const key = f.color ? COLOR_KEY[f.color.toLowerCase()] : undefined;
       return { block, title: f.title || 'Untitled', color: key ?? null };
     });
-  return { goals, schedules, stored, colors, anytime, history };
+  return { goals, schedules, stored, colors, anytime, scheduleTitles, history };
 }

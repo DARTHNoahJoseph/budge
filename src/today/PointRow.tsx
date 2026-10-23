@@ -82,7 +82,7 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
   const rowStyle = useAnimatedStyle(() => ({ transform: [{ translateX: dx.value }] }));
   const gesture = Gesture.Exclusive(hold, swipe, double, single);
 
-  const label = [block.title, block.time, block.leaveBy ? `leave by ${block.leaveBy}` : null, done ? 'done' : null].filter(Boolean).join(', ');
+  const label = [block.title, block.folderTitle, block.time, block.leaveBy ? `leave by ${block.leaveBy}` : null, done ? 'done' : null].filter(Boolean).join(', ');
 
   return (
     <View>
@@ -115,6 +115,7 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
             <Text variant="headline" style={{ textDecorationLine: done ? 'line-through' : 'none' }}>{block.title}</Text>
             <Text variant="subhead" color="inkSoft">
               {block.time}
+              {block.folderTitle ? ` · ${block.folderTitle}` : ''}
               {block.leaveBy && !done ? ` · Leave by ${block.leaveBy}` : ''}
               {settled ? ' · Moved on' : ''}
             </Text>

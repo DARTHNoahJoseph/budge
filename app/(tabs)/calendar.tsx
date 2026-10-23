@@ -42,10 +42,11 @@ export default function Calendar() {
   const folders = useStoreState((s) => s.folders);
   const schedules = useStoreState((s) => s.schedules);
   const occurrences = useStoreState((s) => s.occurrences);
+  const blocks = useStoreState((s) => s.blocks);
   const level = (useStoreState((s) => s.kv['calendar.level']) || 'week') as Level;
   const day = useStoreState((s) => s.kv['calendar.day']) || today;
   const me = useStoreState((s) => s.kv['sync.me'] ?? null);
-  const engine = useMemo(() => toEngine({ folders, schedules, occurrences }, now, me), [folders, schedules, occurrences, now, me]);
+  const engine = useMemo(() => toEngine({ folders, schedules, occurrences, blocks }, now, me), [folders, schedules, occurrences, blocks, now, me]);
 
   const grid = useMemo(() => monthGrid(day), [day]);
   const week = useMemo(() => weekOf(day), [day]);

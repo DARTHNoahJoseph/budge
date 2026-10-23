@@ -97,3 +97,19 @@ test('the day does not end while a miss still needs a decision', () => {
   const decided = { 'g@2026-10-10': { ...missed['g@2026-10-10'], recoveryChoice: 'skip' } };
   assert.equal(model(f, s, decided).ended, true);
 });
+
+test('Today titles a subtask time with its text, keeps the folder title beside it, and it checks in like any point', () => {
+  const m = todayModel({
+    engine: toEngine({
+      folders: { trip: folder('trip', { title: 'Trip' }) },
+      schedules: { s: at('s', 'trip', 10 * 60, { blockId: 'n1' }), t: at('t', 'trip', 14 * 60, { blockId: 'n2' }) },
+      occurrences: {},
+      blocks: { n1: { body: 'Book flights\nnotes' }, n2: { body: '' } },
+    }, NOW),
+    profile: DEFAULT_PROFILE, now: NOW, dismissed: [],
+  });
+  const blocks = m.sections.flatMap((x) => x.blocks);
+  assert.deepEqual(blocks.map((b) => [b.title, b.folderTitle]), [['Book flights', 'Trip'], ['Trip', undefined]]);
+  assert.ok(blocks[0].actionable);
+  assert.equal(blocks[0].status, 'pending');
+});

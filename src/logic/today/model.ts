@@ -52,6 +52,7 @@ export function todayModel(input: {
     updates: updatesFromSchedule(engine.goals, view, now),
     dismissed,
     colors: engine.colors,
+    scheduleTitles: engine.scheduleTitles,
   });
   const day = payload.days[0];
   const nowMin = now.getHours() * 60 + now.getMinutes();

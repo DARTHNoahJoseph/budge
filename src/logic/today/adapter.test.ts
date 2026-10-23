@@ -96,3 +96,16 @@ test('the goal takes its length and travel from the folder’s own time, not a s
     assert.deepEqual([g.sessionMinutes, g.travelMinutes], [45, 20]);
   }
 });
+
+test('a subtask time is titled with the subtask text (first line, trimmed); empty or missing falls back to the folder title', () => {
+  const sc = (id: string, blockId: string) => sched(id, 'g', { recur: 'once', days: [], date: '2026-10-12', blockId });
+  const e = toEngine({
+    folders: { g: folder('g', { title: 'Trip', color: '#C9453A' }) },
+    schedules: { a: sc('a', 'n1'), b: sc('b', 'n2'), c: sc('c', 'gone'), d: sched('d', 'g') },
+    occurrences: {},
+    blocks: { n1: { body: '  Book flights \nand more' }, n2: { body: '   ' } },
+  }, NOW);
+  assert.deepEqual(e.scheduleTitles, { a: 'Book flights' });
+  assert.equal(e.colors.g, 'judge');
+  assert.equal(e.goals[0].title, 'Trip');
+});

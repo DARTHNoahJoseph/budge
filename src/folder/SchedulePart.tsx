@@ -7,6 +7,7 @@ import { ActionSheetIOS, InputAccessoryView, Keyboard, TextInput, View } from 'r
 import { useStore, useStoreState } from '../data/StoreProvider';
 import { shallowEqual } from '../data/memo';
 import { describeSchedule, upcomingSchedules } from '../logic/board/describe';
+import { subtaskTitle } from '../logic/today/adapter';
 import { localDateKey } from '../logic/services/time';
 import { homeSpace } from '../logic/sync/outgoing';
 import { readHomes, readMembers, readState, sharedMap } from '../sync/engine';
@@ -69,6 +70,8 @@ export function SchedulePart({ folderId }: { folderId: string }) {
   const schedule =
     times.find((x) => x.startMinute !== null && x.blockId === null) ?? allSchedules.find((x) => x.startMinute !== null && x.blockId === null) ??
     times.find((x) => x.startMinute !== null) ?? allSchedules.find((x) => x.startMinute !== null) ?? allSchedules[0] ?? null;
+  // A subtask's time reads with the subtask's text.
+  const noteText = useStoreState((s) => Object.fromEntries(allSchedules.filter((x) => x.blockId).map((x) => [x.id, subtaskTitle(s.blocks[x.blockId!]?.body)])), shallowEqual);
   const gravity = useStoreState((s) => s.folders[id]?.gravity ?? null);
   const [allTimes, setAllTimes] = useState(false);
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
@@ -99,7 +102,7 @@ export function SchedulePart({ folderId }: { folderId: string }) {
       {times.length === 0 ? <Text variant="footnote" color="inkFaint">{S.card.noTime}</Text> : null}
       {(allTimes ? times : times.slice(0, 3)).map((sc) => (
         <View key={sc.id} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: SPACE.m }}>
-          <Text variant="callout" color="accentBright" style={{ fontFamily: FONTS.uiMedium, flexShrink: 1 }}>{describeSchedule(sc, localDateKey())}</Text>
+          <Text variant="callout" color="accentBright" style={{ fontFamily: FONTS.uiMedium, flexShrink: 1 }}>{noteText[sc.id] ? `${noteText[sc.id]} · ` : ''}{describeSchedule(sc, localDateKey())}</Text>
           {people ? (
             <Pressable accessibilityLabel={`${S.forWhom(whoFor(sc.assignedTo))}. ${S.forWhomTitle}`} haptic="select" onPress={() => pickWho(sc.id)}>
               <Text variant="subhead" color="inkSoft">{S.forWhom(whoFor(sc.assignedTo))}</Text>
