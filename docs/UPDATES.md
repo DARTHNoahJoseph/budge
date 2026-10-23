@@ -33,7 +33,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   double tap adds one note. The new note shows right under the box — the page scrolls to it and it glows for about a
   second. Rules and tests: `src/logic/folder/addNote.ts`. Phone checks: type a note and tap ✓ (box stays ready, note
   glows under it); type one and tap away / close the folder (it's added, with Undo); add three quickly; on a small
-  screen the box and the new note stay visible above the keyboard.
+  screen the box and the new note stay visible above the keyboard. Commit `513f8fb`, published 2026-10-23 (EAS Update
+  group `93de0cc7-2320-4e2e-9036-8811af260fb8`).
 
 - **Notes as messages** (spec `docs/superpowers/specs/2026-10-23-notes-as-messages.md`, plan
   `docs/superpowers/plans/2026-10-23-notes-as-messages.md`; commits `8d69e8d`, `6f880d1`, `c087d8f`, `cac68ee`,
