@@ -6,7 +6,7 @@ Since 0.12.0 Tell Budge is a conversation: "say" means type it or tap the mic in
 |---|---|---|
 | 1 | Reopen Budge 2 | "What's new" once (0.12.0) |
 | 2 | Home → the + at the top right | "Tell Budge" page: Budge asks what to do, four examples as bubbles, a message box at the bottom with a mic (and an arrow once you type) |
-| 2a | Tap the message box | The keyboard comes up and the message box rides on top of it; drag the messages down and the keyboard follows |
+| 2a | Tap the message box | The keyboard comes up and the message box sits right on top of it (no gap, not hidden); drag the messages down and the keyboard goes, the box returns to the bottom |
 | 3 | Make a Space "Work" first. Then say: "Put my work schedule into my work space for the next two weeks. Monday and Wednesday nine to five, and Friday ten to two." | "Budge will": In Work · A new folder: Work · 6 times: … (the dates of the next two weeks' Mon/Wed/Fri) |
 | 4 | Do it | The Work folder opens with its times listed (3, then "3 more times"); a toast "Done. 6 times…" with Undo; the orb glows |
 | 5 | Calendar → those days | Each shift is there, 9–5 / 10–2 |

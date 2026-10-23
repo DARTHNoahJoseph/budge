@@ -54,8 +54,8 @@ uses the SDK's own bundled version list: `~57.0.5`.)
 ### Tell Budge is a conversation (founder's ask, 2026-10-23) — 0.12.0
 
 Home's top-right mic is now a **+**; it opens `app/tell.tsx` as a chat page (like a new Claude conversation):
-Budge asks, the examples are tappable bubbles, the message box sits at the bottom (rides the keyboard via
-`useAnimatedKeyboard`) with a **mic to tap** and a send arrow once there's text. Each sent message gets Budge's
+Budge asks, the examples are tappable bubbles, the message box sits at the bottom (sits on the keyboard: the
+keyboard's overlap with the sheet, measured in the window, so it is right in a pageSheet) with a **mic to tap** and a send arrow once there's text. Each sent message gets Budge's
 answer ("Budge will …"); only the latest has **Do it**. The message box (draft `tell`) and the sent messages (draft
 `tell.thread`, JSON) survive closing and relaunch (Q4); the pencil starts over, with Undo. Understanding, `applyPlan`
 and the Undo entry are unchanged (no data or store change). Phone check: `docs/PHONE-CHECK-P6.md` rows 1–2a, 12–13a.

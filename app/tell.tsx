@@ -6,12 +6,12 @@
  * closing the page (or the app) loses nothing.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, TextInput, View } from 'react-native';
+import { Keyboard, ScrollView, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
-  cancelAnimation, useAnimatedKeyboard, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
+  cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming,
 } from 'react-native-reanimated';
 import { useStore, useStoreState } from '../src/data/StoreProvider';
 import { understand, type Understood } from '../src/logic/voice/understand';
@@ -73,9 +73,22 @@ export default function Tell() {
   }, [thread, spaces, folders]);
   const latest: Understood | undefined = replies[replies.length - 1];
 
-  // The message box rides the keyboard, frame by frame.
-  const keyboard = useAnimatedKeyboard();
-  const lift = useAnimatedStyle(() => ({ paddingBottom: Math.max(keyboard.height.value, insets.bottom) + SPACE.s }));
+  // The message box sits on the keyboard. The page is a sheet (not the whole screen), so the lift is how far the
+  // keyboard overlaps this page in the window, not the keyboard's height; it moves with the keyboard's own timing.
+  const root = useRef<View>(null);
+  const keyboard = useSharedValue(0);
+  useEffect(() => {
+    const move = (screenY: number, duration: number) =>
+      root.current?.measureInWindow((_x, y, _w, h) => {
+        keyboard.value = withTiming(Math.max(0, y + h - screenY), { duration: reduceMotion ? 0 : duration || 250 });
+      });
+    const change = Keyboard.addListener('keyboardWillChangeFrame', (e) => move(e.endCoordinates.screenY, e.duration));
+    const hide = Keyboard.addListener('keyboardWillHide', (e) => {
+      keyboard.value = withTiming(0, { duration: reduceMotion ? 0 : e.duration || 250 });
+    });
+    return () => (change.remove(), hide.remove());
+  }, [keyboard, reduceMotion]);
+  const lift = useAnimatedStyle(() => ({ paddingBottom: Math.max(keyboard.value, insets.bottom) + SPACE.s }));
 
   // The mic breathes while it listens.
   const pulse = useSharedValue(0);
@@ -220,7 +233,7 @@ export default function Tell() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: p.ground }}>
+    <View ref={root} style={{ flex: 1, backgroundColor: p.ground }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: PAGE_MARGIN, paddingTop: SPACE.l, paddingBottom: SPACE.s }}>
         <Text variant="title2" accessibilityRole="header" style={{ flexShrink: 1 }}>{S.tell.title}</Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
@@ -240,7 +253,7 @@ export default function Tell() {
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: PAGE_MARGIN, paddingVertical: SPACE.m, gap: SPACE.m }}
         keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="interactive"
+        keyboardDismissMode="on-drag"
         onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: !reduceMotion })}
       >
         <View style={[bubble, { alignSelf: 'flex-start', backgroundColor: p.surface }]}>
