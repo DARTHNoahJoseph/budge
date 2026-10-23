@@ -62,7 +62,7 @@ export function waitingFrom(queue: readonly { kind: string; table: string; id: s
 const PHONE_COLUMNS: Record<Exclude<SyncTable, 'spaces'>, readonly string[]> = {
   folders: ['id', 'title', 'color', 'symbol', 'gravity', 'created_at', 'touched_at', 'completed_at', 'kind', 'notes_custom'],
   blocks: ['id', 'folder_id', 'kind', 'body', 'checked', 'position', 'created_at', 'edited_at', 'pinned'],
-  schedules: ['id', 'folder_id', 'recur', 'days', 'date', 'start_minute', 'duration_minutes', 'travel_minutes', 'travel_source', 'assigned_to'],
+  schedules: ['id', 'folder_id', 'recur', 'days', 'date', 'start_minute', 'duration_minutes', 'travel_minutes', 'travel_source', 'assigned_to', 'block_id'],
   occurrences: ['id', 'folder_id', 'schedule_id', 'date', 'start_minute', 'duration_minutes', 'origin', 'status', 'completed_at', 'recovery_choice', 'assigned_to'],
 };
 const CHILDREN = ['blocks', 'schedules', 'occurrences'] as const;

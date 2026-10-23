@@ -95,6 +95,11 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE folders ADD COLUMN notes_custom INTEGER NOT NULL DEFAULT 0;
   ${oneUrgency()}
   `,
+  // 8 — Notes as messages: a subtask can have a time, a one-time schedule of its folder that points at it. Only adds a
+  // nullable column, so older exports still import (their schedules are the folder's own).
+  `
+  ALTER TABLE schedules ADD COLUMN block_id TEXT;
+  `,
 ];
 
 /**

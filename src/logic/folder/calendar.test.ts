@@ -5,7 +5,7 @@ import type { ScheduleRow } from '../../data/store';
 
 const sched = (p: Partial<ScheduleRow>): ScheduleRow => ({
   id: 's', folderId: 'f', recur: 'weekly', days: [], date: null,
-  startMinute: null, durationMinutes: null, travelMinutes: null, travelSource: null, ...p,
+  startMinute: null, durationMinutes: null, travelMinutes: null, travelSource: null, blockId: null, ...p,
 });
 
 test('weekOf starts on Sunday', () => {

@@ -25,6 +25,11 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-23
 
+- **Notes as messages, step 1: a subtask can hold a time (storage only, nothing on screen yet).** Storage 8 adds
+  `schedules.block_id`: a subtask's time is a one-time schedule of its folder pointing at it (an hour when it has a
+  time). Making the subtask a plain note or deleting it takes the time off in the same Undo; ticking it doesn't. The
+  folder's own times leave subtask times alone. `block_id` syncs with shared Spaces; the server needs
+  `supabase/migrations/20261023000001_schedule_block.sql` applied before this update ships (Claude applies it).
 - **Mockup: Notes as messages** (for your OK before the app changes) — https://claude.ai/artifact/F4zLg3Veg9cd8MfJ2nznHB,
   Notes tab. Each note is its own soft block with its date and time always under it (bottom left, smaller); "+ Add
   note" and "☐ Subtask" on top; pinned notes first (hold one and drag to move it), the rest newest first; tap or hold a

@@ -74,8 +74,10 @@ export interface ScheduleRow {
   travelSource: 'user-stated' | null;
   /** Shared Spaces: the member this is for (it shows on their Today only). Absent: everyone's. */
   assignedTo?: string | null;
+  /** A subtask's time (a one-time schedule of its folder): the subtask. Null for the folder's own times. */
+  blockId: string | null;
 }
-export type ScheduleInput = Omit<ScheduleRow, 'id' | 'folderId' | 'travelMinutes' | 'travelSource'> &
+export type ScheduleInput = Omit<ScheduleRow, 'id' | 'folderId' | 'travelMinutes' | 'travelSource' | 'blockId'> &
   Partial<Pick<ScheduleRow, 'travelMinutes' | 'travelSource'>>;
 
 export interface State {
@@ -176,8 +178,14 @@ export interface Store {
   deleteSpace(id: string): boolean;
   setFolderSpaces(folderId: string, spaceIds: string[]): boolean;
   addToSpace(folderIds: string[], spaceId: string): boolean;
-  /** One schedule per folder in Phase 2; null removes it. */
+  /** One schedule per folder in Phase 2; null removes it. A subtask's time is left as it is. */
   setSchedule(folderId: string, s: ScheduleInput | null): boolean;
+  /**
+   * A subtask's time: a one-time schedule of its folder on that date, at that minute for an hour or with no time.
+   * Replaces the one it had; null clears it. One undo entry. False for a block that isn't a subtask, a bad date or
+   * minute, or nothing changed.
+   */
+  setNoteSchedule(blockId: string, when: { date: string; startMinute: number | null } | null): boolean;
   /** Done / Not today / postpone (to the target the engine offered). One undo entry. */
   checkIn(block: ScheduleBlock, choice: 'done' | 'missed' | 'postpone', now?: Date, target?: 'tomorrow' | 'this-week', occupied?: ScheduleBlock[]): boolean;
   /** A missed point's decision: tomorrow / this-week add a moved block; skip / acknowledge just record it. */
@@ -369,12 +377,17 @@ const toSchedule = (r: Row): ScheduleRow => ({
   date: (r.date as string) ?? null, startMinute: num(r.start_minute), durationMinutes: num(r.duration_minutes),
   travelMinutes: num(r.travel_minutes), travelSource: r.travel_source === 'user-stated' ? 'user-stated' : null,
   ...(r.assigned_to ? { assignedTo: String(r.assigned_to) } : {}),
+  blockId: r.block_id == null ? null : String(r.block_id),
 });
 const scheduleRow = (s: ScheduleRow): Row => ({
   id: s.id, folder_id: s.folderId, recur: s.recur, days: s.days.join(','), date: s.date,
   start_minute: s.startMinute, duration_minutes: s.durationMinutes, travel_minutes: s.travelMinutes, travel_source: s.travelSource,
-  assigned_to: s.assignedTo ?? null,
+  assigned_to: s.assignedTo ?? null, block_id: s.blockId,
 });
+/** A subtask's time, or null. */
+export function noteSchedule(state: Pick<State, 'schedules'>, blockId: string): ScheduleRow | null {
+  return Object.values(state.schedules).find((x) => x.blockId === blockId) ?? null;
+}
 const toOccurrence = (r: Row): ScheduleBlock => {
   const b: ScheduleBlock = {
     id: String(r.id), goalId: String(r.folder_id), date: String(r.date), startMinute: Number(r.start_minute),
@@ -763,7 +776,7 @@ export function createStore(
         (tx) => {
           tx.put('folders', folderRow(f));
           for (const sid of spaceIds) tx.put('folder_spaces', { folder_id: f.id, space_id: sid });
-          if (schedule) tx.put('schedules', scheduleRow({ travelMinutes: null, travelSource: null, ...schedule, id: newId(t), folderId: f.id }));
+          if (schedule) tx.put('schedules', scheduleRow({ travelMinutes: null, travelSource: null, ...schedule, id: newId(t), folderId: f.id, blockId: null }));
         },
         clearDraft === undefined ? {} : clearing(clearDraft),
       );
@@ -904,6 +917,7 @@ export function createStore(
       const cur = state.blocks[id];
       return !!cur && store.mutate('Deleted a line', (tx) => {
         tx.remove('blocks', { id });
+        dropNoteSchedule(tx, id);
         touch(tx, cur.folderId);
       });
     },
@@ -931,9 +945,10 @@ export function createStore(
     setNoteKind(id, kind) {
       const cur = state.blocks[id];
       if (!cur || cur.kind === kind) return false;
-      return store.mutate(kind === 'check' ? 'Made it a subtask' : 'Made it a note', (tx) =>
-        tx.put('blocks', blockRow({ ...cur, kind, checked: kind === 'check' && cur.checked })),
-      );
+      return store.mutate(kind === 'check' ? 'Made it a subtask' : 'Made it a note', (tx) => {
+        tx.put('blocks', blockRow({ ...cur, kind, checked: kind === 'check' && cur.checked }));
+        if (kind === 'text') dropNoteSchedule(tx, id);
+      });
     },
     moveNote(id, beforeId) {
       const cur = state.blocks[id];
@@ -1020,7 +1035,7 @@ export function createStore(
     },
     setSchedule(folderId, s) {
       if (!state.folders[folderId]) return false;
-      const existing = Object.values(state.schedules).filter((x) => x.folderId === folderId);
+      const existing = Object.values(state.schedules).filter((x) => x.folderId === folderId && x.blockId === null);
       if (!s && !existing.length) return false;
       return store.mutate(s ? 'Scheduled' : 'Removed the schedule', (tx) => {
         for (const x of existing) tx.remove('schedules', { id: x.id });
@@ -1029,9 +1044,33 @@ export function createStore(
         if (s)
           tx.put('schedules', scheduleRow({
             travelMinutes: keep?.travelMinutes ?? null, travelSource: keep?.travelSource ?? null, assignedTo: keep?.assignedTo ?? null,
-            ...s, id: newId(now()), folderId,
+            ...s, id: newId(now()), folderId, blockId: null,
           }));
         touch(tx, folderId);
+      });
+    },
+    setNoteSchedule(blockId, when) {
+      const block = state.blocks[blockId];
+      if (!block) return false;
+      const had = noteSchedule(state, blockId);
+      if (!when) {
+        return !!had && store.mutate('Removed the time', (tx) => {
+          dropNoteSchedule(tx, blockId);
+          touch(tx, block.folderId);
+        });
+      }
+      const { date, startMinute } = when;
+      if (block.kind !== 'check' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+      if (startMinute !== null && !(Number.isInteger(startMinute) && startMinute >= 0 && startMinute < 24 * 60)) return false;
+      const next: ScheduleRow = {
+        travelMinutes: null, travelSource: null, assignedTo: null, ...had,
+        id: had?.id ?? newId(now()), folderId: block.folderId, blockId, recur: 'once', days: [],
+        date, startMinute, durationMinutes: startMinute === null ? null : 60,
+      };
+      if (had && JSON.stringify(scheduleRow(next)) === JSON.stringify(scheduleRow(had))) return false;
+      return store.mutate(had ? 'Changed the time' : 'Scheduled', (tx) => {
+        tx.put('schedules', scheduleRow(next));
+        touch(tx, block.folderId);
       });
     },
 
@@ -1129,7 +1168,7 @@ export function createStore(
         for (const sc of fresh)
           tx.put('schedules', scheduleRow({
             travelMinutes: travel?.travelMinutes ?? null, travelSource: travel?.travelSource ?? null,
-            ...sc, id: newId(t), folderId: folder.id,
+            ...sc, id: newId(t), folderId: folder.id, blockId: null,
           }));
         for (const l of plan.lines) {
           pos += 1024;
@@ -1363,6 +1402,10 @@ export function createStore(
       null,
     );
     return between(null, min);
+  }
+  /** Takes a subtask's time off (with the change that made it no subtask, so one Undo brings both back). */
+  function dropNoteSchedule(tx: Tx, blockId: string) {
+    for (const x of Object.values(state.schedules)) if (x.blockId === blockId) tx.remove('schedules', { id: x.id });
   }
   function touch(tx: Tx, folderId: string) {
     const f = state.folders[folderId];

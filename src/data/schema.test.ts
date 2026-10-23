@@ -114,3 +114,15 @@ test('storage 7 guard: its colors are the five characters’ colors, in urgency 
     assert.ok(MIGRATIONS[6].includes(`WHEN ${i + 1} THEN '${hex.toUpperCase()}'`), hex);
   });
 });
+
+test('storage 8: schedules get a block_id, empty for the ones already there', () => {
+  const db = openNodeSql(':memory:');
+  for (let v = 1; v <= 7; v++) db.exec(MIGRATIONS[v - 1]);
+  db.exec('PRAGMA user_version = 7');
+  db.run("insert into schedules (id, folder_id, recur, days) values ('s', 'f', 'weekly', '1')");
+  migrate(db);
+  assert.equal(userVersion(db), 8);
+  assert.equal(db.get<{ block_id: string | null }>("select block_id from schedules where id = 's'")!.block_id, null);
+  db.run("insert into schedules (id, folder_id, recur, date, block_id) values ('t', 'f', 'once', '2026-10-24', 'b')");
+  assert.equal(db.get<{ block_id: string | null }>("select block_id from schedules where id = 't'")!.block_id, 'b');
+});

@@ -139,6 +139,18 @@ test('a row without the new columns applies with defaults', () => {
   assert.deepEqual([b.created_at, b.edited_at, b.pinned], [null, null, 0]);
 });
 
+test('a subtask’s schedule round-trips its block_id; a schedule without one gets null', () => {
+  const sched: Row = { id: 's1', folder_id: 'f1', recur: 'once', days: '', date: '2026-10-24', start_minute: 540, duration_minutes: 60, travel_minutes: null, travel_source: null, assigned_to: null, block_id: 'b1' };
+  const old: Row = { space_id: 'srvA', id: 's2', folder_id: 'f1', recur: 'weekly', days: '1', date: null, start_minute: 600, duration_minutes: 30, travel_minutes: null, travel_source: null, assigned_to: null, ...meta };
+  const r = incoming(
+    pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA')], schedules: [{ space_id: 'srvA', ...meta, ...serverRow('schedules', sched) }, old] }),
+    phone({}), EMPTY_SYNC, ME, new Map(), 5,
+  );
+  const rows = r.changes.filter((c) => c.table === 'schedules').map((c) => c.row!);
+  assert.deepEqual(rows[0], sched);
+  assert.equal(rows[1].block_id, null);
+});
+
 test('a pulled folder keeps one urgency: gravity wins, color always follows it (Storage 7 on the server too)', () => {
   const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvA', owner: false } } };
   const r = incoming(
