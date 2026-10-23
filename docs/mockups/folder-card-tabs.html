@@ -512,7 +512,8 @@ const initMsgs = () => {
       render(); if (k === 'edit') { const inp = document.getElementById('msgEdit'); inp && (inp.focus(), inp.select()); }
       return;
     }
-    if (msgFanFor !== null && !e.target.closest('#msgfan')) { e.stopPropagation(); msgFanShut(); return; }
+    // Tap anywhere that isn't one of the options — including the empty space around them — and the fan tucks away.
+    if (msgFanFor !== null) { e.stopPropagation(); msgFanShut(); return; }
     const sv = e.target.closest('[data-savedue]'); if (sv) { e.stopPropagation(); const i = +sv.dataset.savedue, v = document.getElementById('dueInput').value; if (v) cur.notes[i].due = v; scheduling = null; renderPanel(); return; }
     const cl = e.target.closest('[data-cleardue]'); if (cl) { e.stopPropagation(); delete cur.notes[+cl.dataset.cleardue].due; scheduling = null; renderPanel(); return; }
   }, true);
