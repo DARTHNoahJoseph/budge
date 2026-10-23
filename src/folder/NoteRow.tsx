@@ -154,9 +154,10 @@ export function NoteRow(props: Props) {
         }
         if (dragging.value) dy.value = d;
       })
-      .onEnd((e) => {
+      .onEnd((e, success) => {
         'worklet';
-        if (!draggable) return;
+        // A hold taken away (cancelled) commits nothing: onFinalize puts it back.
+        if (!draggable || !success) return;
         if (dragging.value) runOnJS(drop)(e.translationY - startDy.value);
         // Held still, then let go: its options.
         else runOnJS(open)(holdX.value, holdY.value);

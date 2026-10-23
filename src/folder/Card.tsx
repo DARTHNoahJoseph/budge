@@ -39,7 +39,7 @@ const SCRIM = { light: 'rgba(12,32,28,0.28)', dark: 'rgba(0,0,0,0.5)' } as const
 
 export type CardHandle = { close: () => void };
 
-/** The layer's place in the window, its size, and the card's box in the layer's coordinates. */
+/** The layer's place in the window, and the card's box in the layer's coordinates (above the home indicator). */
 export type LayerFrame = { origin: { x: number; y: number }; card: { x: number; y: number; width: number; height: number } };
 
 type CardCtx = {
@@ -186,14 +186,16 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
   // Where the layer (the screen-filling root) sits in the window, and its size: measured as it's laid out.
   const root = useRef<View>(null);
   const frame = useRef({ x: 0, y: 0, width: 0, height: 0 });
+  const insets = useSafeAreaInsets();
   const measure = useCallback(() => {
     root.current?.measureInWindow((x, y, width, height) => (frame.current = { x, y, width, height }));
   }, []);
   const layerFrame = useCallback((): LayerFrame => {
     const f = frame.current;
     const h = f.height || height;
-    return { origin: { x: f.x, y: f.y }, card: { x: 0, y: h - cardH, width: f.width || width, height: cardH } };
-  }, [cardH, height, width]);
+    // The card's box stops above the home indicator, so nothing placed in it sits there.
+    return { origin: { x: f.x, y: f.y }, card: { x: 0, y: h - cardH, width: f.width || width, height: cardH - insets.bottom } };
+  }, [cardH, height, width, insets.bottom]);
 
   const ctx = useMemo<CardCtx>(
     () => ({ close, scrollY, pagePan: preview ? null : pagePan, showLayer: preview ? () => {} : setLayer, layerFrame }),
