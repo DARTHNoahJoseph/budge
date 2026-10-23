@@ -125,39 +125,47 @@ export const S = {
       subtask: 'Subtask',
       subtaskHint: 'New notes are subtasks with a checkbox while this is on.',
       pinned: 'Pinned',
-      yourOrder: 'Your order',
-      newestFirst: 'Newest first',
-      newestFirstHint: 'Puts the notes back newest first under their days.',
       empty: 'No notes yet. The first one goes above.',
-      hint: 'Tap a note to see when it was written. Hold a note for more. Drag ≡ to reorder.',
-      /** VoiceOver: "Pinned. Subtask, done. Call the venue. Tue 14 Oct · 3:42 PM". */
-      label: (o: { body: string; time: string | null; pinned: boolean; check: boolean; done: boolean }) =>
-        [o.pinned ? 'Pinned' : '', o.check ? (o.done ? 'Subtask, done' : 'Subtask') : '', o.body, o.time ?? '']
+      hint: 'Tap or hold a note for its options. Hold a pinned note and drag to move it.',
+      /** VoiceOver: "Pinned. Subtask, done. Call the venue. Written Tue 14 Oct · 3:42 PM. Scheduled Fri 24 Oct · 10:00 AM". */
+      label: (o: { body: string; meta: string; pinned: boolean; check: boolean; done: boolean; scheduled: string | null }) =>
+        [
+          o.pinned ? 'Pinned' : '',
+          o.check ? (o.done ? 'Subtask, done' : 'Subtask') : '',
+          o.body,
+          `Written ${o.meta}`,
+          o.scheduled ? `Scheduled ${o.scheduled}` : '',
+        ]
           .filter(Boolean)
           .join('. '),
-      tapHint: 'Shows or hides when it was written. Hold for options.',
-      /** Under a note with no date (written before notes were dated), on tap; VoiceOver reads it in the label. */
-      undated: 'From before notes were dated',
-      undatedHint: 'This note has no date. Hold for options.',
+      optionsHint: 'Opens its options.',
+      /** Under a note with no date (written before notes were dated). */
+      undated: 'Before notes were dated',
       options: 'Note options',
-      makeSubtask: 'Make it a subtask',
-      makeNote: 'Make it a note',
-      pin: 'Pin to top',
+      /** The fan's options. */
+      pin: 'Pin',
       unpin: 'Unpin',
+      makeSubtask: 'Subtask',
+      makeNote: 'Note',
+      schedule: 'Schedule',
+      reschedule: 'Reschedule',
       edit: 'Edit',
       editLabel: 'Note text',
       delete: 'Delete',
-      cancel: 'Cancel',
       deleted: 'Deleted note',
-      done: 'Done',
-      notDone: 'Not done',
       tick: (body: string) => `Subtask: ${body}`,
-      move: (body: string) => `Move: ${body}`,
-      moveHint: 'Drag up or down to reorder. Or use the actions to move it up or down.',
       moveUp: 'Move up',
       moveDown: 'Move down',
       movedUp: 'Moved up',
       movedDown: 'Moved down',
+      /** The inline schedule picker under a subtask. */
+      when: 'Date and time',
+      set: 'Set',
+      clear: 'Clear',
+      cancelSchedule: 'Cancel',
+      allDay: 'All day',
+      scheduledTo: (when: string) => `Scheduled ${when}`,
+      unscheduled: 'Schedule cleared',
     },
     /** The schedule's calendar. */
     cal: {

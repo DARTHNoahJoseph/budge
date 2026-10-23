@@ -8,8 +8,11 @@
  * anything inside it, which claims its own gesture) never closes it.
  *
  * The card is drawn here, not by the navigator: the route is a transparent modal with no animation of its own.
+ *
+ * Its layer: anything inside can show one thing over the whole screen — the card, its tabs, the scrim — with
+ * `showLayer` (a note's options fan, src/folder/NoteFan.tsx), placed with `layerFrame`. Closing the card clears it.
  */
-import { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable as RNPressable, StyleSheet, View, useWindowDimensions, type ScrollViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -36,7 +39,17 @@ const SCRIM = { light: 'rgba(12,32,28,0.28)', dark: 'rgba(0,0,0,0.5)' } as const
 
 export type CardHandle = { close: () => void };
 
-type CardCtx = { close: () => void; scrollY: SharedValue<number>; pagePan: ReturnType<typeof Gesture.Pan> | null };
+/** The layer's place in the window, its size, and the card's box in the layer's coordinates. */
+export type LayerFrame = { origin: { x: number; y: number }; card: { x: number; y: number; width: number; height: number } };
+
+type CardCtx = {
+  close: () => void;
+  scrollY: SharedValue<number>;
+  pagePan: ReturnType<typeof Gesture.Pan> | null;
+  /** Shows this over the whole screen (null takes it away). */
+  showLayer: (node: ReactNode) => void;
+  layerFrame: () => LayerFrame;
+};
 const Ctx = createContext<CardCtx | null>(null);
 
 /** The card's close (animates out, then the route goes back), for anything inside it. */
@@ -59,7 +72,7 @@ type Props = {
 
 export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top, children, preview = false }, ref) {
   const { p, name } = useTheme();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const cardH = Math.round(height * CARD_HEIGHT);
   const OFF = cardH + BELOW + 40; // fully below the screen, shadow and lettering included
   // Reanimated's reading of Reduce Motion is there on the first frame (the arrival can't wait for an async answer).
@@ -114,7 +127,11 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
     if ((dy > CLOSE_AT && vy > -FLING) || vy > FLING) dismiss(vy);
     else settle(vy);
   };
-  const close = useCallback(() => dismiss(0), [reduce, OFF]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [layer, setLayer] = useState<ReactNode>(null);
+  const close = useCallback(() => {
+    setLayer(null);
+    dismiss(0);
+  }, [reduce, OFF]); // eslint-disable-line react-hooks/exhaustive-deps
   useImperativeHandle(ref, () => ({ close }), [close]);
 
   // The top: the card follows the finger down (never up past its place).
@@ -166,7 +183,22 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
     [preview, reduce, OFF],
   );
 
-  const ctx = useMemo<CardCtx>(() => ({ close, scrollY, pagePan: preview ? null : pagePan }), [close, scrollY, pagePan, preview]);
+  // Where the layer (the screen-filling root) sits in the window, and its size: measured as it's laid out.
+  const root = useRef<View>(null);
+  const frame = useRef({ x: 0, y: 0, width: 0, height: 0 });
+  const measure = useCallback(() => {
+    root.current?.measureInWindow((x, y, width, height) => (frame.current = { x, y, width, height }));
+  }, []);
+  const layerFrame = useCallback((): LayerFrame => {
+    const f = frame.current;
+    const h = f.height || height;
+    return { origin: { x: f.x, y: f.y }, card: { x: 0, y: h - cardH, width: f.width || width, height: cardH } };
+  }, [cardH, height, width]);
+
+  const ctx = useMemo<CardCtx>(
+    () => ({ close, scrollY, pagePan: preview ? null : pagePan, showLayer: preview ? () => {} : setLayer, layerFrame }),
+    [close, scrollY, pagePan, preview, layerFrame],
+  );
 
   const cardStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }], opacity: fade.value }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: interpolate(y.value, [0, cardH], [1, 0], Extrapolation.CLAMP) * fade.value }));
@@ -201,7 +233,7 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
 
   return (
     <Ctx.Provider value={ctx}>
-      <View style={StyleSheet.absoluteFill} onAccessibilityEscape={close} accessibilityViewIsModal>
+      <View ref={root} onLayout={measure} style={StyleSheet.absoluteFill} onAccessibilityEscape={close} accessibilityViewIsModal>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: name === 'light' ? SCRIM.light : SCRIM.dark }, scrimStyle]}>
           <RNPressable accessibilityRole="button" accessibilityLabel={S.closeFolder} onPress={close} style={{ flex: 1 }} />
         </Animated.View>
@@ -240,6 +272,7 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
             {S.card.swipeToClose.toUpperCase()}
           </Text>
         </Animated.View>
+        {layer}
       </View>
     </Ctx.Provider>
   );

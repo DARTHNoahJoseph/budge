@@ -1,29 +1,24 @@
 /**
- * Budge 2 — how a folder's notes are laid out: pinned first, then the rest newest first under day headers, or in the
- * person's own order (by position, no headers). Fixed English names and a 12-hour clock. Pure.
+ * Budge 2 — how a folder's notes are laid out (notes as messages): the pinned ones first, in the order the person set
+ * (by position); then every other note newest first, undated ones last. No day headers. Under each note, when it was
+ * written (noteMeta); a scheduled subtask's chip (scheduleLabel); and where a note's options fan out (noteFanSpots).
+ * Fixed English names and a 12-hour clock. Pure.
  */
 import type { Block } from '../../data/store';
-
-export type NoteRow = { kind: 'header'; label: string; id: string } | { kind: 'note'; block: Block };
+import { S } from '../../strings';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const EDITED_AFTER_MS = 60_000;
 
-const key = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dayName = (d: Date) => `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
-
-function shiftKey(date: string, by: number): string {
-  const [y, m, d] = date.split('-').map(Number);
-  return key(new Date(y, m - 1, d + by));
-}
+const clock = (h: number, m: number) => `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 
 function byPosition(a: Block, b: Block): number {
   return a.position - b.position;
 }
 function newestFirst(a: Block, b: Block): number {
-  // Undated last; ties keep the person's position order.
+  // Undated last; ties keep position order.
   if (a.createdAt === null || b.createdAt === null) {
     if (a.createdAt === b.createdAt) return byPosition(a, b);
     return a.createdAt === null ? 1 : -1;
@@ -31,46 +26,55 @@ function newestFirst(a: Block, b: Block): number {
   return b.createdAt - a.createdAt || byPosition(a, b);
 }
 
-function dayLabel(created: Date, today: string): string {
-  const k = key(created);
-  if (k === today) return 'Today';
-  if (k === shiftKey(today, -1)) return 'Yesterday';
-  const base = dayName(created);
-  return created.getFullYear() === Number(today.slice(0, 4)) ? base : `${base} ${created.getFullYear()}`;
-}
-
-export function notesView(
-  blocks: Block[],
-  custom: boolean,
-  today: string,
-): { pinned: Block[]; rest: NoteRow[]; ordered: boolean } {
-  const cmp = custom ? byPosition : newestFirst;
-  const pinned = blocks.filter((b) => b.pinned).sort(cmp);
-  const others = blocks.filter((b) => !b.pinned).sort(cmp);
-  if (custom) return { pinned, rest: others.map((block) => ({ kind: 'note', block })), ordered: true };
-
-  const rest: NoteRow[] = [];
-  let current: string | null = null;
-  for (const block of others) {
-    if (block.createdAt !== null) {
-      const created = new Date(block.createdAt);
-      const k = key(created);
-      if (k !== current) {
-        current = k;
-        rest.push({ kind: 'header', label: dayLabel(created, today), id: `day:${k}` });
-      }
-    }
-    rest.push({ kind: 'note', block });
-  }
-  return { pinned, rest, ordered: false };
+export function notesView(blocks: Block[]): { pinned: Block[]; rest: Block[] } {
+  return {
+    pinned: blocks.filter((b) => b.pinned).sort(byPosition),
+    rest: blocks.filter((b) => !b.pinned).sort(newestFirst),
+  };
 }
 
 /** "Tue 14 Oct · 3:42 PM", plus " · edited" when its text changed over a minute after it was made; null if undated. */
 export function noteTime(b: Block): string | null {
   if (b.createdAt === null) return null;
   const d = new Date(b.createdAt);
-  const h = d.getHours();
-  const clock = `${h % 12 === 0 ? 12 : h % 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
   const edited = b.editedAt !== null && b.editedAt - b.createdAt > EDITED_AFTER_MS;
-  return `${dayName(d)} · ${clock}${edited ? ' · edited' : ''}`;
+  return `${dayName(d)} · ${clock(d.getHours(), d.getMinutes())}${edited ? ' · edited' : ''}`;
+}
+
+/** The line under every note: when it was written, or that it's from before notes were dated. */
+export function noteMeta(b: Block): string {
+  return noteTime(b) ?? S.card.note.undated;
+}
+
+/** A scheduled subtask's chip: "Fri 24 Oct · 10:00 AM", or "Fri 24 Oct" with no time. */
+export function scheduleLabel(date: string, startMinute: number | null): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const day = dayName(new Date(y, m - 1, d));
+  return startMinute === null ? day : `${day} · ${clock(Math.floor(startMinute / 60) % 24, startMinute % 60)}`;
+}
+
+/** The note fan's size: how far the options sit from the touch, and each option's box. */
+export const FAN = { radius: 74, itemW: 72, itemH: 54 } as const;
+/** Room kept between an option's box and the card's edge. */
+const EDGE = 6;
+
+type Point = { x: number; y: number };
+type Box = { x: number; y: number; width: number; height: number };
+
+/**
+ * Where a note's options fan out: around the touch, evenly from 9 o'clock over the top to 3 o'clock, the whole fan
+ * nudged so every option stays inside the card (a card too small for it centres it). Same coordinates as `card`.
+ */
+export function noteFanSpots(touch: Point, card: Box, count: number): { origin: Point; spots: Point[] } {
+  const R = FAN.radius;
+  const clamp = (v: number, lo: number, hi: number, mid: number) => (lo > hi ? mid : Math.min(Math.max(v, lo), hi));
+  const origin = {
+    x: clamp(touch.x, card.x + R + FAN.itemW / 2 + EDGE, card.x + card.width - R - FAN.itemW / 2 - EDGE, card.x + card.width / 2),
+    y: clamp(touch.y, card.y + R + FAN.itemH / 2 + EDGE, card.y + card.height - FAN.itemH / 2 - EDGE, card.y + card.height / 2),
+  };
+  const spots = Array.from({ length: count }, (_, j) => {
+    const a = ((count === 1 ? 90 : 180 - (180 * j) / (count - 1)) * Math.PI) / 180;
+    return { x: Math.round(origin.x + Math.cos(a) * R), y: Math.round(origin.y - Math.sin(a) * R) };
+  });
+  return { origin, spots };
 }

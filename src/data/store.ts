@@ -359,15 +359,15 @@ function newFolder(at: number, title: string, more: { symbol?: string | null; co
 }
 
 /**
- * A folder's notes as they're shown: pinned first, then the rest. In the folder's own order each group is by
- * position; otherwise newest first, undated last (each by position).
+ * A folder's notes as they're ordered: pinned first, always by position (the order the person set — the Notes tab
+ * shows them so), then the rest. In the folder's own order the rest are by position; otherwise newest first, undated
+ * last (each by position).
  */
 function notesShown(blocks: Block[], custom: boolean): Block[] {
   const byPosition = (a: Block, b: Block) => a.position - b.position;
   const newest = (a: Block, b: Block) =>
     a.createdAt === b.createdAt ? byPosition(a, b) : a.createdAt === null ? 1 : b.createdAt === null ? -1 : b.createdAt - a.createdAt;
-  const order = custom ? byPosition : newest;
-  return [...blocks.filter((b) => b.pinned).sort(order), ...blocks.filter((b) => !b.pinned).sort(order)];
+  return [...blocks.filter((b) => b.pinned).sort(byPosition), ...blocks.filter((b) => !b.pinned).sort(custom ? byPosition : newest)];
 }
 const toSpace = (r: Row): Space => ({ id: String(r.id), name: String(r.name), color: String(r.color), position: Number(r.position), symbol: r.symbol == null ? null : String(r.symbol) });
 const spaceRow = (s: Space): Row => ({ id: s.id, name: s.name, color: s.color, position: s.position, symbol: s.symbol });
@@ -940,7 +940,12 @@ export function createStore(
     setNotePinned(id, pinned) {
       const cur = state.blocks[id];
       if (!cur || cur.pinned === pinned) return false;
-      return store.mutate(pinned ? 'Pinned a note' : 'Unpinned a note', (tx) => tx.put('blocks', blockRow({ ...cur, pinned })));
+      // Pinning puts it first among the pinned (they're ordered by position).
+      const top = pinned
+        ? blocksOf(cur.folderId).reduce<number | null>((m, b) => (b.pinned && (m === null || b.position < m) ? b.position : m), null)
+        : null;
+      const position = top === null ? cur.position : between(null, top);
+      return store.mutate(pinned ? 'Pinned a note' : 'Unpinned a note', (tx) => tx.put('blocks', blockRow({ ...cur, pinned, position })));
     },
     setNoteKind(id, kind) {
       const cur = state.blocks[id];

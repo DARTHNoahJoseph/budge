@@ -217,3 +217,25 @@ test('an old export (version 6) still imports; its colors become one urgency', (
   assert.equal(st.folders.hudge.gravity, 4);
   assert.equal(st.folders.hudge.color, CHARACTER.hudge);
 });
+
+test('pinning puts a note first among the pinned; moveNote orders the pinned by position (as shown), one Undo', () => {
+  const { s, f, tick } = setup();
+  const a = s.addNote(f.id, 'a')!;
+  tick();
+  const b = s.addNote(f.id, 'b')!;
+  tick();
+  const c = s.addNote(f.id, 'c')!;
+  s.setNotePinned(a.id, true);
+  s.setNotePinned(c.id, true);
+  s.setNotePinned(b.id, true);
+  const pinnedOrder = () =>
+    Object.values(s.getState().blocks).filter((x) => x.folderId === f.id && x.pinned).sort((x, y) => x.position - y.position).map((x) => x.body);
+  assert.deepEqual(pinnedOrder(), ['b', 'c', 'a'], 'the last pinned first');
+  // Newest first would be [c, b, a]; the person sees [b, c, a]. Move a before c → [b, a, c].
+  assert.equal(s.moveNote(a.id, c.id), true);
+  assert.deepEqual(pinnedOrder(), ['b', 'a', 'c']);
+  assert.equal(s.undo(), 'Moved a note');
+  assert.deepEqual(pinnedOrder(), ['b', 'c', 'a']);
+  s.undo();
+  assert.deepEqual(pinnedOrder(), ['c', 'a'], 'unpinning b was one Undo');
+});
