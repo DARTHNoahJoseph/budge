@@ -27,7 +27,9 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 - **Notes as messages** (spec `docs/superpowers/specs/2026-10-23-notes-as-messages.md`, plan
   `docs/superpowers/plans/2026-10-23-notes-as-messages.md`; commits `8d69e8d`, `6f880d1`, `c087d8f`, `cac68ee`,
-  `975c3b8`). Not yet tried on a phone.
+  `975c3b8`, `a23a781`). Independent final review: ready. **Published to your phone** 2026-10-23 (EAS Update group
+  `b90b3ff1-d71f-492e-a8f5-9d345df8d80c`, commit `a23a781`) — open the app twice. If you share a Space with someone,
+  have them open the app too, so both phones agree on subtask times.
   - **What changed.** Every note is its own message block with its date and time under it. The add box and Subtask
     toggle are on top. Pinned notes come first (hold one and drag to reorder them); everything else is newest first.
     Tap or hold a note and its options fan out like the orb: Pin, Subtask/Note, Schedule, Edit, Delete. Tapping
