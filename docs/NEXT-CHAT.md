@@ -29,12 +29,11 @@ This file is the bridge from the 2026-10-20 → 10-23 chat. `docs/HANDOFF.md` is
 
 ## 2. Where the code is
 
-- **Branch:** `feat/import-budge1` (checked out in `~/Documents/budge-2`), **82 commits on top of `phase-8`**,
-  **not pushed, not merged**. Head `27e501f`. Tests: **680 passing**; `tsc` clean; `expo export --platform ios` OK.
-- `phase-8` has the OrbFan crash fix `e481522` and is **1 commit ahead of `origin/phase-8`** (not pushed).
-  `phase-8` itself is 15 commits ahead of `origin/main`; local `main` is stale (behind `origin/main`).
-- **Pending decision (founder):** "merge and push" — merge `feat/import-budge1` into `phase-8` (fast-forward) and push
-  `phase-8` (+ decide when phase-8 goes to main). Not done; needs the founder's word.
+- **Branch:** everything is on **`main`** and **`phase-8`** on GitHub (`1a47f1f`, merged and pushed 2026-10-23),
+  including another session's "Tell Budge is a conversation" (`c6264d4`, `a890185`) that landed on `main` the same
+  day. `feat/import-budge1` points at the same commit. Work on a new branch from `main` next time. Tests: **680
+  passing**; `tsc` clean; `expo export --platform ios` OK.
+- **Not on the phone yet:** the Tell Budge chat (it's on `main`; publish with the next `eas update`).
 - A separate worktree `~/Documents/budge-2-b2` holds branch `backlog-2` (older WIP, behind its origin). We didn't
   touch it this chat; leave it alone unless asked.
 - `expo-doctor`: one known failure — Expo packages a few patch versions behind SDK 57 (pre-existing), and it also
@@ -103,7 +102,7 @@ This file is the bridge from the 2026-10-20 → 10-23 chat. `docs/HANDOFF.md` is
 1. **Phone check** of the folder card, notes and note-adding — the lists are in `docs/UPDATES.md` ("What to check on
    the phone" in the 2026-10-21 and 2026-10-23 entries). Gestures were never tried on a device by us: swipe-to-close,
    scrolling Notes without closing, dragging pinned notes, the habit/task fan, the note fan.
-2. **"Merge and push"** (see §2).
+2. **Publish Tell Budge's chat to the phone?** It's on `main` (merged 2026-10-23) but not in an update yet.
 3. **Open questions:** (a) should Home keep showing each folder's latest note line? (the founder's "it left a small
    message on the folder" may refer to it — kept for now); (b) notifications for a subtask's time still use the
    folder's title — fine or change?

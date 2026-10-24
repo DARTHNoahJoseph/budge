@@ -16,8 +16,6 @@ Do these in order; tick them off by deleting the line.
    phone" in the 2026-10-21 entry below and tell Claude what feels off.
 2. **Bring your board in once** on that build: Settings → Your data → Import from Budge 1 → your
    `budge-board-2026-10-20.json` (or Import a Budge 2 export → the converted `budge-2-from-budge-1-2026-10-20.json`).
-3. **Decide on the branch.** All of today's work is on `feat/import-budge1` (not pushed, not merged). `phase-8` has the
-   OrbFan fix (`e481522`) and is one commit ahead of `origin/phase-8` (not pushed). Say "merge and push" when ready.
 From then on, a JavaScript-only fix reaches your phone with
 `eas update --channel preview --message "<what changed>"` — no reinstall (Claude publishes these as fixes land).
 
@@ -25,6 +23,12 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
 ## 2026-10-23
+
+- **Merged and pushed to `main`** (founder: "merge and push"). Everything from `feat/import-budge1` is now on `main`
+  and `phase-8` on GitHub (`1a47f1f`). Before merging, GitHub had moved: `phase-8` had a Phase 8 phone-check doc
+  (`db441a5`) and `main` had another session's **Tell Budge is a conversation** (`c6264d4`, `a890185`); both were
+  merged in (one small conflict in What's new — both lines kept), then 680 tests, `tsc` and the iOS export passed.
+  Note: Tell Budge's chat is on `main` but **not yet on your phone** — it goes with the next `eas update`.
 
 - **Fix: adding a note is one motion and never loses what you typed** (founder: a note typed in Designers table
   didn't show). Cause: the only way to add was the keyboard's ✓; tapping away or closing the folder left the text as a
