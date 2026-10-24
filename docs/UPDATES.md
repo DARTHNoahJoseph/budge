@@ -29,7 +29,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   manage, + to add). Home's top-right Tell Budge button is a **mic** again (the + now means "new idea"). Files:
   `src/logic/orb/menu.ts`, `src/orb/OrbFan.tsx`, `app/(tabs)/index.tsx`; What's new line. Phone check: tap the orb —
   five entries, + in the middle; + opens a new idea; slide off the orb onto + and let go — same; the mic on Home opens
-  Tell Budge. Branch `fan-idea` (from `main`).
+  Tell Budge. Branch `fan-idea` (from `main`, not merged yet). Published 2026-10-24 (EAS Update group
+  `e09998e6-a128-41d7-b237-c43eebd6969f`, commit `425b690`).
 
 ## 2026-10-23
 
