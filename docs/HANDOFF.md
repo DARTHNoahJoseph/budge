@@ -118,6 +118,7 @@ statements it counts as destructive (`drop …`) — use `alter …` where possi
   undoable). `toEngine(…, me)` leaves times assigned to someone else out of Today, Calendar, the widget and nudges.
 - **Reviews:** server ×2, phone ×4 — every Critical/Important fixed,
   each as a test.
+- **Phone check:** `docs/PHONE-CHECK-P8.md` (two iPhones).
 - **Not yet:** "who added it" initials, gathered Updates ("Sam added Groceries"), deleting your account in the app
   (Edge Function), handing a Space over, quotas, live updates (private Broadcast). Phone check with two phones after the
   development build.
