@@ -33,7 +33,7 @@ This file is the bridge from the 2026-10-20 → 10-23 chat. `docs/HANDOFF.md` is
   including another session's "Tell Budge is a conversation" (`c6264d4`, `a890185`) that landed on `main` the same
   day. `feat/import-budge1` points at the same commit. Work on a new branch from `main` next time. Tests: **680
   passing**; `tsc` clean; `expo export --platform ios` OK.
-- **Not on the phone yet:** the Tell Budge chat (it's on `main`; publish with the next `eas update`).
+- **On the phone:** everything on `main`, including the Tell Budge chat (update group `59559a85-…`, commit `670206a`).
 - A separate worktree `~/Documents/budge-2-b2` holds branch `backlog-2` (older WIP, behind its origin). We didn't
   touch it this chat; leave it alone unless asked.
 - `expo-doctor`: one known failure — Expo packages a few patch versions behind SDK 57 (pre-existing), and it also
@@ -102,7 +102,7 @@ This file is the bridge from the 2026-10-20 → 10-23 chat. `docs/HANDOFF.md` is
 1. **Phone check** of the folder card, notes and note-adding — the lists are in `docs/UPDATES.md` ("What to check on
    the phone" in the 2026-10-21 and 2026-10-23 entries). Gestures were never tried on a device by us: swipe-to-close,
    scrolling Notes without closing, dragging pinned notes, the habit/task fan, the note fan.
-2. **Publish Tell Budge's chat to the phone?** It's on `main` (merged 2026-10-23) but not in an update yet.
+2. **Phone check of the Tell Budge chat** (published 2026-10-23; see `docs/PHONE-CHECK-P6.md`).
 3. **Open questions:** (a) should Home keep showing each folder's latest note line? (the founder's "it left a small
    message on the folder" may refer to it — kept for now); (b) notifications for a subtask's time still use the
    folder's title — fine or change?

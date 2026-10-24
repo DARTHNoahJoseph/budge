@@ -28,7 +28,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   and `phase-8` on GitHub (`1a47f1f`). Before merging, GitHub had moved: `phase-8` had a Phase 8 phone-check doc
   (`db441a5`) and `main` had another session's **Tell Budge is a conversation** (`c6264d4`, `a890185`); both were
   merged in (one small conflict in What's new — both lines kept), then 680 tests, `tsc` and the iOS export passed.
-  Note: Tell Budge's chat is on `main` but **not yet on your phone** — it goes with the next `eas update`.
+  **Tell Budge's chat published to your phone** 2026-10-23 (EAS Update group `59559a85-0306-4884-9fc4-9efeadc539a1`,
+  commit `670206a`): tap + at the top of Home to open the chat; the mic is in the message box.
 
 - **Fix: adding a note is one motion and never loses what you typed** (founder: a note typed in Designers table
   didn't show). Cause: the only way to add was the keyboard's ✓; tapping away or closing the folder left the text as a
