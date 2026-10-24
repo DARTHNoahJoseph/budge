@@ -22,6 +22,15 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-24
+
+- **The orb's fan is Home · Today · + Idea · Calendar · Settings** (founder). **+ Idea** sits in the middle and starts a
+  new idea log (Capture); Spaces left the fan — pick, add and manage them on Home's Space bar (tap to switch, hold to
+  manage, + to add). Home's top-right Tell Budge button is a **mic** again (the + now means "new idea"). Files:
+  `src/logic/orb/menu.ts`, `src/orb/OrbFan.tsx`, `app/(tabs)/index.tsx`; What's new line. Phone check: tap the orb —
+  five entries, + in the middle; + opens a new idea; slide off the orb onto + and let go — same; the mic on Home opens
+  Tell Budge. Branch `fan-idea` (from `main`).
+
 ## 2026-10-23
 
 - **Merged and pushed to `main`** (founder: "merge and push"). Everything from `feat/import-budge1` is now on `main`

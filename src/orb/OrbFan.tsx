@@ -1,7 +1,7 @@
 /**
- * The orb's fan. Tap the orb: Home, Spaces, Today, Calendar and Settings spring out around it, evenly from
- * 9 to 3 o'clock (downward from the top half). Spaces swaps the ring for your Spaces — All, each Space in
- * its color, + New — and choosing one takes Home there. Tap anywhere else and the fan tucks back in.
+ * The orb's fan. Tap the orb: Home, Today, + Idea, Calendar and Settings spring out around it, evenly from
+ * 9 to 3 o'clock (downward from the top half); + Idea (the middle) starts a new idea log. Spaces are chosen on Home.
+ * Tap anywhere else and the fan tucks back in.
  * Or slide straight off the orb: the fan opens under the finger, the page you're on glows, let go to go.
  * No circles: a page is its icon and name; a soft glow (like the orb's) only while it's being touched.
  * Placement: src/logic/orb/fanMenu.ts.
@@ -17,7 +17,6 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withDelay, withSpr
 import { MENU, currentMenu } from '../logic/orb/menu';
 import { FAN_ITEM, pageUnder, placeOrbFan } from '../logic/orb/fanMenu';
 import type { Point, Screen } from '../logic/orb/geometry';
-import { useStore, useStoreState } from '../data/StoreProvider';
 import { haptic } from '../design/haptics';
 import { SPRINGS, CROSSFADE_MS } from '../design/motion';
 import { useReduceMotion } from '../design/useMotion';
@@ -27,7 +26,6 @@ import { S } from '../strings';
 const FILLED: Record<string, string> = {
   house: 'house.fill', 'sun.max': 'sun.max.fill', calendar: 'calendar', gearshape: 'gearshape.fill', 'square.grid.2x2': 'square.grid.2x2.fill',
 };
-const MAX_SPACES = 5;
 
 type Button = { key: string; label: string; symbol: string; color?: string; on: boolean; onPress: () => void };
 
@@ -91,11 +89,7 @@ export function OrbFan({ orb, size, screen, onClose, finger = null, release = 0 
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const store = useStore();
   const reduce = useReduceMotion();
-  const spaces = useStoreState((s) => s.spaces);
-  const homeSpace = useStoreState((s) => s.kv['home.space'] || null);
-  const [ring, setRing] = useState<'pages' | 'spaces'>('pages');
   const progress = [useSharedValue(0), useSharedValue(0), useSharedValue(0), useSharedValue(0), useSharedValue(0), useSharedValue(0), useSharedValue(0), useSharedValue(0)];
 
   const onHome = pathname === '/';
@@ -106,32 +100,21 @@ export function OrbFan({ orb, size, screen, onClose, finger = null, release = 0 
     if (path !== pathname) router.navigate(path as never);
     else retap.emit(path);
   };
-  const toSpace = (id: string | null) => {
+  /** + Idea: a new idea log (Capture), over the page you're on. */
+  const newIdea = () => {
     haptic('select');
-    const same = (id ?? null) === homeSpace;
-    store.setKv('home.space', id ?? '');
     onClose();
-    if (!onHome) router.navigate('/');
-    else if (same) retap.emit('/');
+    router.push('/capture');
   };
 
   const pages: Button[] = MENU.map((m) => ({
     key: m.id,
     label: m.label,
     symbol: m.symbol,
-    on: m.id === 'spaces' ? onHome && !!homeSpace : m.id === 'home' ? onHome && !homeSpace : m.id === current,
-    onPress: m.path ? () => go(m.path!) : () => (haptic('light'), setRing('spaces')),
+    on: m.id === 'home' ? onHome : m.id === current,
+    onPress: m.id === 'idea' ? newIdea : () => go(m.path),
   }));
-  const list = Object.values(spaces).sort((a, b) => a.position - b.position);
-  const shown = list.slice(0, list.length > MAX_SPACES + 1 ? MAX_SPACES : MAX_SPACES + 1);
-  const spaceButtons: Button[] = [
-    { key: 'all', label: S.all, symbol: 'square.stack', on: onHome && !homeSpace, onPress: () => toSpace(null) },
-    ...shown.map((sp) => ({ key: sp.id, label: sp.name, symbol: sp.symbol ?? 'circle.fill', color: sp.color, on: onHome && homeSpace === sp.id, onPress: () => toSpace(sp.id) })),
-    list.length > shown.length
-      ? { key: 'more', label: 'More…', symbol: 'ellipsis', on: false, onPress: () => (onClose(), router.push('/spaces')) }
-      : { key: 'new', label: S.newSpace, symbol: 'plus', on: false, onPress: () => (onClose(), router.push('/spaces')) },
-  ];
-  const buttons = ring === 'pages' ? pages : spaceButtons;
+  const buttons = pages;
   const spots = placeOrbFan(orb, size, screen, buttons.length);
 
   useEffect(() => {
@@ -140,7 +123,7 @@ export function OrbFan({ orb, size, screen, onClose, finger = null, release = 0 
       v.value = reduce ? withTiming(1, { duration: CROSSFADE_MS }) : withDelay(i * 30, withSpring(1, { ...SPRINGS.snappy }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ring]);
+  }, []);
 
   // Sliding: the page under the finger glows (a tick as it changes); letting go goes there.
   const lit = finger ? pageUnder(finger, spots) : -1;
@@ -176,7 +159,7 @@ export function OrbFan({ orb, size, screen, onClose, finger = null, release = 0 
     <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
       <RNPressable accessibilityLabel={S.a11y.closeMenu} style={{ flex: 1 }} onPress={tuck} />
       {buttons.map((b, i) => (
-        <Item key={`${ring}:${b.key}`} b={b} at={spots[i]} from={orb} progress={progress[i]} lit={i === lit} />
+        <Item key={b.key} b={b} at={spots[i]} from={orb} progress={progress[i]} lit={i === lit} />
       ))}
     </View>
   );

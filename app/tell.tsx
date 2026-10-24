@@ -1,5 +1,5 @@
 /**
- * Tell Budge (the + at the top of Home): a conversation. Budge asks what it should do; you type it — or tap the mic
+ * Tell Budge (the mic at the top of Home): a conversation. Budge asks what it should do; you type it — or tap the mic
  * in the message box and say it — and send. Budge answers with what it understood, in plain words, before anything
  * happens: "Do it" makes all of it in one step (one Undo). Understanding is rules on the phone
  * (src/logic/voice/understand.ts); nothing is sent anywhere. The message box and the sent messages are drafts, so
