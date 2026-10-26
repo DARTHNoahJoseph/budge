@@ -91,8 +91,10 @@ function Option({ o, at, from, progress, still, onPress }: {
   );
 }
 
-export function NoteFan({ options, origin, spots, onChoose, onClose }: {
+export function NoteFan({ options, origin, spots, onChoose, onClose, announce = S.card.note.options }: {
   options: FanOption[];
+  /** What VoiceOver says as it opens. */
+  announce?: string;
   /** Where it was touched (kept inside the card), in the layer's coordinates. */
   origin: Point;
   spots: Point[];
@@ -113,7 +115,7 @@ export function NoteFan({ options, origin, spots, onChoose, onClose }: {
     progress.forEach((v, i) => {
       v.value = reduce ? withTiming(1, { duration: CROSSFADE_MS }) : withDelay(i * 30, withSpring(1, { ...SPRINGS.snappy }));
     });
-    AccessibilityInfo.announceForAccessibility(S.card.note.options);
+    AccessibilityInfo.announceForAccessibility(announce);
     // Fans out once, as it arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

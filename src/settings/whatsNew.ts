@@ -1,8 +1,9 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.0';
+export const APP_VERSION = '0.12.1';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'Finish an idea without a swipe: hold it on Home and its options fan out — Open, Pin, Done, Spaces, Delete. Inside an idea, the Habit / Task button at the top right has Done too.',
     'Import from Budge 1: Settings → Import from Budge 1, pick your Budge 1 export. Your ideas, spaces, schedules and daily log come in alongside what’s here (one Undo); import a newer export later and only what’s new arrives.',
     'Tell Budge is a conversation now: tap + at the top of Home, type it or tap the mic in the message box and say it, and send. Budge answers with what it understood; Do it, and it’s done.',
     'Home has "Ways to start" while it’s new: tap one to do it (and four ready-made templates when you catch a thought). Hide them any time.',

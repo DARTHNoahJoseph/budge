@@ -9,6 +9,9 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
+0. **Publish the 2026-10-26 "finish an idea" fix to the phone** (cloud session can't): on the Mac,
+   `git pull` then `eas update --channel preview --platform ios --environment preview --message "Finish an idea: hold it on Home for Done; Done in the Habit/Task button"`.
+   Also push `fan-idea` (`git push origin fan-idea`) so it can be merged.
 1. **Install the preview build with automatic updates** (built 2026-10-20), if you haven't:
    https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/7b5962e6-2473-449d-afe4-56772c9cb6fe — open on the
    iPhone, Install. It replaces the earlier preview build. Open it twice: the first open downloads the latest update
@@ -21,6 +24,29 @@ From then on, a JavaScript-only fix reaches your phone with
 
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
+
+## 2026-10-26
+
+- **Fix: you can finish an idea again** (founder: "I'm trying to check off an idea and I can't"). Cause: Home had
+  **no swipe-to-done at all** (the handoff said "swipe right on Home", but it was never built), so the only way was
+  iOS's hold menu on a card, which wasn't showing up. Now:
+  - **Hold an idea on Home → its options fan out like the orb**: Open · Pin · **Done** (middle, top) · Spaces ·
+    Delete. A finished idea offers Not done instead. Tap anywhere else to close it. Done glows the orb and shows
+    "Marked done · Undo". VoiceOver: Done and Pin are actions on the card, and "Idea options" opens the fan.
+    Files: `src/logic/board/ideaFan.ts` (+ test), `src/board/FolderCard.tsx`, `app/(tabs)/index.tsx`; the fan itself is
+    the notes fan (`src/folder/NoteFan.tsx`, now takes what VoiceOver announces).
+  - **Inside an idea, the Habit / Task / Not set button has Done** as its last choice (Not done on a finished idea).
+    Done closes the card, then finishes the idea, with Undo on Home. With four choices the fan sits a little further
+    out so they don't touch. Files: `src/folder/KindFan.tsx`, `app/folder/[id].tsx`.
+  - What's new 0.12.1. 683 tests, `tsc`, iOS export pass. **Not published to the phone yet**: this cloud session has
+    no EAS login (see "Waiting on you").
+  - **What to check on the phone:** (1) hold an idea on Home: a haptic, five options spring out from your finger and
+    stay on screen near the edges and above the orb; (2) Done: the idea moves to Completed, orb glows, Undo brings it
+    back; (3) tap away: the fan closes and nothing else happens; (4) a plain tap still opens the idea, and scrolling
+    Home doesn't open the fan; (5) in an idea, tap the Habit/Task button: Habit, Task, (Clear), Done — Done closes the
+    card and finishes it; (6) open a finished idea from Completed: the button offers Not done.
+  - Note: `fan-idea` (the orb fan, on the Mac only) also edits `app/(tabs)/index.tsx`; merging it after this may need
+    a small conflict fix there.
 
 ## 2026-10-23
 

@@ -1,9 +1,10 @@
 /**
  * A folder on the board, drawn as a folder button in its urgency color: title, latest note's line, when it's
- * scheduled, its Spaces. Tap opens it as a card over Home; hold for a live preview and its menu (native).
+ * scheduled, its Spaces. Tap opens it as a card over Home; hold and its options fan out like the orb (Home draws the
+ * fan: Open, Pin, Done, Spaces, Delete).
  * In select mode it's a plain toggle.
  */
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Link } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -24,6 +25,8 @@ export type CardActions = {
   onSpaces: () => void;
   onDelete: () => void;
   onMove?: (to: 'top' | 'up' | 'down') => void;
+  /** Held: fan its options out from this point on screen. */
+  onHold: (x: number, y: number) => void;
 };
 
 /** Where the finger is while dragging a card: how far it has moved, and where it is on screen. */
@@ -122,6 +125,39 @@ function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActi
   );
 }
 
+/** Tap opens the folder; hold fans out its options. VoiceOver: Done and Pin are actions, and "more" opens the fan. */
+function Openable(props: CardProps & { label: string }) {
+  const { folder, actions, label } = props;
+  const box = useRef<View>(null);
+  const holdAtCentre = () =>
+    box.current?.measureInWindow((x, y, w, h) => actions.onHold(x + w / 2, y + h / 2));
+  return (
+    <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }} asChild>
+      <Pressable
+        accessibilityLabel={label}
+        accessibilityHint={S.a11y.openFolderHint}
+        accessibilityActions={[
+          { name: 'done', label: folder.completedAt === null ? S.markDone : S.notDoneYet },
+          { name: 'pin', label: folder.pinned ? S.unpin : S.pin },
+          { name: 'longpress', label: S.ideaFan.options },
+        ]}
+        onAccessibilityAction={(e) => {
+          const a = e.nativeEvent.actionName;
+          if (a === 'done') actions.onDone();
+          else if (a === 'pin') actions.onPin();
+          else holdAtCentre();
+        }}
+        delayLongPress={350}
+        onLongPress={(e) => actions.onHold(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+      >
+        <View ref={box} collapsable={false}>
+          <Body {...props} />
+        </View>
+      </Pressable>
+    </Link>
+  );
+}
+
 /** Re-renders only when what it shows changes (handlers close over the same folder). */
 export const FolderCard = memo(function FolderCard(props: CardProps) {
   const { folder, selectMode, onToggle, actions } = props;
@@ -142,29 +178,7 @@ export const FolderCard = memo(function FolderCard(props: CardProps) {
       </View>
     );
   }
-  return (
-    <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }} asChild>
-      <Link.Trigger>
-        <Pressable accessibilityLabel={label} accessibilityHint={S.a11y.openFolderHint}>
-          <Body {...props} />
-        </Pressable>
-      </Link.Trigger>
-      <Link.Preview />
-      <Link.Menu>
-        <Link.MenuAction title={folder.pinned ? S.unpin : S.pin} icon={folder.pinned ? 'pin.slash' : 'pin'} onPress={actions.onPin} />
-        {folder.pinned && actions.onMove ? (
-          <Link.Menu title={S.moveTop} icon="arrow.up.and.down" displayInline>
-            <Link.MenuAction title={S.moveTop} subtitle={S.dragPinsHint} icon="arrow.up.to.line" onPress={() => actions.onMove!('top')} />
-            <Link.MenuAction title={S.moveUp} icon="arrow.up" onPress={() => actions.onMove!('up')} />
-            <Link.MenuAction title={S.moveDown} icon="arrow.down" onPress={() => actions.onMove!('down')} />
-          </Link.Menu>
-        ) : null}
-        <Link.MenuAction title={S.spacesAction} icon="square.grid.2x2" onPress={actions.onSpaces} />
-        <Link.MenuAction title={folder.completedAt === null ? S.markDone : S.notDoneYet} icon={folder.completedAt === null ? 'checkmark.circle' : 'arrow.uturn.backward'} onPress={actions.onDone} />
-        <Link.MenuAction title={S.delete} icon="trash" destructive onPress={actions.onDelete} />
-      </Link.Menu>
-    </Link>
-  );
+  return <Openable {...props} label={label} />;
 }, (a, b) =>
   a.folder === b.folder && a.firstLine === b.firstLine && a.when === b.when && a.selectMode === b.selectMode &&
   a.selected === b.selected && a.spaces.length === b.spaces.length && a.spaces.every((s, i) => s === b.spaces[i]) &&

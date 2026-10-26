@@ -105,9 +105,9 @@ export const S = {
     noTime: 'No time',
     noNotes: 'None yet',
     notes: (n: number) => (n === 1 ? '1 note' : `${n} notes`),
-    kind: { habit: 'Habit', task: 'Task', none: 'Not set', clear: 'Clear' },
+    kind: { habit: 'Habit', task: 'Task', none: 'Not set', clear: 'Clear', done: 'Done', undone: 'Not done' },
     kindLabel: (value: string) => `Habit or task: ${value}`,
-    kindHint: 'Opens the choices. Or press and slide onto one.',
+    kindHint: 'Opens the choices, Done among them. Or press and slide onto one.',
     urgencyHints: ['whenever', 'soon', 'this week', 'next up', 'now'],
     urgencyHelp: "Urgency is the folder's color. Tap the chosen one again to clear it.",
     addSpace: '+ Space',
@@ -217,6 +217,8 @@ export const S = {
 
   // Phase 5
   markDone: 'Mark done',
+  /** The fan on an idea on Home (hold it). */
+  ideaFan: { open: 'Open', done: 'Done', undone: 'Not done', options: 'Idea options' },
   notTodayShort: 'Not today',
   icon: 'Icon',
   newUpdate: 'New',
@@ -498,7 +500,7 @@ export const S = {
     nameSpace: 'Name a space',
     yesPlease: 'Yes, please',
     notNow: 'Not now',
-    openFolderHint: 'Opens the folder. Hold for more.',
+    openFolderHint: 'Opens the folder. Hold for Done, Pin and more.',
     closeMenu: 'Close menu',
     close: 'Close',
     prevUpdate: 'Previous update',

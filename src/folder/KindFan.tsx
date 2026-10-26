@@ -3,9 +3,10 @@
  * label (two arrows circling = Habit, a check in a circle = Task, a faint dashed circle = Not set).
  *
  * It works like the orb's fan (src/orb/OrbFan.tsx): tap → the choices spring out around it, 30 ms apart, from 9 o'clock
- * down to 6 o'clock (Habit, Task, and Clear when one is set); each is its icon and name, no circles, with the orb's
+ * down to 6 o'clock (Habit, Task, Clear when one is set, and Done — or Not done yet on a finished folder); each is its icon and name, no circles, with the orb's
  * soft glow only while touched; tap one, or anywhere else to tuck them in. Or press and slide straight onto a choice
- * (it glows under the finger, a select haptic as it changes) and let go to choose. Choosing sets the folder's kind.
+ * (it glows under the finger, a select haptic as it changes) and let go to choose. Choosing sets the folder's kind;
+ * Done finishes the folder (the screen decides what follows).
  */
 import { useEffect, useRef, useState } from 'react';
 import { Pressable as RNPressable, View, type LayoutChangeEvent } from 'react-native';
@@ -21,11 +22,14 @@ import { RADIUS, SPACE } from '../design/space';
 import { Text, useTheme } from '../ui';
 import { S } from '../strings';
 
-type Pick = 'habit' | 'task' | 'none';
-export const KIND_SYMBOL: Record<Pick, string> = { habit: 'arrow.triangle.2.circlepath', task: 'checkmark.circle', none: 'circle.dashed' };
+type Kind = 'habit' | 'task' | 'none';
+type Pick = Kind | 'done' | 'undone';
+export const KIND_SYMBOL: Record<Kind, string> = { habit: 'arrow.triangle.2.circlepath', task: 'checkmark.circle', none: 'circle.dashed' };
+const SYMBOL: Record<Pick, string> = { ...KIND_SYMBOL, done: 'checkmark.seal.fill', undone: 'arrow.uturn.backward' };
 
-/** How far the choices sit from the button's centre, and each choice's size. */
+/** How far the choices sit from the button's centre (further with four, so they don't touch), and each choice's size. */
 const RADIUS_FAN = 78;
+const RADIUS_FAN_4 = 124;
 const ITEM_W = 64;
 const ITEM_H = 56;
 const GLOW = 76;
@@ -36,11 +40,12 @@ const SLIDE = 10;
 
 /** Where each choice sits, relative to the button's centre: evenly from 9 o'clock (180°) down to 6 o'clock (270°). */
 export function fanSpots(n: number): { x: number; y: number }[] {
+  const R = n >= 4 ? RADIUS_FAN_4 : RADIUS_FAN;
   const a0 = 180;
   const a1 = n >= 3 ? 270 : 245;
   return Array.from({ length: n }, (_, i) => {
     const a = ((a0 + (a1 - a0) * (n === 1 ? 0 : i / (n - 1))) * Math.PI) / 180;
-    return { x: Math.round(Math.cos(a) * RADIUS_FAN), y: Math.round(-Math.sin(a) * RADIUS_FAN) };
+    return { x: Math.round(Math.cos(a) * R), y: Math.round(-Math.sin(a) * R) };
   });
 }
 
@@ -65,7 +70,7 @@ function Choice({ k, label, on, at, progress, lit, still, onPress }: {
         ],
   }));
   const glowStyle = useAnimatedStyle(() => ({ opacity: glow.value }));
-  const tint = on ? p.accentBright : k === 'none' ? p.inkSoft : p.ink;
+  const tint = on || k === 'done' ? p.accentBright : k === 'none' || k === 'undone' ? p.inkSoft : p.ink;
   return (
     <Animated.View style={[{ position: 'absolute', left: at.x - ITEM_W / 2, top: at.y - ITEM_H / 2, width: ITEM_W, height: ITEM_H, alignItems: 'center', justifyContent: 'center' }, style]}>
       {/* The orb's glow: soft, round, clear well before its edge. */}
@@ -92,8 +97,8 @@ function Choice({ k, label, on, at, progress, lit, still, onPress }: {
         hitSlop={6}
         style={{ width: ITEM_W, height: ITEM_H, alignItems: 'center', justifyContent: 'center' }}
       >
-        <SymbolView name={KIND_SYMBOL[k] as never} size={26} tintColor={tint} />
-        <Text variant="caption" color={on ? 'accentBright' : k === 'none' ? 'inkSoft' : 'ink'} numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 11, lineHeight: 14 }}>
+        <SymbolView name={SYMBOL[k] as never} size={26} tintColor={tint} />
+        <Text variant="caption" color={on || k === 'done' ? 'accentBright' : k === 'none' || k === 'undone' ? 'inkSoft' : 'ink'} numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontSize: 11, lineHeight: 14 }}>
           {label}
         </Text>
       </RNPressable>
@@ -101,12 +106,19 @@ function Choice({ k, label, on, at, progress, lit, still, onPress }: {
   );
 }
 
-export function KindFan({ kind, onChoose }: { kind: FolderKind; onChoose: (k: FolderKind) => void }) {
+export function KindFan({ kind, done, onChoose, onDone }: {
+  kind: FolderKind;
+  /** The folder is finished: the last choice reads Not done yet. */
+  done: boolean;
+  onChoose: (k: FolderKind) => void;
+  /** Done (true) or Not done yet (false). */
+  onDone: (done: boolean) => void;
+}) {
   const { p } = useTheme();
   const reduce = useReduceMotion();
   const [open, setOpen] = useState(false);
   const [lit, setLit] = useState(-1);
-  const progress = [useSharedValue(0), useSharedValue(0), useSharedValue(0)];
+  const progress = [useSharedValue(0), useSharedValue(0), useSharedValue(0), useSharedValue(0)];
   const size = useRef({ w: 0, h: 0 });
   const press = useRef<{ wasOpen: boolean; moved: boolean } | null>(null);
   const litRef = useRef(-1);
@@ -115,9 +127,10 @@ export function KindFan({ kind, onChoose }: { kind: FolderKind; onChoose: (k: Fo
     { k: 'habit', label: S.card.kind.habit },
     { k: 'task', label: S.card.kind.task },
     ...(kind ? [{ k: 'none' as const, label: S.card.kind.clear }] : []),
+    done ? { k: 'undone' as const, label: S.card.kind.undone } : { k: 'done' as const, label: S.card.kind.done },
   ];
   const spots = fanSpots(choices.length);
-  const current: Pick = kind ?? 'none';
+  const current: Kind = kind ?? 'none';
 
   const fanOut = () => {
     setOpen(true);
@@ -138,6 +151,11 @@ export function KindFan({ kind, onChoose }: { kind: FolderKind; onChoose: (k: Fo
   };
   const choose = (k: Pick) => {
     haptic('select');
+    if (k === 'done' || k === 'undone') {
+      tuck();
+      onDone(k === 'done');
+      return;
+    }
     const next: FolderKind = k === 'none' ? null : k;
     if (next !== kind) onChoose(next);
     tuck();

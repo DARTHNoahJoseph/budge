@@ -21,6 +21,9 @@ import { homeDrop, movesPin, type HomeDrop, type Rect } from '../../src/logic/bo
 import { dropLineY } from '../../src/logic/folder/reorder';
 import { justPinned } from '../../src/logic/app/recent';
 import { orbDone } from '../../src/logic/orb/mood';
+import { ideaFanOptions, type IdeaFanOption } from '../../src/logic/board/ideaFan';
+import { noteFanSpots } from '../../src/logic/folder/notesView';
+import { NoteFan } from '../../src/folder/NoteFan';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { StartCards } from '../../src/board/StartCards';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
@@ -51,6 +54,10 @@ export default function Home() {
   const [showDone, setShowDone] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const armed = useRef(false);
+  /** The idea whose options are fanned out (hold an idea), and where; one at a time. */
+  const [fan, setFan] = useState<{ id: string; seq: number; options: IdeaFanOption[]; origin: { x: number; y: number }; spots: { x: number; y: number }[] } | null>(null);
+  const fanSeq = useRef(0);
+  const root = useRef<View>(null);
   const insets = useSafeAreaInsets();
   const safeTop = insets.top;
   const { initialY, onScroll: saveScroll, onSettle } = useRestoredScroll('home');
@@ -302,10 +309,50 @@ export default function Home() {
           if (store.deleteFolder(f.id)) undoToast(store, S.deletedFolder);
         },
         onMove: pinnedSection ? (to) => movePin(f, to) : undefined,
+        onHold: (x, y) => openFan(f.id, x, y),
       }}
       onDrag={selecting && f.completedAt === null ? dragOf(f.id) : undefined}
     />
   );
+
+  /** Hold an idea: its options fan out from the finger, kept on screen clear of the status bar and the orb. */
+  const openFan = (id: string, x: number, y: number) => {
+    const f = store.getState().folders[id];
+    if (!f || selecting) return;
+    root.current?.measureInWindow((rx, ry, w, h) => {
+      const options = ideaFanOptions(f);
+      const area = { x: 0, y: safeTop, width: w, height: Math.max(0, h - safeTop - 110) };
+      const { origin, spots } = noteFanSpots({ x: x - rx, y: y - ry }, area, options.length);
+      haptic('light');
+      setFan({ id, seq: ++fanSeq.current, options, origin, spots });
+    });
+  };
+  const runFan = (id: string, key: IdeaFanOption['key']) => {
+    const f = store.getState().folders[id];
+    if (!f) return;
+    switch (key) {
+      case 'open':
+        return router.push({ pathname: '/folder/[id]', params: { id } });
+      case 'pin':
+      case 'unpin':
+        if (key === 'pin') justPinned.mark([id], Date.now());
+        store.setPinned(id, key === 'pin');
+        return;
+      case 'done':
+      case 'undone':
+        if (store.setDone(id, key === 'done')) {
+          haptic(key === 'done' ? 'success' : 'light');
+          if (key === 'done') orbDone.emit();
+          undoToast(store, key === 'done' ? S.markedDone : S.broughtBack);
+        }
+        return;
+      case 'spaces':
+        return router.push({ pathname: '/folder-spaces/[id]', params: { id } });
+      case 'delete':
+        if (store.deleteFolder(id)) undoToast(store, S.deletedFolder);
+        return;
+    }
+  };
 
   // Pull down past the threshold (a tick when you cross it) and let go: search.
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -327,7 +374,7 @@ export default function Home() {
   const empty = !sections.pinned.length && !sections.rest.length && !done.length;
 
   return (
-    <View style={{ flex: 1 }}>
+    <View ref={root} collapsable={false} style={{ flex: 1 }}>
       <Screen
         retapKey="/"
         compactAction={selecting ? undefined : { label: S.search, symbol: 'magnifyingglass', onPress: () => router.push('/search') }}
@@ -541,6 +588,17 @@ export default function Home() {
             </Pressable>
           </View>
         </View>
+      ) : null}
+      {fan ? (
+        <NoteFan
+          key={fan.seq}
+          options={fan.options}
+          origin={fan.origin}
+          spots={fan.spots}
+          announce={S.ideaFan.options}
+          onChoose={(k) => runFan(fan.id, k as IdeaFanOption['key'])}
+          onClose={() => setFan((was) => (was?.seq === fan.seq ? null : was))}
+        />
       ) : null}
     </View>
   );

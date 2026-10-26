@@ -16,6 +16,8 @@ import { parseTemplates, templateFrom, withTemplate } from '../../src/logic/fold
 import { localDateKey } from '../../src/logic/services/time';
 import { newId } from '../../src/data/ids';
 import { CROSSFADE_MS } from '../../src/design/motion';
+import { haptic } from '../../src/design/haptics';
+import { orbDone } from '../../src/logic/orb/mood';
 import { SPACE } from '../../src/design/space';
 import { Pressable, Text, ToastHost, toast, undoToast, useTextStyle, useTheme } from '../../src/ui';
 import { Card, CardPage, type CardHandle } from '../../src/folder/Card';
@@ -42,9 +44,9 @@ export default function FolderScreen() {
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
   const spaces = useStoreState((s) => s.spaces);
   const [tab, setTab] = useState<FolderTab | null>('notes');
-  // Delete waits for the card to leave, then deletes and shows its Undo on the screen underneath.
-  const deleting = useRef(false);
-  const toastOnLeave = useRef(false);
+  // Delete and Done wait for the card to leave, then act and show their Undo on the screen underneath.
+  const leaving = useRef<'delete' | 'done' | null>(null);
+  const toastOnLeave = useRef<string | null>(null);
 
   const values = useMemo(
     () =>
@@ -72,12 +74,18 @@ export default function FolderScreen() {
         if (isBlankFolder(f, bl, has, s.folderSpaces[id] ?? [], s.drafts[`note:${id}`])) store.discardFolder(id);
       }
       // After this card's own toast host has gone, so it shows on the screen underneath.
-      if (toastOnLeave.current) setTimeout(() => undoToast(store, S.deletedFolder), 0);
+      const said = toastOnLeave.current;
+      if (said) setTimeout(() => undoToast(store, said), 0);
     };
   }, [id, store, preview]);
 
   const onClosed = () => {
-    if (deleting.current && store.deleteFolder(id)) toastOnLeave.current = true;
+    if (leaving.current === 'delete' && store.deleteFolder(id)) toastOnLeave.current = S.deletedFolder;
+    if (leaving.current === 'done' && store.setDone(id, true)) {
+      haptic('success');
+      orbDone.emit();
+      toastOnLeave.current = S.markedDone;
+    }
     if (router.canGoBack()) router.back();
     else router.replace('/');
   };
@@ -99,7 +107,18 @@ export default function FolderScreen() {
         accessibilityLabel={S.folderTitle}
         style={{ ...titleStyle, flex: 1, color: p.ink, padding: 0, letterSpacing: -0.5 }}
       />
-      <KindFan kind={folder.kind} onChoose={(k) => store.setKind(id, k)} />
+      <KindFan
+        kind={folder.kind}
+        done={folder.completedAt !== null}
+        onChoose={(k) => store.setKind(id, k)}
+        onDone={(done) => {
+          if (done) {
+            // Done: the card goes, then the folder is finished, with Undo on Home.
+            leaving.current = 'done';
+            card.current?.close();
+          } else if (store.setDone(id, false)) undoToast(store, S.broughtBack);
+        }}
+      />
     </View>
   ) : null;
 
@@ -120,7 +139,7 @@ export default function FolderScreen() {
             urgencyColor={urgencyColor}
             onOpen={setTab}
             onDelete={() => {
-              deleting.current = true;
+              leaving.current = 'delete';
               card.current?.close();
             }}
             extra={
