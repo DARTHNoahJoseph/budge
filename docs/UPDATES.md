@@ -22,6 +22,36 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-26 (tuck mode, redesigned)
+
+- **Tuck mode grows out of Home** (founder: keep the interface as it is; ideas narrow from the right so the three
+  lines sit centered between the idea and the phone's edge, smoothly; Cancel and Tuck as two boxes that come up
+  from the bottom "like jumping out of the water onto a dock", land, and stand up straight).
+  - **Home stays put:** the header keeps its filter and Select (Select turns tuck mode into Select, keeping what's
+    marked), Ways to start and tips stay. Nothing jumps.
+  - **Cards narrow** by `SELECT_INSET` (24 pt) from the right on the snappy spring; the folder outline is redrawn on
+    the UI thread each frame (`folderPath` is now a worklet) and the text reflows, while the card keeps its full
+    width so it's measured once. The **≡** fades in, centered in the 44 pt gutter between card and phone edge
+    (it sits in the page margin and still takes touches: Fabric hit-tests overflowing children). Leaving, cards
+    widen back and the ≡ fades out. Same for Select. Reduce Motion: a crossfade-length ease.
+  - **One card component in both modes** (`CardTouch`), so cards aren't remounted (no outline flicker) as modes
+    change: a tap opens (or, in Select / tuck mode, marks, with the select tick); the hold is off in Select (Home's
+    sweep owns hold-and-drag; a mark is a tap under its 300 ms).
+  - **The dock** (`src/board/TuckDock.tsx`): **Cancel** and **Tuck** (Tuck 3 when several) rise from 140 pt below,
+    leap 16 pt past their place, land on a bouncy spring with a small squash from the bottom edge, and sway
+    upright from a 9° outward tilt; Tuck follows Cancel by 70 ms, a light tick as each lands. They sink back on
+    Cancel / Tuck. Motion constants: `DOCK` in `src/design/motion.ts`, the one documented exception to "two springs"
+    (+ test). Reduce Motion: fade in place.
+  - Files: `src/board/FolderCard.tsx`, `src/board/TuckDock.tsx`, `src/logic/folder/shape.ts`, `src/design/motion.ts`
+    (+ test), `app/(tabs)/index.tsx`, `src/strings.ts`. What's new **0.12.6**. 694 tests, `tsc`, iOS export pass;
+    confirmed `folderPath` compiles as a worklet. Not runnable here (no simulator), so the phone is the check.
+  - **What to check on the phone** (What's new should say 0.12.6): (1) hold an idea → Tuck away: ideas glide
+    narrower, ≡ fades in centered in the gap; (2) Cancel and Tuck leap up, land with a little squash, sway
+    upright, two light ticks; (3) tap ideas: they fill with color, Tuck shows the count; (4) Tuck: boxes sink, ideas
+    widen back, Undo works; (5) Cancel: same, nothing tucked; (6) drag ≡ on a pinned idea still moves it; (7) the
+    folder outline never flickers or goes jagged while narrowing; (8) a quick tap on an idea outside tuck mode
+    still opens it, and holding never does.
+
 ## 2026-10-26 (fix, second try: hold opened the idea)
 
 - **Fix, properly this time: holding an idea (then Tuck away) opened the idea** (founder: "still doing the same

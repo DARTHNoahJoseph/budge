@@ -25,6 +25,7 @@ import { orbDone } from '../../src/logic/orb/mood';
 import { gravityFromFanKey, ideaFanOptions, urgencyFanOptions, type IdeaFanOption } from '../../src/logic/board/ideaFan';
 import { noteFanSpots } from '../../src/logic/folder/notesView';
 import { NoteFan } from '../../src/folder/NoteFan';
+import { TuckDock } from '../../src/board/TuckDock';
 import { SpaceBar } from '../../src/board/SpaceBar';
 import { StartCards } from '../../src/board/StartCards';
 import { useRestoredScroll } from '../../src/board/useRestoredScroll';
@@ -451,14 +452,15 @@ export default function Home() {
                 <SymbolView name="mic.circle.fill" size={26} tintColor={p.accentBright} />
               </Pressable>
             ) : null}
-            {!selecting ? (
+            {!selecting || tuckMode ? (
               <Pressable accessibilityLabel={S.homeView} haptic="light" onPress={chooseView}>
                 <SymbolView name={view.sort !== 'recent' || urgencyHex ? 'line.3.horizontal.decrease.circle.fill' : 'line.3.horizontal.decrease.circle'} size={24} tintColor={p.accentBright} />
               </Pressable>
             ) : null}
             {empty ? null : (
-              <Pressable accessibilityLabel={tuckMode ? S.cancel : selecting ? S.done : S.select} haptic="light" onPress={() => (selecting ? endSelect() : setSelecting(true))}>
-                <Text variant="headline" color="accentBright">{tuckMode ? S.cancel : selecting ? S.done : S.select}</Text>
+              // Tuck mode keeps Home's header as it is; Select here turns tuck mode into Select, keeping what's marked.
+              <Pressable accessibilityLabel={selecting && !tuckMode ? S.done : S.select} haptic="light" onPress={() => (tuckMode ? setTuckMode(false) : selecting ? endSelect() : setSelecting(true))}>
+                <Text variant="headline" color="accentBright">{selecting && !tuckMode ? S.done : S.select}</Text>
               </Pressable>
             )}
           </View>
@@ -518,8 +520,8 @@ export default function Home() {
           <LayoutAnimationConfig skipEntering skipExiting key={`${sections.spaceId}|${view.sort}|${urgencyHex}`}>
           <GestureDetector gesture={sweepGesture}>
           <View style={{ gap: SPACE.xl }}>
-            {!selecting ? <StartCards /> : null}
-            {!selecting ? <Tip id="home-hold" ready={sections.pinned.length + sections.rest.length >= 3} /> : null}
+            {!selecting || tuckMode ? <StartCards /> : null}
+            {!selecting || tuckMode ? <Tip id="home-hold" ready={sections.pinned.length + sections.rest.length >= 3} /> : null}
             {sections.pinned.length ? (
               <Animated.View layout={FLY} entering={FadeIn} ref={pinZoneBox} collapsable={false} style={{ gap: SPACE.s, zIndex: drag && pinsNow.current.includes(drag.id) ? 10 : 0 }}>
                 <Text variant="footnote" color="inkSoft">{S.pinned.toUpperCase()}</Text>
@@ -620,7 +622,7 @@ export default function Home() {
           </LayoutAnimationConfig>
         )}
       </Screen>
-      {selecting ? (
+      {selecting && !tuckMode ? (
         <View
           style={{
             position: 'absolute', left: SPACE.l, right: SPACE.l, bottom: insets.bottom + ORB_DEFAULT + SPACE.l, backgroundColor: p.surface, borderRadius: RADIUS.l,
@@ -628,22 +630,7 @@ export default function Home() {
             borderWidth: 0.5, borderColor: p.line,
           }}
         >
-          <Text variant="subhead" color="inkSoft" numberOfLines={1} style={{ flexShrink: 1 }}>{tuckMode ? S.ideaFan.toTuck(picked.length) : S.selected(picked.length)}</Text>
-          {tuckMode ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Pressable accessibilityLabel={S.cancel} onPress={endSelect} style={{ paddingHorizontal: SPACE.m }}>
-              <Text variant="headline" color="inkSoft">{S.cancel}</Text>
-            </Pressable>
-            <Pressable
-              accessibilityLabel={S.ideaFan.tuckAway}
-              disabled={!picked.length}
-              onPress={tuckPicked}
-              style={{ marginVertical: SPACE.s, paddingHorizontal: SPACE.m, paddingVertical: SPACE.s, borderRadius: RADIUS.m, backgroundColor: picked.length ? p.accent : p.surfaceSunken }}
-            >
-              <Text variant="headline" color={picked.length ? 'onAccent' : 'inkFaint'}>{S.ideaFan.tuckAway}</Text>
-            </Pressable>
-          </View>
-          ) : (
+          <Text variant="subhead" color="inkSoft" numberOfLines={1} style={{ flexShrink: 1 }}>{S.selected(picked.length)}</Text>
           <View style={{ flexDirection: 'row' }}>
             <Pressable accessibilityLabel={S.ideaFan.tuckAway} disabled={!picked.length} onPress={tuckPicked} style={{ paddingHorizontal: SPACE.s }}>
               <Text variant="headline" color="accentBright">{S.ideaFan.tuck}</Text>
@@ -691,9 +678,15 @@ export default function Home() {
               <Text variant="headline" color="stop">{S.delete}</Text>
             </Pressable>
           </View>
-          )}
         </View>
       ) : null}
+      <TuckDock
+        open={tuckMode}
+        count={picked.length}
+        bottom={insets.bottom + ORB_DEFAULT + SPACE.l}
+        onCancel={endSelect}
+        onTuck={tuckPicked}
+      />
       {fan ? (
         <NoteFan
           key={fan.seq}

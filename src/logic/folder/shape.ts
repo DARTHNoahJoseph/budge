@@ -1,6 +1,7 @@
 /**
  * Budge 2 — the folder button's outline: a rounded body with a tab on the top left whose right side slopes down
- * into the body. Drawn to the measured size; the stroke is kept inside [0,w]×[0,h]. Pure.
+ * into the body. Drawn to the measured size; the stroke is kept inside [0,w]×[0,h]. Pure, and a worklet: the card
+ * redraws it on the UI thread as it narrows for Select / tuck mode (src/board/FolderCard.tsx).
  */
 const TAB_HEIGHT = 10;
 const SLOPE = 10;
@@ -9,9 +10,13 @@ const TAB_RADIUS = 7;
 const TAB_SHARE = 0.36;
 const TAB_MAX = 150;
 
-const n = (v: number) => String(Math.round(v * 100) / 100);
+function n(v: number): string {
+  'worklet';
+  return String(Math.round(v * 100) / 100);
+}
 
 export function folderPath(w: number, h: number, stroke = 1.8): string {
+  'worklet';
   const half = stroke / 2;
   const x0 = half;
   const y0 = half;

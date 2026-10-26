@@ -4,20 +4,21 @@
  * fan: Open, Pin, Done, Urgency, Spaces, Delete) — lift and tap one, or slide onto it and let go.
  * In select mode it's a plain toggle.
  */
-import { memo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
-import { CROSSFADE_MS } from '../design/motion';
+import Animated, { useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import { haptic } from '../design/haptics';
+import { CROSSFADE_MS, SPRINGS } from '../design/motion';
 import { useMotion } from '../design/useMotion';
 import { SymbolView } from 'expo-symbols';
 import Svg, { Path } from 'react-native-svg';
 import type { Folder, Space } from '../data/store';
-import { SPACE } from '../design/space';
+import { PAGE_MARGIN, SPACE } from '../design/space';
 import { mixHex } from '../design/tint';
 import { folderPath } from '../logic/folder/shape';
 import { URGENCY, colorForGravity } from '../logic/folder/urgency';
-import { Pressable, Sym, Text, useTheme } from '../ui';
+import { Sym, Text, useTheme } from '../ui';
 import { justPinned } from '../logic/app/recent';
 import { S } from '../strings';
 
@@ -43,12 +44,26 @@ export type CardDrag = { start: () => void; move: (at: DragAt) => void; end: (at
 
 /** How long a finger rests on a card before its fan opens. */
 const HOLD_MS = 350;
+/** Home's sweep (Select: hold and drag to mark several) starts after this; a mark is a tap shorter than it. */
+const SWEEP_MS = 300;
+/**
+ * Select / tuck mode: how far a card narrows from its right edge. The ≡ then sits centered in the gutter between
+ * the card and the edge of the phone (this plus the page margin: 44 pt, a full touch target).
+ */
+export const SELECT_INSET = 24;
+
+const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 /** Washed color behind the title: the urgency color at 12% over the card surface. */
 export const FOLDER_FILL = 0.12;
 
-function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
+/**
+ * The card's look. `inset` (points, on the UI thread) narrows it from the right: the outline is redrawn and the
+ * content reflows each frame while the card itself keeps its full width, so it's measured once, not every frame.
+ */
+function Body({ folder, firstLine, when, spaces, selectMode, selected, inset }: {
   folder: Folder; firstLine: string | null; when: string | null; spaces: Space[]; selectMode: boolean; selected: boolean;
+  inset: SharedValue<number>;
 }) {
   const { p } = useTheme();
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -58,19 +73,23 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
   // The latest note's line; with no notes the schedule stands in, else "No notes yet". The when row only repeats under a note.
   const line = firstLine ?? when ?? S.noNotesYet;
   const showWhen = !!firstLine && !!when;
+  const stroke = selected ? 3 : 1.8;
+  const { w, h } = size;
+  const outline = useAnimatedProps(() => ({ d: w > 0 ? folderPath(Math.max(w - inset.value, 2 * stroke + 30), h, stroke) : '' }));
+  const narrow = useAnimatedStyle(() => ({ marginRight: inset.value }));
   return (
     <View
       onLayout={(e) => {
-        const { width: w, height: h } = e.nativeEvent.layout;
-        setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+        const { width: lw, height: lh } = e.nativeEvent.layout;
+        setSize((s) => (s.w === lw && s.h === lh ? s : { w: lw, h: lh }));
       }}
-      style={{ paddingHorizontal: SPACE.l, paddingBottom: SPACE.m, paddingTop: SPACE.m + 10, gap: 2 }}
     >
-      {size.w > 0 ? (
-        <Svg width={size.w} height={size.h} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
-          <Path d={folderPath(size.w, size.h, selected ? 3 : 1.8)} fill={fill} stroke={selected ? p.accentBright : edge} strokeWidth={selected ? 3 : 1.8} strokeLinejoin="round" />
+      {w > 0 ? (
+        <Svg width={w} height={h} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
+          <AnimatedPath animatedProps={outline} fill={fill} stroke={selected ? p.accentBright : edge} strokeWidth={stroke} strokeLinejoin="round" />
         </Svg>
       ) : null}
+      <Animated.View style={[{ paddingHorizontal: SPACE.l, paddingBottom: SPACE.m, paddingTop: SPACE.m + 10, gap: 2 }, narrow]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
         {folder.pinned ? <Sym name="pin.fill" size={13} tintColor={p.inkFaint} playIf={() => justPinned.take(folder.id, Date.now())} /> : null}
         {folder.kind ? (
@@ -98,6 +117,7 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
           ))}
         </View>
       ) : null}
+      </Animated.View>
     </View>
   );
 }
@@ -106,6 +126,7 @@ type CardProps = {
   folder: Folder; firstLine: string | null; when: string | null; spaces: Space[];
   selectMode: boolean; selected: boolean; onToggle: () => void; actions: CardActions; onDrag?: CardDrag;
 };
+type Inset = { inset: SharedValue<number> };
 
 function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActions['onMove']; onPin?: () => void }) {
   const { p } = useTheme();
@@ -128,7 +149,7 @@ function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActi
           if (a === 'pin') onPin?.();
           else onMove?.(a === 'up' ? 'up' : 'down');
         }}
-        style={{ width: 36, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' }}
+        style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}
       >
         <SymbolView name="line.3.horizontal" size={17} tintColor={p.inkFaint} />
       </View>
@@ -137,18 +158,21 @@ function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActi
 }
 
 /**
- * Tap opens the folder; hold fans out its options, and the same finger can slide onto one and let go.
+ * The card's touch. Tap opens the folder (in Select / tuck mode, tap marks it); hold fans out its options, and the
+ * same finger can slide onto one and let go.
  *
  * One gesture system owns the card's touches (founder, 2026-10-26: holding to Tuck away opened the idea). Before,
  * a React Native Pressable opened it and a gesture-handler pan ran the hold, and whether a hold also counted as a
  * press came down to how iOS settled the two. Now both are gesture-handler gestures, `Exclusive(hold, tap)`: the
  * tap only counts if the hold never started (lifted before 350 ms, moved under 10 pt), so a hold can never open
- * the idea. The press-in look (slight scale and fade) is drawn here, like ui/Pressable's. Home also refuses to
- * open an idea while a fan is up (`actions.onOpen`). VoiceOver: activate opens; Done, Pin and "Idea options" are
- * actions.
+ * the idea. Home also refuses to open an idea while a fan is up (`actions.onOpen`). The same component serves
+ * both modes, so the card isn't remounted (and its outline never flickers) as Select starts or ends; in Select the
+ * hold is off (Home's sweep owns hold-and-drag) and a tap shorter than the sweep's 300 ms marks it.
+ * The press-in look (slight scale and fade) is drawn here, like ui/Pressable's. VoiceOver: activate opens (or
+ * marks); Done, Pin and "Idea options" are actions outside Select.
  */
-function Openable(props: CardProps & { label: string }) {
-  const { folder, actions, label } = props;
+function CardTouch(props: CardProps & Inset & { label: string }) {
+  const { folder, actions, label, selectMode, selected, onToggle } = props;
   const { reduceMotion, spring } = useMotion();
   const box = useRef<View>(null);
   const holdAtCentre = () =>
@@ -159,7 +183,14 @@ function Openable(props: CardProps & { label: string }) {
     opacity: 1 - 0.15 * pressed.value,
     transform: [{ scale: reduceMotion ? 1 : 1 - 0.03 * pressed.value }],
   }));
+  const activate = () => {
+    if (selectMode) {
+      haptic('select');
+      onToggle();
+    } else actions.onOpen();
+  };
   const hold = Gesture.Pan()
+    .enabled(!selectMode)
     .activateAfterLongPress(HOLD_MS)
     .runOnJS(true)
     .onStart((e) => {
@@ -170,12 +201,13 @@ function Openable(props: CardProps & { label: string }) {
     .onEnd(() => actions.onHoldEnd?.());
   const tap = Gesture.Tap()
     .maxDistance(10)
+    .maxDuration(selectMode ? SWEEP_MS : HOLD_MS)
     .runOnJS(true)
     .onBegin(() => {
       pressed.value = to(1);
     })
     .onEnd((_e, ok) => {
-      if (ok) actions.onOpen();
+      if (ok) activate();
     })
     .onFinalize(() => {
       pressed.value = to(0);
@@ -186,19 +218,25 @@ function Openable(props: CardProps & { label: string }) {
         accessible
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityHint={S.a11y.openFolderHint}
-        accessibilityActions={[
-          { name: 'activate' },
-          { name: 'done', label: folder.completedAt === null ? S.markDone : S.notDoneYet },
-          { name: 'pin', label: folder.pinned ? S.unpin : S.pin },
-          { name: 'longpress', label: S.ideaFan.options },
-        ]}
+        accessibilityHint={selectMode ? undefined : S.a11y.openFolderHint}
+        accessibilityState={selectMode ? { selected } : undefined}
+        accessibilityActions={
+          selectMode
+            ? [{ name: 'activate' }]
+            : [
+                { name: 'activate' },
+                { name: 'done', label: folder.completedAt === null ? S.markDone : S.notDoneYet },
+                { name: 'pin', label: folder.pinned ? S.unpin : S.pin },
+                { name: 'longpress', label: S.ideaFan.options },
+              ]
+        }
         onAccessibilityAction={(e) => {
           const a = e.nativeEvent.actionName;
-          if (a === 'activate') actions.onOpen();
+          if (a === 'activate') activate();
+          else if (selectMode) return;
           else if (a === 'done') actions.onDone();
           else if (a === 'pin') actions.onPin();
-          else holdAtCentre();
+          else if (a === 'longpress') holdAtCentre();
         }}
         style={look}
       >
@@ -210,27 +248,60 @@ function Openable(props: CardProps & { label: string }) {
   );
 }
 
-/** Re-renders only when what it shows changes (handlers close over the same folder). */
+/**
+ * Re-renders only when what it shows changes (handlers close over the same folder).
+ *
+ * Select / tuck mode grows out of Home rather than replacing it: a card with a ≡ narrows from its right edge
+ * (SELECT_INSET, on the snappy spring) and the ≡ fades in, centered between the card and the edge of the phone;
+ * leaving, the card widens back and the ≡ fades out. Reduce Motion: a crossfade-length ease.
+ */
 export const FolderCard = memo(function FolderCard(props: CardProps) {
-  const { folder, selectMode, onToggle, actions } = props;
+  const { folder, selectMode, actions } = props;
+  const { reduceMotion } = useMotion();
+  const { p } = useTheme();
   const urgency = URGENCY.find((u) => u.gravity === folder.gravity)?.key;
   const kind = folder.kind === 'habit' ? S.habitFolder : folder.kind === 'task' ? S.taskFolder : null;
   const label = [folder.title || S.untitled, urgency ? urgency[0].toUpperCase() + urgency.slice(1) : null, kind, props.when, props.firstLine].filter(Boolean).join(', ');
-  if (selectMode) {
-    const toggle = (
-      <Pressable accessibilityLabel={label} accessibilityState={{ selected: props.selected }} haptic="select" onPress={onToggle} style={props.onDrag ? { flex: 1 } : undefined}>
-        <Body {...props} />
-      </Pressable>
-    );
-    if (!props.onDrag) return toggle;
-    return (
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: -SPACE.s }}>
-        {toggle}
-        <Handle onDrag={props.onDrag} onMove={actions.onMove} onPin={folder.pinned ? undefined : actions.onPin} />
-      </View>
-    );
-  }
-  return <Openable {...props} label={label} />;
+  const handled = selectMode && !!props.onDrag;
+  const inset = useSharedValue(handled ? SELECT_INSET : 0);
+  // The ≡ stays drawn (not touchable) while it fades out after Select ends.
+  const [fading, setFading] = useState(false);
+  const was = useRef(handled);
+  useEffect(() => {
+    inset.value = reduceMotion ? withTiming(handled ? SELECT_INSET : 0, { duration: CROSSFADE_MS }) : withSpring(handled ? SELECT_INSET : 0, { ...SPRINGS.snappy });
+    if (was.current && !handled) {
+      setFading(true);
+      const t = setTimeout(() => setFading(false), 420);
+      was.current = handled;
+      return () => clearTimeout(t);
+    }
+    was.current = handled;
+  }, [handled, reduceMotion, inset]);
+  const handleLook = useAnimatedStyle(() => ({
+    opacity: inset.value / SELECT_INSET,
+    transform: [{ translateX: (1 - inset.value / SELECT_INSET) * 10 }],
+  }));
+  const card = <CardTouch {...props} inset={inset} label={label} />;
+  // Always the same tree (only the ≡ comes and goes), so the card is never remounted between modes.
+  return (
+    <View>
+      {card}
+      {handled || fading ? (
+      <Animated.View
+        pointerEvents={handled ? 'box-none' : 'none'}
+        style={[{ position: 'absolute', top: 0, bottom: 0, right: -PAGE_MARGIN, width: SELECT_INSET + PAGE_MARGIN }, handleLook]}
+      >
+        {handled ? (
+          <Handle onDrag={props.onDrag!} onMove={actions.onMove} onPin={folder.pinned ? undefined : actions.onPin} />
+        ) : (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <SymbolView name="line.3.horizontal" size={17} tintColor={p.inkFaint} />
+          </View>
+        )}
+      </Animated.View>
+      ) : null}
+    </View>
+  );
 }, (a, b) =>
   a.folder === b.folder && a.firstLine === b.firstLine && a.when === b.when && a.selectMode === b.selectMode &&
   a.selected === b.selected && a.spaces.length === b.spaces.length && a.spaces.every((s, i) => s === b.spaces[i]) &&

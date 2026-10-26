@@ -4,7 +4,7 @@ import { PALETTES, contrastRatio, type ThemeName } from './palette';
 import { mixHex } from './tint';
 import { URGENCY } from '../logic/folder/urgency';
 import { TYPE } from './type';
-import { SPRINGS, dampingRatio } from './motion';
+import { DOCK, SPRINGS, dampingRatio } from './motion';
 
 const THEMES: ThemeName[] = ['light', 'dark', 'black'];
 
@@ -59,4 +59,11 @@ test('the folder button\'s 12% urgency fill keeps ink readable in every theme', 
     assert.ok(contrastRatio(PALETTES[t].ink, fill) >= 4.5, `${t} ${u.key}`);
     assert.ok(contrastRatio(PALETTES[t].inkSoft, fill) >= 4.5, `${t} ${u.key} inkSoft`);
   }
+});
+
+test('the tuck dock leaps past its place and lands with a bounce that still settles', () => {
+  assert.ok(dampingRatio(DOCK.land) < 1, 'overshoots on landing');
+  assert.ok(dampingRatio(DOCK.land) > 0.25, 'but settles quickly');
+  assert.ok(dampingRatio(DOCK.sway) < 1 && dampingRatio(DOCK.sway) > 0.2, 'sways, then stands still');
+  assert.ok(DOCK.from > DOCK.leap && DOCK.squash < 1 && DOCK.squash > 0.85);
 });
