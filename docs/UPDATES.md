@@ -22,6 +22,25 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-26 (Tucked away)
+
+- **Tucked away** (founder: a hidden place, separate from Spaces, for constants like work that don't need to sit on
+  Home; in the hold fan). Hold an idea on Home → **Tuck away** (first in the fan; Open left the fan since a tap
+  opens). It leaves Home's board but isn't finished or deleted: it keeps its schedule and still shows on Today, the
+  Calendar, search and Tell Budge. A quiet **TUCKED AWAY · n ▸** row above Completed opens the list; hold one there
+  → **Bring back**. "Tucked away · Undo" / "Back on Home · Undo". Scoped by the chosen Space and urgency filter like
+  the board.
+  - Tucking is **this phone's own view** (kv `home.tucked`, a list of idea ids; travels in exports, never synced),
+    so tucking a shared idea never hides it from anyone else, and no server change was needed (ships over the air).
+    Founder chose the name "Tucked away" and the row at the bottom of Home.
+  - Files: `src/logic/board/tucked.ts` (+ test), `src/logic/board/order.ts` (`homeSections` skips tucked,
+    `tuckedFolders`; + test), `src/data/store.ts` `setTucked` (one Undo; + test in `store11.test.ts`),
+    `src/logic/board/ideaFan.ts` (+ test), `app/(tabs)/index.tsx`, `src/strings.ts`. What's new 0.12.3.
+  - **What to check on the phone:** (1) hold your work idea → Tuck away: it leaves Home, Undo brings it back;
+    (2) it still shows on Today / the Calendar when scheduled; (3) tap TUCKED AWAY at the bottom: it opens, tap the
+    idea to open it; (4) hold it there → Bring back: it's on Home again; (5) choose a Space: the row counts only that
+    Space's tucked ideas.
+
 ## 2026-10-26 (later)
 
 - **Merged `fan-idea` into `main`** (founder: "Gooooooo"). The 2026-10-24 orb fan (Home · Today · + Idea · Calendar ·

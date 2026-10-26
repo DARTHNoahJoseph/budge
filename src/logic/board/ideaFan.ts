@@ -1,18 +1,22 @@
 /**
- * The fan on an idea on Home (hold it): what it offers, left to right from 9 o'clock over the top to 3 o'clock.
+ * The fan on an idea on Home (hold it): what it offers, left to right from 9 o'clock over the top to 3 o'clock —
+ * Tuck away (Bring back when tucked), Pin, Done, Urgency, Spaces, Delete.
  * Done sits near the top, where the thumb lands first; a finished idea offers Not done instead. Urgency opens a
  * second fan (urgencyFanOptions): Nudge … Judge in their colors, and Clear when one is set. Pure.
  */
 import { S } from '../../strings';
 import { URGENCY } from '../folder/urgency';
 
-export type IdeaFanKey = 'open' | 'pin' | 'unpin' | 'done' | 'undone' | 'urgency' | 'spaces' | 'delete';
+export type IdeaFanKey = 'open' | 'tuck' | 'untuck' | 'pin' | 'unpin' | 'done' | 'undone' | 'urgency' | 'spaces' | 'delete';
 export type IdeaFanOption = { key: IdeaFanKey; label: string; symbol: string; danger?: boolean; color?: string; opens?: boolean };
 
-export function ideaFanOptions(idea: { pinned: boolean; completedAt: number | null; gravity?: number | null }): IdeaFanOption[] {
+export function ideaFanOptions(idea: { pinned: boolean; completedAt: number | null; gravity?: number | null }, tucked = false): IdeaFanOption[] {
   const finished = idea.completedAt !== null;
   return [
-    { key: 'open', label: S.ideaFan.open, symbol: 'arrow.up.forward.app' },
+    // A tap opens an idea, so the fan's first place goes to Tucked away (src/logic/board/tucked.ts) instead.
+    tucked
+      ? { key: 'untuck', label: S.ideaFan.bringBack, symbol: 'tray.and.arrow.up' }
+      : { key: 'tuck', label: S.ideaFan.tuckAway, symbol: 'tray.and.arrow.down' },
     idea.pinned ? { key: 'unpin', label: S.unpin, symbol: 'pin.slash' } : { key: 'pin', label: S.pin, symbol: 'pin' },
     finished
       ? { key: 'undone', label: S.ideaFan.undone, symbol: 'arrow.uturn.backward' }

@@ -27,6 +27,7 @@ import type { ScheduleBlock } from '../logic/types';
 import type { Push, View as SyncView } from '../logic/sync/outgoing';
 import type { Sql, SqlValue } from './sql';
 import type { Plan } from '../logic/budge1/plan';
+import { TUCKED_KEY, withTucked } from '../logic/board/tucked';
 
 export interface Folder {
   id: string;
@@ -169,6 +170,8 @@ export interface Store {
   setNotesNewestFirst(folderId: string): boolean;
   /** Urgency 1–5 (Nudge … Judge) with its color, or null for neither. */
   setUrgency(folderId: string, gravity: number | null): boolean;
+  /** Tucked away (off Home's board, this phone only) or back. One Undo. False when nothing changed. */
+  setTucked(ids: string[], tucked: boolean): boolean;
   setKind(folderId: string, kind: FolderKind): boolean;
   moveBlock(id: string, before: string | null): void;
   deleteBlock(id: string): boolean;
@@ -987,6 +990,11 @@ export function createStore(
       return store.mutate(gravity === null ? 'Cleared urgency' : 'Set urgency', (tx) =>
         tx.put('folders', folderRow({ ...f, gravity, color, touchedAt: now() })),
       );
+    },
+    setTucked(ids, tucked) {
+      const next = withTucked(state.kv[TUCKED_KEY], ids, tucked, (id) => !!state.folders[id]);
+      if (next === null) return false;
+      return store.mutate(tucked ? 'Tucked away' : 'Brought back', () => {}, { kv: { [TUCKED_KEY]: next } });
     },
     setKind(folderId, kind) {
       const f = state.folders[folderId];

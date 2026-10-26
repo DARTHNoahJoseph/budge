@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { completedFolders, homeSections, parseHomeView } from './order';
+import { completedFolders, homeSections, parseHomeView, tuckedFolders } from './order';
 
 type F = { id: string; pinOrder: number | null; touchedAt: number; completedAt: number | null };
 const f = (id: string, touchedAt: number, pinOrder: number | null = null, completedAt: number | null = null): F => ({
@@ -105,4 +105,14 @@ test('the Home view defaults to most urgent, and keeps an order someone chose', 
   assert.equal(parseHomeView('{"sort":"recent"}').sort, 'recent');
   assert.equal(parseHomeView('{"sort":"urgent"}').sort, 'urgent');
   assert.equal(parseHomeView('not json').sort, 'urgent');
+});
+
+test('tucked-away ideas leave the board (pinned or not) and are listed on their own, scoped like the board', () => {
+  const s = state([f('a', 1, 10), f('b', 2), f('c', 3), f('d', 4, null, 9)], { b: ['s'] });
+  const tucked = new Set(['a', 'b', 'd']);
+  const r = homeSections(s, null, undefined, tucked);
+  assert.deepEqual(ids(r.pinned), []);
+  assert.deepEqual(ids(r.rest), ['c']);
+  assert.deepEqual(ids(tuckedFolders(s, null, tucked, { sort: 'recent', color: null })), ['b', 'a'], 'a finished idea stays in Completed');
+  assert.deepEqual(ids(tuckedFolders(s, 's', tucked)), ['b']);
 });

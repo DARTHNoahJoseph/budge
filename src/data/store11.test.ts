@@ -239,3 +239,16 @@ test('pinning puts a note first among the pinned; moveNote orders the pinned by 
   s.undo();
   assert.deepEqual(pinnedOrder(), ['c', 'a'], 'unpinning b was one Undo');
 });
+
+test('setTucked tucks an idea away (this phone only), one Undo brings it back; nothing changed means false', () => {
+  const { s, f } = setup();
+  assert.equal(s.setTucked([f.id], true), true);
+  assert.equal(s.getState().kv['home.tucked'], JSON.stringify([f.id]));
+  assert.equal(s.setTucked([f.id], true), false, 'already tucked');
+  assert.equal(s.undo(), 'Tucked away');
+  assert.equal(s.getState().kv['home.tucked'] ?? null, null);
+  assert.equal(s.setTucked(['nope'], true), false, 'no such idea');
+  s.setTucked([f.id], true);
+  assert.equal(s.setTucked([f.id], false), true);
+  assert.equal(s.getState().kv['home.tucked'], '[]');
+});

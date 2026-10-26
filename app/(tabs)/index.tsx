@@ -10,7 +10,8 @@ import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
 import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { URGENCY_FILTERS, readUrgencyFilter } from '../../src/logic/folder/urgency';
-import { completedFolders, homeSections, parseHomeView, type HomeView } from '../../src/logic/board/order';
+import { completedFolders, homeSections, parseHomeView, tuckedFolders, type HomeView } from '../../src/logic/board/order';
+import { TUCKED_KEY, parseTucked } from '../../src/logic/board/tucked';
 import { describeSchedules } from '../../src/logic/board/describe';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCard';
@@ -52,6 +53,7 @@ export default function Home() {
   const spaceId = useStoreState((s) => s.kv['home.space'] || null);
   const [selecting, setSelecting] = useState(false);
   const [showDone, setShowDone] = useState(false);
+  const [showTucked, setShowTucked] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const armed = useRef(false);
   /** The idea whose options are fanned out (hold an idea), and where; one at a time. */
@@ -73,7 +75,11 @@ export default function Home() {
   // The saved filter is a character hex; anything that isn't one of the five urgencies means no filter.
   const urgencyHex = readUrgencyFilter(view.color);
   const effView = useMemo(() => ({ ...view, color: urgencyHex }), [view, urgencyHex]);
-  const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId, effView), [folders, folderSpaces, spaces, spaceId, effView]);
+  // Tucked away (src/logic/board/tucked.ts): off the board, behind their own row near Completed.
+  const tuckedRaw = useStoreState((s) => s.kv[TUCKED_KEY]);
+  const tuckedIds = useMemo(() => parseTucked(tuckedRaw), [tuckedRaw]);
+  const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId, effView, tuckedIds), [folders, folderSpaces, spaces, spaceId, effView, tuckedIds]);
+  const tucked = useMemo(() => tuckedFolders({ folders, folderSpaces, spaces }, spaceId, tuckedIds, effView), [folders, folderSpaces, spaces, spaceId, tuckedIds, effView]);
   const done = useMemo(() => completedFolders({ folders, folderSpaces, spaces }, spaceId, urgencyHex), [folders, folderSpaces, spaces, spaceId, urgencyHex]);
   const colorChip = urgencyHex ? { hex: urgencyHex, name: URGENCY_FILTERS.find((u) => u.hex === urgencyHex)?.label ?? S.colorFilter } : null;
 
@@ -337,7 +343,7 @@ export default function Home() {
     setFanFinger(null);
     root.current?.measureInWindow((rx, ry, w, h) => {
       rootAt.current = { x: rx, y: ry };
-      const options = ideaFanOptions(f);
+      const options = ideaFanOptions(f, parseTucked(store.getState().kv[TUCKED_KEY]).has(id));
       const area = { x: 0, y: safeTop, width: w, height: Math.max(0, h - safeTop - 110) };
       const { origin, spots } = noteFanSpots({ x: x - rx, y: y - ry }, area, options.length);
       haptic('light');
@@ -348,6 +354,13 @@ export default function Home() {
     const f = store.getState().folders[id];
     if (!f) return;
     switch (key) {
+      case 'tuck':
+      case 'untuck':
+        if (store.setTucked([id], key === 'tuck')) {
+          haptic('light');
+          undoToast(store, key === 'tuck' ? S.ideaFan.tuckedToast : S.ideaFan.broughtBackToast);
+        }
+        return;
       case 'open':
         return router.push({ pathname: '/folder/[id]', params: { id } });
       case 'pin':
@@ -393,7 +406,7 @@ export default function Home() {
     }
   };
 
-  const empty = !sections.pinned.length && !sections.rest.length && !done.length;
+  const empty = !sections.pinned.length && !sections.rest.length && !done.length && !tucked.length;
 
   return (
     <View ref={root} collapsable={false} style={{ flex: 1 }}>
@@ -528,6 +541,28 @@ export default function Home() {
                     {card(f, false)}
                   </Animated.View>
                 ))}
+              </Animated.View>
+            ) : null}
+            {tucked.length ? (
+              <Animated.View layout={FLY} entering={FadeIn} style={{ gap: SPACE.s }}>
+                <Pressable
+                  accessibilityLabel={`${S.ideaFan.tuckedAway}, ${tucked.length}`}
+                  accessibilityState={{ expanded: showTucked }}
+                  haptic="select"
+                  onPress={() => setShowTucked((v) => !v)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}
+                >
+                  <SymbolView name="tray" size={13} tintColor={p.inkSoft} />
+                  <Text variant="footnote" color="inkSoft">{S.ideaFan.tuckedAway.toUpperCase()} · {tucked.length}</Text>
+                  <Text variant="footnote" color="inkFaint">{showTucked ? '▾' : '▸'}</Text>
+                </Pressable>
+                {showTucked
+                  ? tucked.map((f) => (
+                      <Animated.View key={f.id} layout={FLY} entering={FadeInUp} exiting={FadeOut.duration(CROSSFADE_MS)} style={{ opacity: 0.8 }}>
+                        {card(f, false)}
+                      </Animated.View>
+                    ))
+                  : null}
               </Animated.View>
             ) : null}
             {done.length ? (

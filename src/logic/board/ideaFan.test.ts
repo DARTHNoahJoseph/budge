@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { gravityFromFanKey, ideaFanOptions, urgencyFanOptions } from './ideaFan';
 import { URGENCY } from '../folder/urgency';
 
-test('an open idea offers Open first, Done near the top, Urgency beside it, Delete last', () => {
+test('an open idea offers Tuck away first, Done near the top, Urgency beside it, Delete last', () => {
   const keys = ideaFanOptions({ pinned: false, completedAt: null }).map((o) => o.key);
-  assert.deepEqual(keys, ['open', 'pin', 'done', 'urgency', 'spaces', 'delete']);
+  assert.deepEqual(keys, ['tuck', 'pin', 'done', 'urgency', 'spaces', 'delete']);
 });
 
-test('a pinned idea offers Unpin; a finished one offers Not done instead of Done', () => {
-  const keys = ideaFanOptions({ pinned: true, completedAt: 1 }).map((o) => o.key);
-  assert.deepEqual(keys, ['open', 'unpin', 'undone', 'urgency', 'spaces', 'delete']);
+test('a pinned idea offers Unpin; a finished one Not done; a tucked one Bring back', () => {
+  const keys = ideaFanOptions({ pinned: true, completedAt: 1 }, true).map((o) => o.key);
+  assert.deepEqual(keys, ['untuck', 'unpin', 'undone', 'urgency', 'spaces', 'delete']);
 });
 
 test('only Delete is dangerous, only Urgency opens a second fan, and every option has a name and a symbol', () => {

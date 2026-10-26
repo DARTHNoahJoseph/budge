@@ -48,17 +48,18 @@ const ORDER: Record<HomeView['sort'], (a: Placed, b: Placed) => number> = {
 
 /**
  * Home: pinned folders in their pin order, then the rest — most urgent first unless another order is chosen;
- * completed folders aren't on the board. Scoped to a Space when one is chosen (and to a color, when one is) —
- * and if that Space is gone, Home shows everything again (never an empty page).
+ * completed and tucked-away folders aren't on the board. Scoped to a Space when one is chosen (and to a color, when
+ * one is) — and if that Space is gone, Home shows everything again (never an empty page).
  */
 export function homeSections<F extends Placed>(
   s: { folders: Record<string, F>; folderSpaces: Record<string, string[]>; spaces: Record<string, unknown> },
   spaceId: string | null,
   view: HomeView = DEFAULT_HOME_VIEW,
+  tucked: ReadonlySet<string> = new Set(),
 ): { pinned: F[]; rest: F[]; spaceId: string | null } {
   const scope = spaceId && s.spaces[spaceId] ? spaceId : null;
   const ok = inScope(s, scope, view.color);
-  const live = Object.values(s.folders).filter((f) => f.completedAt === null && ok(f));
+  const live = Object.values(s.folders).filter((f) => f.completedAt === null && !tucked.has(f.id) && ok(f));
   return {
     pinned: live.filter((f) => f.pinOrder !== null).sort((a, b) => a.pinOrder! - b.pinOrder!),
     rest: live.filter((f) => f.pinOrder === null).sort(ORDER[view.sort]),
@@ -77,4 +78,18 @@ export function completedFolders<F extends Placed>(
   return Object.values(s.folders)
     .filter((f) => f.completedAt !== null && ok(f))
     .sort((a, b) => b.completedAt! - a.completedAt!);
+}
+
+/** Tucked away (src/logic/board/tucked.ts): unfinished, off the board, in Home's order; scoped like the board. */
+export function tuckedFolders<F extends Placed>(
+  s: { folders: Record<string, F>; folderSpaces: Record<string, string[]>; spaces: Record<string, unknown> },
+  spaceId: string | null,
+  tucked: ReadonlySet<string>,
+  view: HomeView = DEFAULT_HOME_VIEW,
+): F[] {
+  const scope = spaceId && s.spaces[spaceId] ? spaceId : null;
+  const ok = inScope(s, scope, view.color);
+  return Object.values(s.folders)
+    .filter((f) => f.completedAt === null && tucked.has(f.id) && ok(f))
+    .sort(ORDER[view.sort]);
 }

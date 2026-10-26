@@ -1,8 +1,9 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.2';
+export const APP_VERSION = '0.12.3';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'Tucked away: hold an idea and choose Tuck away to take it off Home without finishing it — handy for constants like work. It keeps its schedule and still shows on Today and the Calendar. Open "Tucked away" at the bottom of Home to see them; Bring back puts one on Home again.',
     'Set an idea\u2019s urgency from Home: hold it, slide onto Urgency and let go (or tap it), and a second fan opens with Nudge to Judge. You can now slide onto any option in the hold fan and let go to choose it.',
     'Fan options sit on a soft cloud of the page\u2019s own color, so their icons and names stay readable over anything.',
     'Finish an idea without a swipe: hold it on Home and its options fan out — Open, Pin, Done, Spaces, Delete. Inside an idea, the Habit / Task button at the top right has Done too.',
