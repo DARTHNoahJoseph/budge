@@ -406,7 +406,7 @@ export default function Home() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
             {!selecting ? (
               <Pressable accessibilityLabel={S.tell.open} haptic="light" onPress={() => router.push('/tell')}>
-                <SymbolView name="plus.circle.fill" size={26} tintColor={p.accentBright} />
+                <SymbolView name="mic.circle.fill" size={26} tintColor={p.accentBright} />
               </Pressable>
             ) : null}
             {!selecting ? (

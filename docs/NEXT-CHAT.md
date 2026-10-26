@@ -1,4 +1,4 @@
-# Budge 2 — handoff for the next chat (as of 2026-10-23)
+# Budge 2 — handoff for the next chat (as of 2026-10-24)
 
 Start the new chat in `~/Documents/budge-2` with:
 
@@ -29,11 +29,16 @@ This file is the bridge from the 2026-10-20 → 10-23 chat. `docs/HANDOFF.md` is
 
 ## 2. Where the code is
 
-- **Branch:** everything is on **`main`** and **`phase-8`** on GitHub (`1a47f1f`, merged and pushed 2026-10-23),
-  including another session's "Tell Budge is a conversation" (`c6264d4`, `a890185`) that landed on `main` the same
-  day. `feat/import-budge1` points at the same commit. Work on a new branch from `main` next time. Tests: **680
-  passing**; `tsc` clean; `expo export --platform ios` OK.
-- **On the phone:** everything on `main`, including the Tell Budge chat (update group `59559a85-…`, commit `670206a`).
+- **`main` / `phase-8` on GitHub** (`570fdcb`): everything through 2026-10-23, merged and pushed — the import, the
+  folder card, notes as messages, the note-adding fix, and another session's "Tell Budge is a conversation"
+  (`c6264d4`, `a890185`). `feat/import-budge1` is done (merged).
+- **Checked out now: branch `fan-idea`** (from `main`), head `e3ff5bd` — the 2026-10-24 orb fan change (`425b690`) +
+  its log. **Not merged into `main`, not pushed.** The founder was asked "merge `fan-idea` into main and push?" —
+  awaiting their answer (they may try it on the phone first). To do it: `git switch main && git merge --ff-only
+  fan-idea && git push origin main phase-8` (fast-forward `phase-8` too: `git branch -f phase-8 main`), after
+  `git fetch` — **another session pushes to `main` too** (it did on 2026-10-23), so fetch and merge first if it moved.
+- Tests: **681 passing**; `tsc` clean; `expo export --platform ios` OK.
+- **On the phone:** everything on `fan-idea` (latest update below).
 - A separate worktree `~/Documents/budge-2-b2` holds branch `backlog-2` (older WIP, behind its origin). We didn't
   touch it this chat; leave it alone unless asked.
 - `expo-doctor`: one known failure — Expo packages a few patch versions behind SDK 57 (pre-existing), and it also
@@ -45,8 +50,10 @@ This file is the bridge from the 2026-10-20 → 10-23 chat. `docs/HANDOFF.md` is
 - **Preview build with automatic updates** (EAS, profile `preview`, channel `preview`, runtime `0.1.0` =
   app version): https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/7b5962e6-2473-449d-afe4-56772c9cb6fe
   The founder has it installed and is using it.
-- **Latest published update:** group `93de0cc7-2320-4e2e-9036-8811af260fb8` (commit `513f8fb`, the note-adding fix).
-  Earlier today: `b90b3ff1-…` (notes as messages), `1047c851-…` (swipe lettering), `21231f14-…` (folder card).
+- **Latest published update:** group `e09998e6-a128-41d7-b237-c43eebd6969f` (commit `425b690`, the orb fan,
+  2026-10-24). Before it: `59559a85-…` (Tell Budge chat, `670206a`), `93de0cc7-…` (note-adding fix, `513f8fb`),
+  `b90b3ff1-…` (notes as messages), `1047c851-…` (swipe lettering), `21231f14-…` (folder card).
+- Updates are published from whatever branch is checked out — a branch not yet on `main` can still be on the phone.
 - **New builds** (only for new native modules or a version bump): `EXPO_NO_KEYCHAIN=1 eas build --profile preview
   --platform ios` — needs the founder at the Mac for Apple sign-in + 2FA (their Apple account was locked once by
   keychain retries; `EXPO_NO_KEYCHAIN=1` avoids that). iPhone UDID registered; certs, profiles (app, widget, share
@@ -95,10 +102,18 @@ This file is the bridge from the 2026-10-20 → 10-23 chat. `docs/HANDOFF.md` is
 9. **Note-adding fix** (`513f8fb`): ✓ in the box and a bar above the keyboard; tapping away / closing / switching
    tabs adds what you typed (with Undo); blank and double adds refused; the new note scrolls into view and glows.
    Rules + tests: `src/logic/folder/addNote.ts`.
+10. **Tell Budge is a conversation** (another session, merged 2026-10-23): a chat page — type or tap the mic in the
+    message box; Budge answers with what it understood; Do it. Opens from the **mic** at the top right of Home.
+11. **The orb's fan** (2026-10-24, branch `fan-idea`): **Home · Today · + Idea · Calendar · Settings**. + Idea (the
+    middle) starts a new idea log (Capture); Spaces left the fan — Home's Space bar switches (tap), manages (hold) and
+    adds (+) Spaces. Home's Tell Budge button went back from + to a **mic**, since + now means "new idea".
+    Files: `src/logic/orb/menu.ts` (+ test), `src/orb/OrbFan.tsx`, `app/(tabs)/index.tsx`.
 
 ## 5. Open — what's next
 
 **Waiting on the founder (ask, don't assume):**
+0. **Merge `fan-idea` into `main` and push?** (asked 2026-10-24; see §2). Phone check of the fan: five entries with
+   + in the middle; + opens a new idea; slide off the orb onto + and let go; the mic on Home opens Tell Budge.
 1. **Phone check** of the folder card, notes and note-adding — the lists are in `docs/UPDATES.md` ("What to check on
    the phone" in the 2026-10-21 and 2026-10-23 entries). Gestures were never tried on a device by us: swipe-to-close,
    scrolling Notes without closing, dragging pinned notes, the habit/task fan, the note fan.

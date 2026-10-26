@@ -9,8 +9,6 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
-0. **`fan-idea` is pushed but not merged** (2026-10-26). It conflicts with `main` in `docs/UPDATES.md` and
-   `src/settings/whatsNew.ts`, and both changed `src/orb/OrbFan.tsx`. Decide whether its orb fan should land on `main`.
 1. **Install the preview build with automatic updates** (built 2026-10-20), if you haven't:
    https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/7b5962e6-2473-449d-afe4-56772c9cb6fe — open on the
    iPhone, Install. It replaces the earlier preview build. Open it twice: the first open downloads the latest update
@@ -26,6 +24,11 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-10-26 (later)
 
+- **Merged `fan-idea` into `main`** (founder: "Gooooooo"). The 2026-10-24 orb fan (Home · Today · + Idea · Calendar ·
+  Settings; mic on Home) had been published from `fan-idea` only, so the update below, published from `main`,
+  briefly took it off the phone. The merge brings it back. Code merged cleanly (`src/orb/OrbFan.tsx` combined the
+  orb menu and the soft cloud on its own); What's new and this log conflicted as text, and both sides were kept.
+  Published again from `main` with everything.
 - **Urgency in the idea fan, slide-to-choose, and a soft cloud under every fan** (founder: put urgency in the hold
   fan as a second layer; hold, drag onto an option, let go; white fan text was hard to read on some screens).
   - **Hold an idea on Home → Open · Pin · Done · Urgency · Spaces · Delete.** Six options now, so the fan sits
@@ -74,6 +77,15 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
     card and finishes it; (6) open a finished idea from Completed: the button offers Not done.
   - Note: `fan-idea` (the orb fan, on the Mac only) also edits `app/(tabs)/index.tsx`; merging it after this may need
     a small conflict fix there.
+## 2026-10-24
+
+- **The orb's fan is Home · Today · + Idea · Calendar · Settings** (founder). **+ Idea** sits in the middle and starts a
+  new idea log (Capture); Spaces left the fan — pick, add and manage them on Home's Space bar (tap to switch, hold to
+  manage, + to add). Home's top-right Tell Budge button is a **mic** again (the + now means "new idea"). Files:
+  `src/logic/orb/menu.ts`, `src/orb/OrbFan.tsx`, `app/(tabs)/index.tsx`; What's new line. Phone check: tap the orb —
+  five entries, + in the middle; + opens a new idea; slide off the orb onto + and let go — same; the mic on Home opens
+  Tell Budge. Branch `fan-idea`, merged into `main` 2026-10-26. Published 2026-10-24 (EAS Update group
+  `e09998e6-a128-41d7-b237-c43eebd6969f`, commit `425b690`).
 
 ## 2026-10-23
 
