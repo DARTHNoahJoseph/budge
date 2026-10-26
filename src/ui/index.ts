@@ -11,3 +11,4 @@ export { Sheet } from './Sheet';
 export { undoToast } from './undo';
 export { Sym } from './Sym';
 export { Tip } from './Tip';
+export { FanCloud } from './FanCloud';

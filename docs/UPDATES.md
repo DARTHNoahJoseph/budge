@@ -9,9 +9,8 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
-0. **Publish the 2026-10-26 "finish an idea" fix to the phone** (cloud session can't): on the Mac,
-   `git pull` then `eas update --channel preview --platform ios --environment preview --message "Finish an idea: hold it on Home for Done; Done in the Habit/Task button"`.
-   Also push `fan-idea` (`git push origin fan-idea`) so it can be merged.
+0. **`fan-idea` is pushed but not merged** (2026-10-26). It conflicts with `main` in `docs/UPDATES.md` and
+   `src/settings/whatsNew.ts`, and both changed `src/orb/OrbFan.tsx`. Decide whether its orb fan should land on `main`.
 1. **Install the preview build with automatic updates** (built 2026-10-20), if you haven't:
    https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/7b5962e6-2473-449d-afe4-56772c9cb6fe — open on the
    iPhone, Install. It replaces the earlier preview build. Open it twice: the first open downloads the latest update
@@ -24,6 +23,34 @@ From then on, a JavaScript-only fix reaches your phone with
 
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
+
+## 2026-10-26 (later)
+
+- **Urgency in the idea fan, slide-to-choose, and a soft cloud under every fan** (founder: put urgency in the hold
+  fan as a second layer; hold, drag onto an option, let go; white fan text was hard to read on some screens).
+  - **Hold an idea on Home → Open · Pin · Done · Urgency · Spaces · Delete.** Six options now, so the fan sits
+    farther out (`fanRadius`, 96 pt) and names never touch. Urgency wears the idea's urgency color.
+  - **Slide to choose:** keep the finger down after the hold, slide onto an option (it glows, with a tick), let go to
+    choose it. Letting go where you held keeps the fan open to tap; letting go elsewhere, off every option, closes
+    it. The hold is now a gesture-handler pan that starts after 350 ms, so a tap still opens the idea and a quick
+    swipe still scrolls.
+  - **Second layer:** choosing Urgency (by sliding or tapping) swaps the fan for Nudge · Mudge · Budge · Hudge ·
+    Judge in their colors (the current one checked), plus Clear when one is set. Shows "Urgency: Judge · Undo".
+    Any fan option can now `open` a second ring (`NoteFan` `ringFor`); this is the standing pattern for nested
+    choices.
+  - **Soft cloud under fan options** (`src/ui/FanCloud.tsx`): a feathered radial cloud of the screen's ground color
+    under each option's icon and name, on the orb fan, the idea/note fan, and the Habit/Task fan. Orb fan names are
+    now full ink (white in dark) instead of the softer gray. It uses the theme's ground color rather than sampling
+    what's under it: a true blur would need a native module (a new build), and this can go out over the air.
+  - Files: `src/logic/board/ideaFan.ts` (+ tests), `src/logic/folder/notesView.ts` (+ test), `src/folder/NoteFan.tsx`,
+    `src/board/FolderCard.tsx`, `app/(tabs)/index.tsx`, `src/orb/OrbFan.tsx`, `src/folder/KindFan.tsx`,
+    `src/ui/FanCloud.tsx`, `src/strings.ts`. What's new 0.12.2. 687 tests, `tsc`, iOS export pass (`expo-doctor`'s
+    one failure, packages behind SDK, predates this).
+  - **Published to the phone** together with the 2026-10-26 "finish an idea" fix (EAS update, preview channel).
+  - **What to check on the phone:** (1) hold an idea, slide to Done, let go: it finishes; (2) hold, slide to Urgency,
+    let go: the second fan opens, tap Judge: the card turns red, Undo works; (3) hold and lift without moving: the
+    fan stays, tap works; (4) open the orb fan over a colorful Home: names are readable; (5) a quick tap still opens
+    an idea and scrolling still scrolls.
 
 ## 2026-10-26
 

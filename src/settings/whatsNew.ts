@@ -1,8 +1,10 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.1';
+export const APP_VERSION = '0.12.2';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'Set an idea\u2019s urgency from Home: hold it, slide onto Urgency and let go (or tap it), and a second fan opens with Nudge to Judge. You can now slide onto any option in the hold fan and let go to choose it.',
+    'Fan options sit on a soft cloud of the page\u2019s own color, so their icons and names stay readable over anything.',
     'Finish an idea without a swipe: hold it on Home and its options fan out — Open, Pin, Done, Spaces, Delete. Inside an idea, the Habit / Task button at the top right has Done too.',
     'Import from Budge 1: Settings → Import from Budge 1, pick your Budge 1 export. Your ideas, spaces, schedules and daily log come in alongside what’s here (one Undo); import a newer export later and only what’s new arrives.',
     'Tell Budge is a conversation now: tap + at the top of Home, type it or tap the mic in the message box and say it, and send. Budge answers with what it understood; Do it, and it’s done.',

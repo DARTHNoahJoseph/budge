@@ -3,7 +3,8 @@
  * 9 to 3 o'clock (downward from the top half). Spaces swaps the ring for your Spaces — All, each Space in
  * its color, + New — and choosing one takes Home there. Tap anywhere else and the fan tucks back in.
  * Or slide straight off the orb: the fan opens under the finger, the page you're on glows, let go to go.
- * No circles: a page is its icon and name; a soft glow (like the orb's) only while it's being touched.
+ * No circles: a page is its icon and name, on a soft cloud of the ground (FanCloud) so it reads over any page; a
+ * soft glow (like the orb's) only while it's being touched.
  * Placement: src/logic/orb/fanMenu.ts.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -20,8 +21,9 @@ import type { Point, Screen } from '../logic/orb/geometry';
 import { useStore, useStoreState } from '../data/StoreProvider';
 import { haptic } from '../design/haptics';
 import { SPRINGS, CROSSFADE_MS } from '../design/motion';
+import { FONTS } from '../design/type';
 import { useReduceMotion } from '../design/useMotion';
-import { Text, useTheme } from '../ui';
+import { FanCloud, Text, useTheme } from '../ui';
 import { S } from '../strings';
 
 const FILLED: Record<string, string> = {
@@ -53,6 +55,8 @@ function Item({ b, at, from, progress, lit }: { b: Button; at: Point; from: Poin
   const tint = b.on ? p.accentBright : b.color ?? p.ink;
   return (
     <Animated.View style={[{ position: 'absolute', left: at.x - FAN_ITEM / 2 - 12, top: at.y - ICON / 2, width: FAN_ITEM + 24, alignItems: 'center' }, style]}>
+      {/* The cloud: the ground, feathered, so the icon and name keep their color over whatever page is under them. */}
+      <FanCloud id={`orb-${b.key}`} width={FAN_ITEM + 44} height={ICON + 34} left={-10} top={-8} />
       {/* The glow: soft, round, clear well before its edge — the orb's own. */}
       <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: ICON / 2 - GLOW / 2, left: (FAN_ITEM + 24) / 2 - GLOW / 2 }, glowStyle]}>
         <Svg width={GLOW} height={GLOW}>
@@ -79,7 +83,7 @@ function Item({ b, at, from, progress, lit }: { b: Button; at: Point; from: Poin
       >
         <SymbolView name={(b.on ? FILLED[b.symbol] ?? b.symbol : b.symbol) as never} size={b.color ? 18 : 26} tintColor={tint} />
       </RNPressable>
-      <Text variant="caption" color={b.on ? 'ink' : 'inkSoft'} numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ marginTop: -1 }}>{b.label}</Text>
+      <Text variant="caption" color="ink" numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ marginTop: -1, fontFamily: b.on ? FONTS.uiBold : FONTS.uiMedium }}>{b.label}</Text>
     </Animated.View>
   );
 }

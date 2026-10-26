@@ -218,7 +218,7 @@ export const S = {
   // Phase 5
   markDone: 'Mark done',
   /** The fan on an idea on Home (hold it). */
-  ideaFan: { open: 'Open', done: 'Done', undone: 'Not done', options: 'Idea options' },
+  ideaFan: { open: 'Open', done: 'Done', undone: 'Not done', urgency: 'Urgency', clearUrgency: 'Clear', options: 'Idea options', urgencyOptions: 'Urgency options', urgencySet: (name: string) => `Urgency: ${name}`, urgencyCleared: 'Urgency cleared' },
   notTodayShort: 'Not today',
   icon: 'Icon',
   newUpdate: 'New',

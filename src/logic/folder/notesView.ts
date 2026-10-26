@@ -53,8 +53,11 @@ export function scheduleLabel(date: string, startMinute: number | null): string 
   return startMinute === null ? day : `${day} · ${clock(Math.floor(startMinute / 60) % 24, startMinute % 60)}`;
 }
 
-/** The note fan's size: how far the options sit from the touch, and each option's box. */
-export const FAN = { radius: 74, itemW: 72, itemH: 54 } as const;
+/** The note fan's size: how far the options sit from the touch (farther for six, so names don't touch), and each option's box. */
+export const FAN = { radius: 74, wideRadius: 96, itemW: 72, itemH: 54 } as const;
+
+/** How far out a fan of `count` options sits. */
+export const fanRadius = (count: number) => (count > 5 ? FAN.wideRadius : FAN.radius);
 /** Room kept between an option's box and the card's edge. */
 const EDGE = 6;
 
@@ -66,7 +69,7 @@ type Box = { x: number; y: number; width: number; height: number };
  * nudged so every option stays inside the card (a card too small for it centres it). Same coordinates as `card`.
  */
 export function noteFanSpots(touch: Point, card: Box, count: number): { origin: Point; spots: Point[] } {
-  const R = FAN.radius;
+  const R = fanRadius(count);
   const clamp = (v: number, lo: number, hi: number, mid: number) => (lo > hi ? mid : Math.min(Math.max(v, lo), hi));
   const origin = {
     x: clamp(touch.x, card.x + R + FAN.itemW / 2 + EDGE, card.x + card.width - R - FAN.itemW / 2 - EDGE, card.x + card.width / 2),

@@ -1,7 +1,7 @@
 /**
  * A folder on the board, drawn as a folder button in its urgency color: title, latest note's line, when it's
  * scheduled, its Spaces. Tap opens it as a card over Home; hold and its options fan out like the orb (Home draws the
- * fan: Open, Pin, Done, Spaces, Delete).
+ * fan: Open, Pin, Done, Urgency, Spaces, Delete) — lift and tap one, or slide onto it and let go.
  * In select mode it's a plain toggle.
  */
 import { memo, useRef, useState } from 'react';
@@ -27,6 +27,9 @@ export type CardActions = {
   onMove?: (to: 'top' | 'up' | 'down') => void;
   /** Held: fan its options out from this point on screen. */
   onHold: (x: number, y: number) => void;
+  /** The finger that held it slides (screen point), then lets go: slide onto an option and let go to choose it. */
+  onHoldMove?: (x: number, y: number) => void;
+  onHoldEnd?: () => void;
 };
 
 /** Where the finger is while dragging a card: how far it has moved, and where it is on screen. */
@@ -125,13 +128,24 @@ function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActi
   );
 }
 
-/** Tap opens the folder; hold fans out its options. VoiceOver: Done and Pin are actions, and "more" opens the fan. */
+/**
+ * Tap opens the folder; hold fans out its options, and the same finger can slide onto one and let go (the hold is
+ * a pan that starts after 350 ms, so a tap still opens and a quick swipe still scrolls). VoiceOver: Done and Pin are
+ * actions, and "more" opens the fan.
+ */
 function Openable(props: CardProps & { label: string }) {
   const { folder, actions, label } = props;
   const box = useRef<View>(null);
   const holdAtCentre = () =>
     box.current?.measureInWindow((x, y, w, h) => actions.onHold(x + w / 2, y + h / 2));
+  const hold = Gesture.Pan()
+    .activateAfterLongPress(350)
+    .runOnJS(true)
+    .onStart((e) => actions.onHold(e.absoluteX, e.absoluteY))
+    .onUpdate((e) => actions.onHoldMove?.(e.absoluteX, e.absoluteY))
+    .onEnd(() => actions.onHoldEnd?.());
   return (
+    <GestureDetector gesture={hold}>
     <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }} asChild>
       <Pressable
         accessibilityLabel={label}
@@ -147,14 +161,13 @@ function Openable(props: CardProps & { label: string }) {
           else if (a === 'pin') actions.onPin();
           else holdAtCentre();
         }}
-        delayLongPress={350}
-        onLongPress={(e) => actions.onHold(e.nativeEvent.pageX, e.nativeEvent.pageY)}
       >
         <View ref={box} collapsable={false}>
           <Body {...props} />
         </View>
       </Pressable>
     </Link>
+    </GestureDetector>
   );
 }
 

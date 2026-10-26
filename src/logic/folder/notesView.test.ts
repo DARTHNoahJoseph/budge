@@ -99,3 +99,11 @@ test('noteFanSpots: a card too small to hold it centres it', () => {
   const { origin } = noteFanSpots({ x: 0, y: 0 }, tiny, 4);
   assert.deepEqual(origin, { x: 60, y: 50 });
 });
+
+test('noteFanSpots: six options sit farther out, so neighbours never overlap', () => {
+  const { spots } = noteFanSpots({ x: 195, y: 600 }, card, 6);
+  assert.equal(spots.length, 6);
+  for (let i = 1; i < spots.length; i++) {
+    assert.ok(Math.hypot(spots[i].x - spots[i - 1].x, spots[i].y - spots[i - 1].y) >= 56, `options ${i - 1} and ${i} are apart`);
+  }
+});

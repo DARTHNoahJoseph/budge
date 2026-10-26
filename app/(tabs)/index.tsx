@@ -21,7 +21,7 @@ import { homeDrop, movesPin, type HomeDrop, type Rect } from '../../src/logic/bo
 import { dropLineY } from '../../src/logic/folder/reorder';
 import { justPinned } from '../../src/logic/app/recent';
 import { orbDone } from '../../src/logic/orb/mood';
-import { ideaFanOptions, type IdeaFanOption } from '../../src/logic/board/ideaFan';
+import { gravityFromFanKey, ideaFanOptions, urgencyFanOptions, type IdeaFanOption } from '../../src/logic/board/ideaFan';
 import { noteFanSpots } from '../../src/logic/folder/notesView';
 import { NoteFan } from '../../src/folder/NoteFan';
 import { SpaceBar } from '../../src/board/SpaceBar';
@@ -55,8 +55,13 @@ export default function Home() {
   const [picked, setPicked] = useState<string[]>([]);
   const armed = useRef(false);
   /** The idea whose options are fanned out (hold an idea), and where; one at a time. */
-  const [fan, setFan] = useState<{ id: string; seq: number; options: IdeaFanOption[]; origin: { x: number; y: number }; spots: { x: number; y: number }[] } | null>(null);
+  const [fan, setFan] = useState<{ id: string; seq: number; options: IdeaFanOption[]; origin: { x: number; y: number }; spots: { x: number; y: number }[]; area: { x: number; y: number; width: number; height: number } } | null>(null);
   const fanSeq = useRef(0);
+  /** The finger that held the idea, while it's still down (Home's coordinates), and a bump when it lets go. */
+  const [fanFinger, setFanFinger] = useState<{ x: number; y: number } | null>(null);
+  const [fanRelease, setFanRelease] = useState(0);
+  const rootAt = useRef({ x: 0, y: 0 });
+  const holding = useRef(false);
   const root = useRef<View>(null);
   const insets = useSafeAreaInsets();
   const safeTop = insets.top;
@@ -310,6 +315,15 @@ export default function Home() {
         },
         onMove: pinnedSection ? (to) => movePin(f, to) : undefined,
         onHold: (x, y) => openFan(f.id, x, y),
+        onHoldMove: (x, y) => {
+          if (holding.current) setFanFinger({ x: x - rootAt.current.x, y: y - rootAt.current.y });
+        },
+        onHoldEnd: () => {
+          if (!holding.current) return;
+          holding.current = false;
+          setFanFinger(null);
+          setFanRelease((n) => n + 1);
+        },
       }}
       onDrag={selecting && f.completedAt === null ? dragOf(f.id) : undefined}
     />
@@ -319,15 +333,18 @@ export default function Home() {
   const openFan = (id: string, x: number, y: number) => {
     const f = store.getState().folders[id];
     if (!f || selecting) return;
+    holding.current = true;
+    setFanFinger(null);
     root.current?.measureInWindow((rx, ry, w, h) => {
+      rootAt.current = { x: rx, y: ry };
       const options = ideaFanOptions(f);
       const area = { x: 0, y: safeTop, width: w, height: Math.max(0, h - safeTop - 110) };
       const { origin, spots } = noteFanSpots({ x: x - rx, y: y - ry }, area, options.length);
       haptic('light');
-      setFan({ id, seq: ++fanSeq.current, options, origin, spots });
+      setFan({ id, seq: ++fanSeq.current, options, origin, spots, area });
     });
   };
-  const runFan = (id: string, key: IdeaFanOption['key']) => {
+  const runFan = (id: string, key: string) => {
     const f = store.getState().folders[id];
     if (!f) return;
     switch (key) {
@@ -351,6 +368,11 @@ export default function Home() {
       case 'delete':
         if (store.deleteFolder(id)) undoToast(store, S.deletedFolder);
         return;
+    }
+    // The second ring, after Urgency: one of the five, or Clear.
+    const g = gravityFromFanKey(key);
+    if (g !== undefined && store.setUrgency(id, g)) {
+      undoToast(store, g === null ? S.ideaFan.urgencyCleared : S.ideaFan.urgencySet(S.gravityNames[g - 1]));
     }
   };
 
@@ -596,7 +618,16 @@ export default function Home() {
           origin={fan.origin}
           spots={fan.spots}
           announce={S.ideaFan.options}
-          onChoose={(k) => runFan(fan.id, k as IdeaFanOption['key'])}
+          finger={fanFinger}
+          release={fanRelease}
+          // The second ring springs from the same point, placed for its own size.
+          place={(n) => noteFanSpots(fan.origin, fan.area, n).spots}
+          ringFor={(k) =>
+            k === 'urgency'
+              ? { options: urgencyFanOptions(store.getState().folders[fan.id]?.gravity ?? null), announce: S.ideaFan.urgencyOptions }
+              : null
+          }
+          onChoose={(k) => runFan(fan.id, k)}
           onClose={() => setFan((was) => (was?.seq === fan.seq ? null : was))}
         />
       ) : null}

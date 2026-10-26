@@ -19,7 +19,7 @@ import { haptic } from '../design/haptics';
 import { CROSSFADE_MS, SPRINGS } from '../design/motion';
 import { useReduceMotion } from '../design/useMotion';
 import { RADIUS, SPACE } from '../design/space';
-import { Text, useTheme } from '../ui';
+import { FanCloud, Text, useTheme } from '../ui';
 import { S } from '../strings';
 
 type Kind = 'habit' | 'task' | 'none';
@@ -73,6 +73,8 @@ function Choice({ k, label, on, at, progress, lit, still, onPress }: {
   const tint = on || k === 'done' ? p.accentBright : k === 'none' || k === 'undone' ? p.inkSoft : p.ink;
   return (
     <Animated.View style={[{ position: 'absolute', left: at.x - ITEM_W / 2, top: at.y - ITEM_H / 2, width: ITEM_W, height: ITEM_H, alignItems: 'center', justifyContent: 'center' }, style]}>
+      {/* The cloud: the ground, feathered, so the icon and name keep their color over the card. */}
+      <FanCloud id={`kind-${k}`} width={ITEM_W + 28} height={ITEM_H + 18} left={-14} top={-9} />
       {/* The orb's glow: soft, round, clear well before its edge. */}
       <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: ITEM_W / 2 - GLOW / 2, top: ITEM_H / 2 - GLOW / 2 }, glowStyle]}>
         <Svg width={GLOW} height={GLOW}>
