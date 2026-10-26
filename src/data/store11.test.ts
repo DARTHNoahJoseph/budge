@@ -252,3 +252,14 @@ test('setTucked tucks an idea away (this phone only), one Undo brings it back; n
   assert.equal(s.setTucked([f.id], false), true);
   assert.equal(s.getState().kv['home.tucked'], '[]');
 });
+
+test('setHomeOrder saves one urgency\'s order on this phone, one Undo; unchanged means false', () => {
+  const { s } = setup();
+  const a = s.createFolder({ title: 'A' })!;
+  const b = s.createFolder({ title: 'B' })!;
+  assert.equal(s.setHomeOrder([b.id, a.id]), true);
+  assert.equal(s.getState().kv['home.order'], JSON.stringify([b.id, a.id]));
+  assert.equal(s.setHomeOrder([b.id, a.id]), false);
+  assert.equal(s.undo(), 'Moved');
+  assert.equal(s.getState().kv['home.order'] ?? null, null);
+});

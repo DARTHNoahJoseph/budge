@@ -1,8 +1,10 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.7';
+export const APP_VERSION = '0.12.8';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'Put ideas in your own order: in tuck mode or Select, drag ≡ to move an idea anywhere within its urgency. A line shows where it lands.',
+    'Home is now Ideas, centered at the top. Spaces are little planets under a few stars, and the one you\u2019re in has a moon.',
     'A new opening: the orb on a teal blanket rippling in the wind, then it falls into place. Tap to skip it.',
     'No more blank sheet after an update: a small note says Budge updated, with What\u2019s new one tap away.',
     'Tuck mode moves more smoothly.',

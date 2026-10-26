@@ -6,6 +6,7 @@ import { CROSSFADE_MS } from '../design/motion';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ORB_DEFAULT, ORB_MARGIN } from '../logic/orb/geometry';
 import { PAGE_MARGIN, SPACE } from '../design/space';
+import { TYPE } from '../design/type';
 import { useTheme } from './ThemeProvider';
 import { firstScreenDrawn } from '../logic/app/ready';
 import { retap } from '../logic/app/retap';
@@ -23,6 +24,8 @@ type Props = {
   title?: string;
   /** Beside the title (e.g. Select). */
   right?: ReactNode;
+  /** The large title centered on the page (Home's "Ideas"), `right` staying at the right edge. */
+  centerTitle?: boolean;
   /** Sheets don't need room for the orb — it's hidden behind them. */
   noLane?: boolean;
   /** This page's path: re-tapping it in the orb's fan scrolls back to the top. */
@@ -38,7 +41,7 @@ type Props = {
  * A page: ground color, room for the orb, an optional large title, one scroll. As the large title scrolls
  * away, a compact one fades in at the top (Apple's large-title behaviour) — pages, not sheets.
  */
-export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, right, noLane, retapKey, tint, compactAction, children, onScroll, ...scroll }, ref) {
+export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, right, centerTitle = false, noLane, retapKey, tint, compactAction, children, onScroll, ...scroll }, ref) {
   const { p, name } = useTheme();
   const ground = tint ? tintGround(p.ground, tint, name) : p.ground;
   const bg = useSharedValue(ground);
@@ -76,6 +79,8 @@ export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, rig
   });
   const compact = useAnimatedStyle(() => ({ opacity: interpolate(y.value, [FADE_FROM, FADE_TO], [0, 1], Extrapolation.CLAMP) }));
   const showCompact = !!title && !noLane;
+  // Centered: the title is padded by the width of what's at the right on both sides, so it sits truly centered.
+  const [rightW, setRightW] = useState(0);
 
   return (
     <Animated.View style={[{ flex: 1 }, bgStyle]}>
@@ -90,7 +95,26 @@ export const Screen = forwardRef<ScrollView, Props>(function Screen({ title, rig
         onScroll={handler}
         {...scroll}
       >
-        {title ? (
+        {title && centerTitle ? (
+          <View style={{ minHeight: TYPE.largeTitle.lineHeight, justifyContent: 'center', marginBottom: SPACE.l }}>
+            <Text
+              variant="largeTitle"
+              accessibilityRole="header"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.6}
+              style={{ textAlign: 'center', paddingHorizontal: rightW + SPACE.s }}
+            >
+              {title}
+            </Text>
+            <View
+              onLayout={(e) => setRightW(Math.ceil(e.nativeEvent.layout.width))}
+              style={{ position: 'absolute', right: 0, top: 0, bottom: 0, flexDirection: 'row', alignItems: 'center' }}
+            >
+              {right}
+            </View>
+          </View>
+        ) : title ? (
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: SPACE.l, gap: SPACE.m }}>
             <Text variant="largeTitle" accessibilityRole="header" style={{ flexShrink: 1 }}>
               {title}

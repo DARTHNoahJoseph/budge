@@ -28,6 +28,7 @@ import type { Push, View as SyncView } from '../logic/sync/outgoing';
 import type { Sql, SqlValue } from './sql';
 import type { Plan } from '../logic/budge1/plan';
 import { TUCKED_KEY, withTucked } from '../logic/board/tucked';
+import { ORDER_KEY, withGroupOrder } from '../logic/board/homeOrder';
 
 export interface Folder {
   id: string;
@@ -172,6 +173,8 @@ export interface Store {
   setUrgency(folderId: string, gravity: number | null): boolean;
   /** Tucked away (off Home's board, this phone only) or back. One Undo. False when nothing changed. */
   setTucked(ids: string[], tucked: boolean): boolean;
+  /** Home: one urgency's ideas, in your order (this phone only). One Undo. False when nothing changed. */
+  setHomeOrder(group: string[]): boolean;
   setKind(folderId: string, kind: FolderKind): boolean;
   moveBlock(id: string, before: string | null): void;
   deleteBlock(id: string): boolean;
@@ -995,6 +998,11 @@ export function createStore(
       const next = withTucked(state.kv[TUCKED_KEY], ids, tucked, (id) => !!state.folders[id]);
       if (next === null) return false;
       return store.mutate(tucked ? 'Tucked away' : 'Brought back', () => {}, { kv: { [TUCKED_KEY]: next } });
+    },
+    setHomeOrder(group) {
+      const next = withGroupOrder(state.kv[ORDER_KEY], group, (id) => !!state.folders[id]);
+      if (next === null) return false;
+      return store.mutate('Moved', () => {}, { kv: { [ORDER_KEY]: next } });
     },
     setKind(folderId, kind) {
       const f = state.folders[folderId];

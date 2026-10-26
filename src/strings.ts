@@ -5,7 +5,7 @@ export const S = {
   appName: 'Budge 2',
   saveFailed: "That didn't save — it's back to how it was.",
   readOnly: "Budge 2 couldn't update its storage. Your things are safe and readable; changes are paused.",
-  homeTitle: 'Home',
+  homeTitle: 'Ideas',
   homeEmptyTitle: 'Nothing here yet',
   homeEmptyBody: 'Hold the orb and let go to catch a thought.',
   untitled: 'Untitled',
@@ -218,6 +218,7 @@ export const S = {
   // Phase 5
   markDone: 'Mark done',
   /** The fan on an idea on Home (hold it). */
+  orderInUrgency: 'Your own order is kept in Urgency order — switch to it with the filter button',
   updatedTo: (v: string) => `Budge updated to ${v}`,
   whatsNewAction: "What's new",
   ideaFan: { open: 'Open', tuck: 'Tuck', tuckN: (n: number) => (n > 1 ? `Tuck ${n}` : 'Tuck'), tuckAway: 'Tuck away', tuckedN: (n: number) => (n === 1 ? 'Tucked away' : `Tucked away ${n}`), tuckModeHint: 'Tap other ideas to tuck them away too, then Tuck', bringBack: 'Bring back', tuckedAway: 'Tucked away', tuckedToast: 'Tucked away', broughtBackToast: 'Back on Home', done: 'Done', undone: 'Not done', urgency: 'Urgency', clearUrgency: 'Clear', options: 'Idea options', urgencyOptions: 'Urgency options', urgencySet: (name: string) => `Urgency: ${name}`, urgencyCleared: 'Urgency cleared' },

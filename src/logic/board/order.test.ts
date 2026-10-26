@@ -116,3 +116,11 @@ test('tucked-away ideas leave the board (pinned or not) and are listed on their 
   assert.deepEqual(ids(tuckedFolders(s, null, tucked, { sort: 'recent', color: null })), ['b', 'a'], 'a finished idea stays in Completed');
   assert.deepEqual(ids(tuckedFolders(s, 's', tucked)), ['b']);
 });
+
+test('in Urgency order, your own order decides within an urgency (unplaced first), never across urgencies', () => {
+  const g = (id: string, gravity: number, touchedAt: number) => ({ id, touchedAt, pinOrder: null, completedAt: null, gravity });
+  const s = { folders: Object.fromEntries([g('a', 3, 1), g('b', 3, 2), g('c', 3, 3), g('n', 1, 9), g('j', 5, 0)].map((x) => [x.id, x])), folderSpaces: {}, spaces: {} };
+  const rank = new Map([['a', 0], ['c', 1], ['n', 2]]);
+  assert.deepEqual(homeSections(s, null, undefined, undefined, rank).rest.map((x) => x.id), ['j', 'b', 'a', 'c', 'n']);
+  assert.deepEqual(homeSections(s, null, { sort: 'recent', color: null }, undefined, rank).rest.map((x) => x.id), ['n', 'c', 'b', 'a', 'j']);
+});

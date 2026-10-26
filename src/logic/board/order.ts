@@ -1,5 +1,6 @@
 /** Budge 2 — ordering on the board. */
 import { gravityForColor } from '../folder/urgency';
+import { byPlace } from './homeOrder';
 
 /** A position between a and b (fractional indexing); null means "the end on that side". */
 export function between(a: number | null, b: number | null): number {
@@ -38,8 +39,14 @@ const inScope = (s: { folderSpaces: Record<string, string[]> }, scope: string | 
     (scope === null || (s.folderSpaces[f.id] ?? []).includes(scope)) && (color === null || (gravity !== null && f.gravity === gravity));
 };
 
+const NO_RANK: ReadonlyMap<string, number> = new Map();
+const order = (sort: HomeView['sort'], rank: ReadonlyMap<string, number>) =>
+  sort === 'urgent'
+    // Judge (5) to Nudge (1); not set yet goes last. Same urgency: your own order (src/logic/board/homeOrder.ts) —
+    // ideas you haven't placed first, last touched on top — then the ones you placed.
+    ? (a: Placed, b: Placed) => (b.gravity ?? 0) - (a.gravity ?? 0) || byPlace(rank, a, b) || b.touchedAt - a.touchedAt
+    : ORDER[sort];
 const ORDER: Record<HomeView['sort'], (a: Placed, b: Placed) => number> = {
-  // Judge (5) to Nudge (1); not set yet goes last. Same urgency: last touched first.
   urgent: (a, b) => (b.gravity ?? 0) - (a.gravity ?? 0) || b.touchedAt - a.touchedAt,
   recent: (a, b) => b.touchedAt - a.touchedAt,
   created: (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0),
@@ -56,13 +63,14 @@ export function homeSections<F extends Placed>(
   spaceId: string | null,
   view: HomeView = DEFAULT_HOME_VIEW,
   tucked: ReadonlySet<string> = new Set(),
+  rank: ReadonlyMap<string, number> = NO_RANK,
 ): { pinned: F[]; rest: F[]; spaceId: string | null } {
   const scope = spaceId && s.spaces[spaceId] ? spaceId : null;
   const ok = inScope(s, scope, view.color);
   const live = Object.values(s.folders).filter((f) => f.completedAt === null && !tucked.has(f.id) && ok(f));
   return {
     pinned: live.filter((f) => f.pinOrder !== null).sort((a, b) => a.pinOrder! - b.pinOrder!),
-    rest: live.filter((f) => f.pinOrder === null).sort(ORDER[view.sort]),
+    rest: live.filter((f) => f.pinOrder === null).sort(order(view.sort, rank)),
     spaceId: scope,
   };
 }
@@ -86,10 +94,11 @@ export function tuckedFolders<F extends Placed>(
   spaceId: string | null,
   tucked: ReadonlySet<string>,
   view: HomeView = DEFAULT_HOME_VIEW,
+  rank: ReadonlyMap<string, number> = NO_RANK,
 ): F[] {
   const scope = spaceId && s.spaces[spaceId] ? spaceId : null;
   const ok = inScope(s, scope, view.color);
   return Object.values(s.folders)
     .filter((f) => f.completedAt === null && tucked.has(f.id) && ok(f))
-    .sort(ORDER[view.sort]);
+    .sort(order(view.sort, rank));
 }

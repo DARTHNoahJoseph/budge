@@ -22,6 +22,34 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-26 (your own order; Ideas header; Spaces as planets)
+
+- **Your own order within an urgency** (founder: dragging ≡ in tuck mode "just went back to where it was"; move
+  ideas up and down within their urgency — first, last or between — but never across urgencies). Cause: a drag
+  only knew two places, the Pinned section and the Space chips; anywhere else was "nowhere", and unpinned ideas had
+  no order of their own (always urgency, then last touched). Now:
+  - Drag by **≡** (Select or tuck mode) to any place **within the idea's urgency**; an accent line shows where it
+    lands. Dropped among another urgency (a Nudge by the Judges), it goes back where it belongs. One Undo ("Moved").
+  - The order is **this phone's view** (kv `home.order`, like Tucked away): within an urgency, ideas you haven't
+    placed (new ones) come first, last touched on top; placed ones follow in your order. Applies in Home's Urgency
+    order (the default); in Recent / Created / A–Z a drop says "Your own order is kept in Urgency order".
+  - Files: `src/logic/board/homeOrder.ts` (+ test), `src/logic/board/order.ts` (+ test), `src/data/store.ts`
+    `setHomeOrder` (+ test), `app/(tabs)/index.tsx`.
+- **Home is "Ideas"**, centered (founder). The mic and the filter stay top right; **Select is now a checkmark-circle
+  icon** (the word took the room a centered title needs; "Done" still reads as a word while selecting). A Space,
+  when chosen, still titles the page. `Screen` gained `centerTitle` (title padded by the right side's width on both
+  sides so it's truly centered; shrinks to fit a long Space name).
+- **Spaces feel like space** (founder: "give off a space type feel… let's figure that out"): each Space chip is a
+  small **planet** in its color (lit from the upper left, soft halo; a Space's symbol glows the same way), the
+  chosen one has a **moon in orbit** (like the orb's dots), a faint **starfield** twinkles behind the row, and All
+  is the galaxy (sparkles). Reduce Motion: stars still, moon resting. File: `src/board/SpaceBar.tsx`.
+- What's new **0.12.8**. 705 tests, `tsc`, iOS export pass.
+  - **What to check on the phone:** (1) Select (✓ icon) or tuck mode: drag an idea's ≡ up or down inside its
+    urgency — a line shows the spot, it stays where dropped, Undo puts it back; (2) drag it into another urgency:
+    it goes back; (3) "Ideas" centered at the top, mic / filter / ✓ at the right; (4) Spaces are planets with a
+    halo, the chosen one has a moon going round, faint stars twinkle between chips; (5) dragging an idea onto a
+    Space or into Pinned still works.
+
 ## 2026-10-26 (the opening; no blank sheet; smoother tuck mode)
 
 - **The blank "menu" on every fresh open was the What's new sheet** (founder: "anytime I open it fresh, it opens up

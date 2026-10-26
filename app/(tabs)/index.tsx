@@ -34,7 +34,8 @@ import { SymbolView } from 'expo-symbols';
 import Animated, { FadeIn, FadeInDown, FadeInUp, FadeOut, LayoutAnimationConfig, LinearTransition } from 'react-native-reanimated';
 import { CROSSFADE_MS, SPRINGS } from '../../src/design/motion';
 import { haptic } from '../../src/design/haptics';
-import { RADIUS, SPACE } from '../../src/design/space';
+import { PAGE_MARGIN, RADIUS, SPACE } from '../../src/design/space';
+import { ORDER_KEY, moved, moves, orderDrop, parseOrder, type OrderDrop, type Row } from '../../src/logic/board/homeOrder';
 import type { Folder } from '../../src/data/store';
 import { S } from '../../src/strings';
 
@@ -83,8 +84,11 @@ export default function Home() {
   // Tucked away (src/logic/board/tucked.ts): off the board, behind their own row near Completed.
   const tuckedRaw = useStoreState((s) => s.kv[TUCKED_KEY]);
   const tuckedIds = useMemo(() => parseTucked(tuckedRaw), [tuckedRaw]);
-  const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId, effView, tuckedIds), [folders, folderSpaces, spaces, spaceId, effView, tuckedIds]);
-  const tucked = useMemo(() => tuckedFolders({ folders, folderSpaces, spaces }, spaceId, tuckedIds, effView), [folders, folderSpaces, spaces, spaceId, tuckedIds, effView]);
+  // Your own order within each urgency (src/logic/board/homeOrder.ts): drag by ≡ in Select / tuck mode.
+  const orderRaw = useStoreState((s) => s.kv[ORDER_KEY]);
+  const rank = useMemo(() => parseOrder(orderRaw), [orderRaw]);
+  const sections = useMemo(() => homeSections({ folders, folderSpaces, spaces }, spaceId, effView, tuckedIds, rank), [folders, folderSpaces, spaces, spaceId, effView, tuckedIds, rank]);
+  const tucked = useMemo(() => tuckedFolders({ folders, folderSpaces, spaces }, spaceId, tuckedIds, effView, rank), [folders, folderSpaces, spaces, spaceId, tuckedIds, effView, rank]);
   const done = useMemo(() => completedFolders({ folders, folderSpaces, spaces }, spaceId, urgencyHex), [folders, folderSpaces, spaces, spaceId, urgencyHex]);
   const colorChip = urgencyHex ? { hex: urgencyHex, name: URGENCY_FILTERS.find((u) => u.hex === urgencyHex)?.label ?? S.colorFilter } : null;
 
@@ -159,6 +163,10 @@ export default function Home() {
   // The pins as shown now — cards are memoized, so their handlers read this, never an order captured at render.
   const pinsNow = useRef<string[]>([]);
   pinsNow.current = sections.pinned.map((f) => f.id);
+  const restNow = useRef<{ id: string; gravity: number | null }[]>([]);
+  restNow.current = sections.rest.map((f) => ({ id: f.id, gravity: f.gravity }));
+  const sortNow = useRef(view.sort);
+  sortNow.current = view.sort;
 
   function movePin(f: Folder, to: 'top' | 'up' | 'down') {
     const pins = pinsNow.current.map((id) => ({ id }));
@@ -176,16 +184,24 @@ export default function Home() {
   const pinZoneBox = useRef<View>(null);
   const chipViews = useRef<Record<string, View | null>>({});
   const measuring = useRef<Promise<void> | null>(null);
-  const geo = useRef<{ pinsTop: number; zone: { top: number; bottom: number } | null; chips: { id: string; rect: Rect }[] } | null>(null);
-  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; hit: HomeDrop } | null>(null);
+  const geo = useRef<{ pinsTop: number; zone: { top: number; bottom: number } | null; chips: { id: string; rect: Rect }[]; rows: Row[]; rootY: number } | null>(null);
+  type Hit = HomeDrop | OrderDrop;
+  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; hit: Hit } | null>(null);
   const lastHit = useRef('');
-  const hitKey = (h: HomeDrop) => (h.kind === 'space' ? `s:${h.id}` : h.kind === 'pin' ? `p:${h.before}` : '');
+  const hitKey = (h: Hit) => (h.kind === 'space' ? `s:${h.id}` : h.kind === 'pin' ? `p:${h.before}` : h.kind === 'order' ? `o:${h.before}` : '');
   const measure = (v: View | null) =>
     new Promise<Rect | null>((done) => (v ? v.measureInWindow((x, y, w, h) => done({ x, y, w, h })) : done(null)));
   async function measureAll() {
     const ids = Object.keys(chipViews.current);
-    const [pinsR, zoneR, ...chipR] = await Promise.all([measure(pinsBox.current), measure(pinZoneBox.current), ...ids.map((id) => measure(chipViews.current[id]))]);
+    const rest = restNow.current;
+    const [pinsR, zoneR, rootR, ...chipR] = await Promise.all([
+      measure(pinsBox.current), measure(pinZoneBox.current), measure(root.current), ...ids.map((id) => measure(chipViews.current[id])),
+    ]);
+    const restR = await Promise.all(rest.map((r) => measure(cardViews.current[r.id] ?? null)));
     geo.current = {
+      // The ideas below the pins, as shown, for your own order within an urgency.
+      rows: rest.flatMap((r, i) => (restR[i] ? [{ id: r.id, gravity: r.gravity, y: restR[i]!.y, h: restR[i]!.h }] : [])),
+      rootY: rootR?.y ?? 0,
       pinsTop: pinsR?.y ?? 0,
       // The Pinned section (its header included, and half the gap below), or the "drag here to pin" box.
       zone: zoneR ? { top: zoneR.y - SPACE.s, bottom: zoneR.y + zoneR.h + SPACE.xl / 2 } : null,
@@ -203,11 +219,19 @@ export default function Home() {
       return () => router.push({ pathname: '/capture', params: { space: hit.id } });
     }), [router]),
   );
-  const hitAt = (id: string, at: DragAt): HomeDrop => {
+  /** Where the dragged card would land. `order` (a place within its urgency) only in Urgency order, unless `any`. */
+  const hitAt = (id: string, at: DragAt, any = false): Hit => {
     const g = geo.current;
     if (!g) return { kind: 'none' };
     const pins = pinsNow.current.map((pid) => ({ id: pid, y: g.pinsTop + (layouts.current[pid]?.y ?? 0), h: layouts.current[pid]?.h ?? 80 }));
-    return homeDrop({ finger: at, id, chips: g.chips, pins, pinZone: g.zone });
+    const hit = homeDrop({ finger: at, id, chips: g.chips, pins, pinZone: g.zone });
+    if (hit.kind !== 'none' || (!any && sortNow.current !== 'urgent')) return hit;
+    return orderDrop({ finger: at, id, rows: g.rows, gap: SPACE.s });
+  };
+  /** The dragged idea's urgency, as shown (its order is only ever changed among these). */
+  const groupOf = (id: string) => {
+    const me = restNow.current.find((r) => r.id === id);
+    return me ? restNow.current.filter((r) => r.gravity === me.gravity).map((r) => r.id) : [];
   };
   const dragOf = (id: string): CardDrag => ({
     start: () => {
@@ -247,6 +271,12 @@ export default function Home() {
         if (!movesPin(pinsNow.current, id, hit.before)) return;
         if (pinning) justPinned.mark([id], Date.now());
         if (store.pinAt(id, hit.before)) haptic('medium');
+      } else if (hit.kind === 'order') {
+        const group = groupOf(id);
+        if (moves(group, id, hit.before) && store.setHomeOrder(moved(group, id, hit.before))) haptic('medium');
+      } else if (sortNow.current !== 'urgent' && hitAt(id, at, true).kind === 'order') {
+        // Dropped among its urgency while Home is sorted another way: say why it went back.
+        toast(S.orderInUrgency);
       }
     },
   });
@@ -260,6 +290,17 @@ export default function Home() {
     const { before } = drag.hit;
     // In the middle of the gap between cards.
     return dropLineY(ids, tops, hs, ids.indexOf(drag.id), before) + (before === null ? 1 : -1) * (SPACE.s / 2) - 1;
+  })();
+  // Your own order: a line where the idea would land within its urgency (Home's coordinates).
+  const orderLine = (() => {
+    const g = geo.current;
+    if (drag?.hit.kind !== 'order' || !g) return null;
+    const group = groupOf(drag.id);
+    if (!moves(group, drag.id, drag.hit.before)) return null;
+    const before = drag.hit.before;
+    const row = before ? g.rows.find((r) => r.id === before) : g.rows.filter((r) => group.includes(r.id) && r.id !== drag.id).at(-1);
+    if (!row) return null;
+    return (before ? row.y - SPACE.s / 2 : row.y + row.h + SPACE.s / 2) - g.rootY - 1;
   })();
   // Drag to select several (Select): hold on a card, then drag up or down; cards are measured as the hold begins.
   const cardViews = useRef<Record<string, View | null>>({});
@@ -445,6 +486,7 @@ export default function Home() {
         compactAction={selecting ? undefined : { label: S.search, symbol: 'magnifyingglass', onPress: () => router.push('/search') }}
         tint={scope?.color ?? null}
         title={scope ? scope.name : S.homeTitle}
+        centerTitle
         right={
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.m }}>
             {!selecting ? (
@@ -460,7 +502,11 @@ export default function Home() {
             {empty ? null : (
               // Tuck mode keeps Home's header as it is; Select here turns tuck mode into Select, keeping what's marked.
               <Pressable accessibilityLabel={selecting && !tuckMode ? S.done : S.select} haptic="light" onPress={() => (tuckMode ? setTuckMode(false) : selecting ? endSelect() : setSelecting(true))}>
-                <Text variant="headline" color="accentBright">{selecting && !tuckMode ? S.done : S.select}</Text>
+                {selecting && !tuckMode ? (
+                  <Text variant="headline" color="accentBright">{S.done}</Text>
+                ) : (
+                  <SymbolView name="checkmark.circle" size={24} tintColor={p.accentBright} />
+                )}
               </Pressable>
             )}
           </View>
@@ -679,6 +725,9 @@ export default function Home() {
             </Pressable>
           </View>
         </View>
+      ) : null}
+      {orderLine !== null ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: PAGE_MARGIN, right: PAGE_MARGIN, top: orderLine, height: 2, borderRadius: 1, backgroundColor: p.accentBright }} />
       ) : null}
       <TuckDock
         open={tuckMode}
