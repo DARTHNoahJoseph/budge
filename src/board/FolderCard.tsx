@@ -6,7 +6,7 @@
  */
 import { memo, useRef, useState } from 'react';
 import { View } from 'react-native';
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SymbolView } from 'expo-symbols';
 import Svg, { Path } from 'react-native-svg';
@@ -136,18 +136,24 @@ function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActi
  */
 function Openable(props: CardProps & { label: string }) {
   const { folder, actions, label } = props;
+  const router = useRouter();
   const box = useRef<View>(null);
+  // The touch that held the card (and opened its fan) must not also open it when it lets go: iOS doesn't always
+  // cancel the tap when the hold gesture starts. Reset as each new touch begins.
+  const held = useRef(false);
   const holdAtCentre = () =>
     box.current?.measureInWindow((x, y, w, h) => actions.onHold(x + w / 2, y + h / 2));
   const hold = Gesture.Pan()
     .activateAfterLongPress(350)
     .runOnJS(true)
-    .onStart((e) => actions.onHold(e.absoluteX, e.absoluteY))
+    .onStart((e) => {
+      held.current = true;
+      actions.onHold(e.absoluteX, e.absoluteY);
+    })
     .onUpdate((e) => actions.onHoldMove?.(e.absoluteX, e.absoluteY))
     .onEnd(() => actions.onHoldEnd?.());
   return (
     <GestureDetector gesture={hold}>
-    <Link href={{ pathname: '/folder/[id]', params: { id: folder.id } }} asChild>
       <Pressable
         accessibilityLabel={label}
         accessibilityHint={S.a11y.openFolderHint}
@@ -162,12 +168,21 @@ function Openable(props: CardProps & { label: string }) {
           else if (a === 'pin') actions.onPin();
           else holdAtCentre();
         }}
+        onPressIn={() => {
+          held.current = false;
+        }}
+        onPress={() => {
+          if (held.current) return;
+          router.push({ pathname: '/folder/[id]', params: { id: folder.id } });
+        }}
+        // A long press that ran never ends in a press (a second guard beside `held`).
+        delayLongPress={350}
+        onLongPress={() => {}}
       >
         <View ref={box} collapsable={false}>
           <Body {...props} />
         </View>
       </Pressable>
-    </Link>
     </GestureDetector>
   );
 }

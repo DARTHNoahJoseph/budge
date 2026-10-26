@@ -22,6 +22,18 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-26 (fix: hold opened the idea)
+
+- **Fix: holding an idea also opened it** (founder: "when I click tuck away, it opens the idea itself"). Cause: the
+  hold became a gesture-handler pan (slide to choose, 0.12.2), and the card's `onLongPress` was removed with it; on
+  iOS the pan starting didn't cancel the card's own tap, so the finger letting go after the hold also counted as a
+  tap and opened the idea under the fan. Now the card remembers the hold (`held`, reset as each touch begins) and
+  ignores that tap, and a no-op `onLongPress` (350 ms) is back as a second guard. The card opens with
+  `router.push` (same route as before) instead of `<Link>`, so the guard can sit in front of it.
+  File: `src/board/FolderCard.tsx`. 693 tests, `tsc`, iOS export pass.
+  - **What to check on the phone:** hold an idea and let go without moving: the fan stays, the idea doesn't open;
+    hold, slide to Tuck away, let go: tuck mode, no idea opens; a plain tap still opens an idea.
+
 ## 2026-10-26 (tuck mode)
 
 - **Tuck mode** (founder: from the fan, go into a mode where tapped ideas turn a color, then a Tuck away button).
