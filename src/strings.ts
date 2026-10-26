@@ -218,6 +218,8 @@ export const S = {
   // Phase 5
   markDone: 'Mark done',
   /** The fan on an idea on Home (hold it). */
+  updatedTo: (v: string) => `Budge updated to ${v}`,
+  whatsNewAction: "What's new",
   ideaFan: { open: 'Open', tuck: 'Tuck', tuckN: (n: number) => (n > 1 ? `Tuck ${n}` : 'Tuck'), tuckAway: 'Tuck away', tuckedN: (n: number) => (n === 1 ? 'Tucked away' : `Tucked away ${n}`), tuckModeHint: 'Tap other ideas to tuck them away too, then Tuck', bringBack: 'Bring back', tuckedAway: 'Tucked away', tuckedToast: 'Tucked away', broughtBackToast: 'Back on Home', done: 'Done', undone: 'Not done', urgency: 'Urgency', clearUrgency: 'Clear', options: 'Idea options', urgencyOptions: 'Urgency options', urgencySet: (name: string) => `Urgency: ${name}`, urgencyCleared: 'Urgency cleared' },
   notTodayShort: 'Not today',
   icon: 'Icon',
@@ -490,6 +492,7 @@ export const S = {
     importFailed: "That import didn't work. Nothing changed.",
   },
   a11y: {
+    skipOpening: 'Skip the opening',
     captureHint: 'Add a day or time like tomorrow 5pm, or @ and a space',
     moreFor: (name: string) => `More for ${name}`,
     searchSettings: 'Search settings',

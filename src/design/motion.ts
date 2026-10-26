@@ -21,18 +21,24 @@ export const CROSSFADE_MS = 180;
 export const DOCK = {
   /** How far below its place a box starts, and how far past its place it leaps. */
   from: 140,
-  leap: 16,
-  leapMs: 230,
-  land: { damping: 11, stiffness: 260, mass: 1 },
+  leap: 12,
+  leapMs: 300,
+  land: { damping: 16, stiffness: 210, mass: 1 },
   /** Tilt it rises with (degrees; the left box leans left, the right box right), settled by `sway`. */
-  tilt: 9,
-  sway: { damping: 7, stiffness: 170, mass: 1 },
+  tilt: 6,
+  sway: { damping: 11, stiffness: 140, mass: 1 },
   /** The squash on landing (scale along y, from the bottom edge). */
-  squash: 0.92,
+  squash: 0.95,
   /** The right box follows the left by this much. */
-  staggerMs: 70,
-  sinkMs: 170,
+  staggerMs: 80,
+  sinkMs: 220,
 } as const;
+
+/**
+ * Select / tuck mode: how cards narrow and widen. An eased glide rather than a spring (founder, 2026-10-26: smooth it
+ * out) — slow in, long soft finish, so the whole list moves as one.
+ */
+export const NARROW_MS = 380;
 
 /** ζ = c / (2·√(k·m)); ≥ 1 means no overshoot. */
 export function dampingRatio(s: SpringConfig): number {

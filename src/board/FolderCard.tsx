@@ -7,9 +7,9 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 import { haptic } from '../design/haptics';
-import { CROSSFADE_MS, SPRINGS } from '../design/motion';
+import { CROSSFADE_MS, NARROW_MS } from '../design/motion';
 import { useMotion } from '../design/useMotion';
 import { SymbolView } from 'expo-symbols';
 import Svg, { Path } from 'react-native-svg';
@@ -252,7 +252,7 @@ function CardTouch(props: CardProps & Inset & { label: string }) {
  * Re-renders only when what it shows changes (handlers close over the same folder).
  *
  * Select / tuck mode grows out of Home rather than replacing it: a card with a ≡ narrows from its right edge
- * (SELECT_INSET, on the snappy spring) and the ≡ fades in, centered between the card and the edge of the phone;
+ * (SELECT_INSET, an eased NARROW_MS glide) and the ≡ fades in, centered between the card and the edge of the phone;
  * leaving, the card widens back and the ≡ fades out. Reduce Motion: a crossfade-length ease.
  */
 export const FolderCard = memo(function FolderCard(props: CardProps) {
@@ -268,7 +268,7 @@ export const FolderCard = memo(function FolderCard(props: CardProps) {
   const [fading, setFading] = useState(false);
   const was = useRef(handled);
   useEffect(() => {
-    inset.value = reduceMotion ? withTiming(handled ? SELECT_INSET : 0, { duration: CROSSFADE_MS }) : withSpring(handled ? SELECT_INSET : 0, { ...SPRINGS.snappy });
+    inset.value = withTiming(handled ? SELECT_INSET : 0, reduceMotion ? { duration: CROSSFADE_MS } : { duration: NARROW_MS, easing: Easing.bezier(0.4, 0, 0.2, 1) });
     if (was.current && !handled) {
       setFading(true);
       const t = setTimeout(() => setFading(false), 420);

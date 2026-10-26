@@ -8,7 +8,10 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useFonts, Rubik_400Regular, Rubik_500Medium, Rubik_700Bold, Rubik_900Black } from '@expo-google-fonts/rubik';
 import { Fraunces_600SemiBold } from '@expo-google-fonts/fraunces';
 import { StoreProvider } from '../src/data/StoreProvider';
-import { ThemeProvider, ToastHost, useTheme } from '../src/ui';
+import { ThemeProvider, ToastHost, toast, useTheme } from '../src/ui';
+import { useReduceMotion } from '../src/design/useMotion';
+import { INTRO_FALL_DELAY_MS, INTRO_FALL_MS, introEndsAt } from '../src/logic/app/opening';
+import { S } from '../src/strings';
 import { OrbLayer } from '../src/orb/OrbLayer';
 import { firstScreenDrawn, onFirstScreen } from '../src/logic/app/ready';
 import { restoreTarget, tabOf } from '../src/logic/app/restore';
@@ -43,11 +46,35 @@ function Shell() {
     else if (pathname !== lockedAt.current && router.canGoBack()) router.back();
   }, [locked, pathname, router]);
 
+  // The opening (src/logic/app/opening.ts): it runs from launch for its length — never ending before the first
+  // screen has drawn — or until a tap skips it. Nothing opens over it (the restored folder, onboarding, the update
+  // note): those wait for it to end.
+  const calm = useReduceMotion();
+  const [timeUp, setTimeUp] = useState(false);
+  const [skipped, setSkipped] = useState(false);
+  useEffect(() => {
+    if (!drawn) return;
+    const wait = introEndsAt(coldStart, performance.now(), calm) - performance.now();
+    const t = setTimeout(() => setTimeUp(true), Math.max(0, wait));
+    return () => clearTimeout(t);
+  }, [drawn, calm]);
+  const introDone = drawn && (timeUp || skipped);
+
   // Reopen where you left it: the last tab, then the folder that was open.
   const [restored, setRestored] = useState(false);
   useEffect(() => {
     if (!drawn || restored || locked) return;
     setRestored(true);
+    // The tab comes back at once, under the opening's blanket, so nothing moves once it lifts.
+    const t = restoreTarget(store.getState().kv, (id) => !!store.getState().folders[id]);
+    if (t.tab !== '/') router.navigate(t.tab);
+  }, [drawn, restored, locked, store, router]);
+  // What opens over the page waits for the opening to end: onboarding, the folder that was open, the update note.
+  // A ref, not state: setting it must not re-run this effect (its cleanup would cancel the update note).
+  const launched = useRef(false);
+  useEffect(() => {
+    if (!introDone || !restored || launched.current || locked) return;
+    launched.current = true;
     const s = store.getState();
     const steps = launchSteps({
       onboarded: s.kv['onboarded'] === '1',
@@ -57,14 +84,18 @@ function Shell() {
     });
     if (steps.onboard) return void router.replace('/onboarding');
     if (steps.markOnboarded) store.setKv('onboarded', '1');
+    // Updated: a quiet note once the orb has landed (What's new lives in Settings), not a sheet over the page.
+    // No cleanup: the shell never unmounts, and a re-run (the router changing as the folder opens) mustn't cancel it.
     if (steps.whatsNew) {
       store.setKv('whatsnew.seen', APP_VERSION);
-      setTimeout(() => router.push('/whats-new'), 600);
+      setTimeout(
+        () => toast(S.updatedTo(APP_VERSION), { label: S.whatsNewAction, onPress: () => router.push('/settings') }),
+        INTRO_FALL_DELAY_MS + INTRO_FALL_MS + 300,
+      );
     }
     const t = restoreTarget(s.kv, (id) => !!s.folders[id]);
-    if (t.tab !== '/') router.navigate(t.tab);
     if (t.folder) router.push({ pathname: '/folder/[id]', params: { id: t.folder } });
-  }, [drawn, restored, locked, store, router]);
+  }, [introDone, restored, locked, store, router]);
   useEffect(() => {
     const tab = tabOf(pathname);
     if (restored && tab && store.getState().kv['nav.tab'] !== tab) store.setKv('nav.tab', tab);
@@ -74,7 +105,7 @@ function Shell() {
       setDrawn(true);
       if (__DEV__) console.log('[b2] cold start ms', Math.round(performance.now() - coldStart));
     });
-    // Whatever screen opens first (a link, a missing route), the loading orb never outstays 1.5 s.
+    // Whatever screen opens first (a link, a missing route), the first screen counts as drawn within 1.5 s.
     const fallback = setTimeout(firstScreenDrawn, 1500);
     return () => {
       off();
@@ -104,9 +135,8 @@ function Shell() {
           options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } }}
         />
         <Stack.Screen name="onboarding" options={{ presentation: 'fullScreenModal', gestureEnabled: false }} />
-        <Stack.Screen name="whats-new" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 22 }} />
       </Stack>
-      <OrbLayer loading={!drawn} />
+      <OrbLayer loading={!introDone} onSkip={() => setSkipped(true)} />
       <ToastHost />
       <LockGate onChange={setLocked} />
     </>

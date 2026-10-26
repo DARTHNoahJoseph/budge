@@ -22,6 +22,8 @@ import Animated, {
   withSequence,
   withSpring,
   withTiming,
+  withDelay,
+  interpolateColor,
   cancelAnimation,
   Easing,
   type SharedValue,
@@ -32,6 +34,7 @@ import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 import { useFonts, Rubik_900Black } from '@expo-google-fonts/rubik';
 import { CHARACTER as character } from '../design/palette';
 import { SPRINGS } from '../design/motion';
+import { INTRO_FALL_MS } from '../logic/app/opening';
 import { haptic } from '../design/haptics';
 import { useTheme } from '../ui/ThemeProvider';
 import { S } from '../strings';
@@ -191,7 +194,9 @@ export function Orb({
     ox: 0,
     oy: 0,
   });
-  // Hero (loading): big in the middle. Leaving hero, it glides to its spot.
+  // Hero (the opening): big in the middle, its B white on the teal blanket. Leaving hero, it falls into its place
+  // (src/logic/app/opening.ts) — accelerating down like something dropped, shrinking as it goes, the B turning back
+  // to teal — and lands with a small squash and a tick.
   const heroScale = useSharedValue(hero ? HERO_SCALE : 1);
   const wasHero = useRef(hero);
   useEffect(() => {
@@ -199,10 +204,16 @@ export function Orb({
     const mid = screen ? { x: screen.w / 2, y: screen.h / 2 } : center;
     const to = hero ? mid : center;
     if (wasHero.current && !hero && !calm) {
-      const spring = { damping: 18, stiffness: 120, mass: 0.9 };
-      px.value = withSpring(to.x, spring);
-      py.value = withSpring(to.y, spring);
-      heroScale.value = withSpring(1, spring);
+      px.value = withTiming(to.x, { duration: INTRO_FALL_MS, easing: Easing.inOut(Easing.quad) });
+      py.value = withTiming(to.y, { duration: INTRO_FALL_MS, easing: Easing.in(Easing.quad) });
+      heroScale.value = withTiming(1, { duration: INTRO_FALL_MS, easing: Easing.out(Easing.cubic) });
+      press.value = withDelay(
+        INTRO_FALL_MS,
+        withSequence(withTiming(0.86, { duration: 90, easing: Easing.out(Easing.quad) }), withSpring(1, { damping: 12, stiffness: 240, mass: 1 })),
+      );
+      const landed = setTimeout(() => haptic('light'), INTRO_FALL_MS);
+      wasHero.current = hero;
+      return () => clearTimeout(landed);
     } else {
       px.value = to.x;
       py.value = to.y;
@@ -240,6 +251,9 @@ export function Orb({
     ],
   }));
   // The glow around the B: soft, and a little brighter while it's carried.
+  // White on the opening's blanket, teal once it's in its place.
+  const accent = palette.accentBright;
+  const bColor = useAnimatedStyle(() => ({ color: interpolateColor(heroScale.value, [1, HERO_SCALE], [accent, '#FFFFFF']) }));
   const glow = useAnimatedStyle(() => ({
     opacity: Math.min(1, 0.55 + 0.1 * breath.value + 0.35 * lift.value + 0.45 * warm.value),
   }));
@@ -283,19 +297,18 @@ export function Orb({
           justifyContent: 'center',
         }}
       >
-        <Text
+        <Animated.Text
           allowFontScaling={false}
-          style={{
-            color: palette.accentBright,
+          style={[{
             fontSize: sphere * 0.82,
             lineHeight: sphere * 0.98,
             fontFamily: fontsLoaded ? 'Rubik_900Black' : undefined,
             fontWeight: fontsLoaded ? undefined : '900',
             marginTop: sphere * 0.03,
-          }}
+          }, bColor]}
         >
           B
-        </Text>
+        </Animated.Text>
       </View>
       {DOTS.map((d, i) => (
         <OrbDot key={`f${i}`} dot={d} color={DOT_COLORS[i]} time={time} sphereR={sphereR} layer="front" box={box} />

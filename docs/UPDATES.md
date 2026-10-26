@@ -22,6 +22,36 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-26 (the opening; no blank sheet; smoother tuck mode)
+
+- **The blank "menu" on every fresh open was the What's new sheet** (founder: "anytime I open it fresh, it opens up
+  an empty menu"; confirmed: a sheet from the bottom). It opened by itself on the first launch after each update —
+  tonight, nearly every launch — and drew blank. Why it drew blank couldn't be confirmed without a device, so the
+  automatic sheet is gone (route `app/whats-new.tsx` removed): after the opening, a toast says "Budge updated to
+  0.12.7" with **What's new**, which opens Settings (the list is there).
+- **The opening** (founder: 3–5 s, the Budge symbol centered on the teal blanket waving as if in the wind, then the
+  background fades and the orb falls into place). Every cold launch: the blanket rises out of the splash ground —
+  seven folds of Budge's teal, each edge a wave redrawn on the UI thread every frame (`blanketPath`, a worklet;
+  calmer on the left, billowing to the right, a slow gust over it all) — with the orb big in the middle, its B
+  white. At 3.2 s (`INTRO_MS`; never before the first screen has drawn) the blanket fades over 520 ms; 220 ms in,
+  the orb falls to its place (accelerating, shrinking, the B turning teal) and lands with a small squash and a
+  tick. **A tap anywhere (or on the orb) skips it.** Nothing opens over it: the last tab is restored underneath;
+  onboarding, the folder that was open and the update note wait until it ends. Reduce Motion: 1.2 s, the blanket
+  still, a crossfade. Files: `src/logic/app/opening.ts` (+ test), `src/orb/Blanket.tsx`, `src/orb/OrbLayer.tsx`,
+  `src/orb/Orb.tsx`, `app/_layout.tsx`.
+  - Slip caught and undone before committing: the new timing file was first written over the existing
+    `src/logic/app/intro.ts` (the onboarding introduction's steps); both it and its test were restored from git
+    unchanged and the new code lives in `opening.ts`.
+- **Smoother tuck mode** (founder: "could use a little smoothing out"): cards narrow and widen on an eased 380 ms
+  glide (`NARROW_MS`, standard ease) instead of a stiff spring; the dock leaps less (12 pt), lands softer (damping
+  16), squashes less (0.95), sways less (6°, damping 11), and sinks a touch slower.
+- What's new **0.12.7**. 697 tests, `tsc`, iOS export pass; `blanketPath` and `folderPath` confirmed compiled as
+  worklets.
+  - **What to check on the phone:** (1) fully close Budge and open it: teal blanket rippling, orb big in the middle
+    with a white B, for about 3 seconds; (2) the blanket fades, the orb drops to the bottom, a little squash and a
+    tick; (3) a moment later the "Budge updated to 0.12.7 · What's new" note (only once per update) — no blank
+    sheet; (4) open again and tap during the opening: it skips; (5) tuck mode: cards glide, boxes rise more gently.
+
 ## 2026-10-26 (tuck mode, redesigned)
 
 - **Tuck mode grows out of Home** (founder: keep the interface as it is; ideas narrow from the right so the three

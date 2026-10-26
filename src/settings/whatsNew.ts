@@ -1,8 +1,11 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.6';
+export const APP_VERSION = '0.12.7';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'A new opening: the orb on a teal blanket rippling in the wind, then it falls into place. Tap to skip it.',
+    'No more blank sheet after an update: a small note says Budge updated, with What\u2019s new one tap away.',
+    'Tuck mode moves more smoothly.',
     'Tuck mode grows out of Home: ideas slide narrower to make room for ≡, and Cancel and Tuck leap up from the bottom of the screen.',
     'Fixed: holding an idea to open its fan no longer opens the idea too.',
     'Tuck mode: Tuck away in an idea\u2019s fan marks it and lets you tap more ideas (they fill with color), then Tuck away at the bottom tucks them all. Select has Tuck too.',

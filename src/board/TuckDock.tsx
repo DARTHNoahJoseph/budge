@@ -37,14 +37,14 @@ function rise(m: Motion, side: -1 | 1, delay: number, reduce: boolean) {
   m.y.value = DOCK.from;
   m.tilt.value = side * DOCK.tilt;
   m.squash.value = 1;
-  m.shown.value = withDelay(delay, withTiming(1, { duration: 120 }));
+  m.shown.value = withDelay(delay, withTiming(1, { duration: 160 }));
   m.y.value = withDelay(
     delay,
-    withSequence(withTiming(-DOCK.leap, { duration: DOCK.leapMs, easing: Easing.out(Easing.cubic) }), withSpring(0, { ...DOCK.land })),
+    withSequence(withTiming(-DOCK.leap, { duration: DOCK.leapMs, easing: Easing.out(Easing.quad) }), withSpring(0, { ...DOCK.land })),
   );
   m.squash.value = withDelay(
     delay + DOCK.leapMs + 60,
-    withSequence(withTiming(DOCK.squash, { duration: 70, easing: Easing.out(Easing.quad) }), withSpring(1, { ...DOCK.land })),
+    withSequence(withTiming(DOCK.squash, { duration: 90, easing: Easing.out(Easing.quad) }), withSpring(1, { ...DOCK.land })),
   );
   m.tilt.value = withDelay(delay + DOCK.leapMs * 0.6, withSpring(0, { ...DOCK.sway }));
 }

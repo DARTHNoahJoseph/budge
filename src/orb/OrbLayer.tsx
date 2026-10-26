@@ -1,14 +1,17 @@
 /**
- * Budge 2 — the orb above every screen. It's also the loading screen: while the
- * app gets ready it sits big in the middle of a plain ground; when the first
- * screen has drawn, the ground fades and the orb glides to its spot (Budge's
- * behaviour). Hidden while typing and on the capture sheet.
+ * Budge 2 — the orb above every screen. It's also the opening (src/logic/app/opening.ts): every fresh launch it
+ * sits big in the middle of a teal blanket rippling in the wind (Blanket); when the opening ends, the blanket fades
+ * and, partway in, the orb falls into its place. A tap anywhere skips the opening. Hidden while typing and on the
+ * capture sheet.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, View, useWindowDimensions } from 'react-native';
+import { Keyboard, Pressable as RNPressable, View, useWindowDimensions } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { Blanket } from './Blanket';
+import { INTRO_FADE_MS, INTRO_FALL_DELAY_MS } from '../logic/app/opening';
+import { S } from '../strings';
 import { Orb } from './Orb';
 import { OrbFan } from './OrbFan';
 import { fromFractions, toFractions, type Point, type Screen } from '../logic/orb/geometry';
@@ -32,7 +35,7 @@ function readPrefs(raw: string | undefined): OrbPrefs {
   }
 }
 
-export function OrbLayer({ loading }: { loading: boolean }) {
+export function OrbLayer({ loading, onSkip }: { loading: boolean; /** A tap during the opening ends it. */ onSkip?: () => void }) {
   const store = useStore();
   const raw = useStoreState((s) => s.kv[ORB_KEY]);
   const prefs = useMemo(() => readPrefs(raw), [raw]);
@@ -67,10 +70,16 @@ export function OrbLayer({ loading }: { loading: boolean }) {
   const [sendHome, setSendHome] = useState(0);
   useEffect(() => orbDone.on(() => setCheer((n) => n + 1)), []);
 
-  // The plain ground behind the loading orb fades out once the first screen is up.
+  // The blanket behind the opening's orb fades out as the opening ends; the orb starts falling partway in.
   const cover = useSharedValue(1);
+  const [hero, setHero] = useState(loading);
+  const [blanket, setBlanket] = useState(loading);
   useEffect(() => {
-    if (!loading) cover.value = withTiming(0, { duration: calm ? CROSSFADE_MS : 320 });
+    if (loading) return;
+    cover.value = withTiming(0, { duration: calm ? CROSSFADE_MS : INTRO_FADE_MS, easing: Easing.inOut(Easing.quad) });
+    const fall = setTimeout(() => setHero(false), calm ? 0 : INTRO_FALL_DELAY_MS);
+    const gone = setTimeout(() => setBlanket(false), (calm ? CROSSFADE_MS : INTRO_FADE_MS) + 60);
+    return () => (clearTimeout(fall), clearTimeout(gone));
   }, [loading, calm, cover]);
   const coverStyle = useAnimatedStyle(() => ({ opacity: cover.value }));
 
@@ -78,10 +87,15 @@ export function OrbLayer({ loading }: { loading: boolean }) {
 
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }}>
-      <Animated.View
-        pointerEvents={loading ? 'auto' : 'none'}
-        style={[{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: p.ground }, coverStyle]}
-      />
+      {blanket ? (
+        <Animated.View
+          pointerEvents={loading ? 'auto' : 'none'}
+          style={[{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, backgroundColor: p.ground }, coverStyle]}
+        >
+          <Blanket still={calm} />
+          <RNPressable accessibilityLabel={S.a11y.skipOpening} onPress={onSkip} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
+        </Animated.View>
+      ) : null}
       {menuOpen && <OrbFan orb={center} size={prefs.size} screen={screen} finger={finger} release={release} onClose={() => (setMenuOpen(false), setFinger(null))} />}
       {!hidden && (
         <Orb
@@ -90,8 +104,10 @@ export function OrbLayer({ loading }: { loading: boolean }) {
           calm={calm}
           cheer={cheer}
           screen={screen}
-          hero={loading}
+          hero={hero}
           onPress={() => {
+            // During the opening, touching the orb skips it like a tap anywhere else (no menu over the blanket).
+            if (loading) return onSkip?.();
             haptic('light');
             setMenuOpen((o) => !o);
           }}
