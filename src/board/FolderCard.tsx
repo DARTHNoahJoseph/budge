@@ -6,8 +6,10 @@
  */
 import { memo, useRef, useState } from 'react';
 import { View } from 'react-native';
-import { useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { CROSSFADE_MS } from '../design/motion';
+import { useMotion } from '../design/useMotion';
 import { SymbolView } from 'expo-symbols';
 import Svg, { Path } from 'react-native-svg';
 import type { Folder, Space } from '../data/store';
@@ -25,6 +27,8 @@ export type CardActions = {
   onSpaces: () => void;
   onDelete: () => void;
   onMove?: (to: 'top' | 'up' | 'down') => void;
+  /** Tapped: open it (Home may refuse while a fan is up). */
+  onOpen: () => void;
   /** Held: fan its options out from this point on screen. */
   onHold: (x: number, y: number) => void;
   /** The finger that held it slides (screen point), then lets go: slide onto an option and let go to choose it. */
@@ -36,6 +40,9 @@ export type CardActions = {
 export type DragAt = { dx: number; dy: number; x: number; y: number };
 /** Hold the handle (Select), then drag: Home pins it, moves the pin, or adds it to a Space, where it's dropped. */
 export type CardDrag = { start: () => void; move: (at: DragAt) => void; end: (at: DragAt | null) => void };
+
+/** How long a finger rests on a card before its fan opens. */
+const HOLD_MS = 350;
 
 /** Washed color behind the title: the urgency color at 12% over the card surface. */
 export const FOLDER_FILL = 0.12;
@@ -130,59 +137,75 @@ function Handle({ onDrag, onMove, onPin }: { onDrag: CardDrag; onMove?: CardActi
 }
 
 /**
- * Tap opens the folder; hold fans out its options, and the same finger can slide onto one and let go (the hold is
- * a pan that starts after 350 ms, so a tap still opens and a quick swipe still scrolls). VoiceOver: Done and Pin are
- * actions, and "more" opens the fan.
+ * Tap opens the folder; hold fans out its options, and the same finger can slide onto one and let go.
+ *
+ * One gesture system owns the card's touches (founder, 2026-10-26: holding to Tuck away opened the idea). Before,
+ * a React Native Pressable opened it and a gesture-handler pan ran the hold, and whether a hold also counted as a
+ * press came down to how iOS settled the two. Now both are gesture-handler gestures, `Exclusive(hold, tap)`: the
+ * tap only counts if the hold never started (lifted before 350 ms, moved under 10 pt), so a hold can never open
+ * the idea. The press-in look (slight scale and fade) is drawn here, like ui/Pressable's. Home also refuses to
+ * open an idea while a fan is up (`actions.onOpen`). VoiceOver: activate opens; Done, Pin and "Idea options" are
+ * actions.
  */
 function Openable(props: CardProps & { label: string }) {
   const { folder, actions, label } = props;
-  const router = useRouter();
+  const { reduceMotion, spring } = useMotion();
   const box = useRef<View>(null);
-  // The touch that held the card (and opened its fan) must not also open it when it lets go: iOS doesn't always
-  // cancel the tap when the hold gesture starts. Reset as each new touch begins.
-  const held = useRef(false);
   const holdAtCentre = () =>
     box.current?.measureInWindow((x, y, w, h) => actions.onHold(x + w / 2, y + h / 2));
+  const pressed = useSharedValue(0);
+  const to = (v: number) => (reduceMotion ? withTiming(v, { duration: CROSSFADE_MS }) : withSpring(v, spring('snappy')));
+  const look = useAnimatedStyle(() => ({
+    opacity: 1 - 0.15 * pressed.value,
+    transform: [{ scale: reduceMotion ? 1 : 1 - 0.03 * pressed.value }],
+  }));
   const hold = Gesture.Pan()
-    .activateAfterLongPress(350)
+    .activateAfterLongPress(HOLD_MS)
     .runOnJS(true)
     .onStart((e) => {
-      held.current = true;
+      pressed.value = to(0);
       actions.onHold(e.absoluteX, e.absoluteY);
     })
     .onUpdate((e) => actions.onHoldMove?.(e.absoluteX, e.absoluteY))
     .onEnd(() => actions.onHoldEnd?.());
+  const tap = Gesture.Tap()
+    .maxDistance(10)
+    .runOnJS(true)
+    .onBegin(() => {
+      pressed.value = to(1);
+    })
+    .onEnd((_e, ok) => {
+      if (ok) actions.onOpen();
+    })
+    .onFinalize(() => {
+      pressed.value = to(0);
+    });
   return (
-    <GestureDetector gesture={hold}>
-      <Pressable
+    <GestureDetector gesture={Gesture.Exclusive(hold, tap)}>
+      <Animated.View
+        accessible
+        accessibilityRole="button"
         accessibilityLabel={label}
         accessibilityHint={S.a11y.openFolderHint}
         accessibilityActions={[
+          { name: 'activate' },
           { name: 'done', label: folder.completedAt === null ? S.markDone : S.notDoneYet },
           { name: 'pin', label: folder.pinned ? S.unpin : S.pin },
           { name: 'longpress', label: S.ideaFan.options },
         ]}
         onAccessibilityAction={(e) => {
           const a = e.nativeEvent.actionName;
-          if (a === 'done') actions.onDone();
+          if (a === 'activate') actions.onOpen();
+          else if (a === 'done') actions.onDone();
           else if (a === 'pin') actions.onPin();
           else holdAtCentre();
         }}
-        onPressIn={() => {
-          held.current = false;
-        }}
-        onPress={() => {
-          if (held.current) return;
-          router.push({ pathname: '/folder/[id]', params: { id: folder.id } });
-        }}
-        // A long press that ran never ends in a press (a second guard beside `held`).
-        delayLongPress={350}
-        onLongPress={() => {}}
+        style={look}
       >
         <View ref={box} collapsable={false}>
           <Body {...props} />
         </View>
-      </Pressable>
+      </Animated.View>
     </GestureDetector>
   );
 }

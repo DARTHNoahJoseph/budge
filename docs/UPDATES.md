@@ -22,6 +22,29 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-26 (fix, second try: hold opened the idea)
+
+- **Fix, properly this time: holding an idea (then Tuck away) opened the idea** (founder: "still doing the same
+  thing… make sure it's right"). The first fix (`0fce8e1`, guards on the React Native Pressable) did not cure it.
+  **Root cause:** the card listened to the same touch through two systems — a React Native `Pressable` opened the
+  idea, a gesture-handler pan ran the hold — and whether a hold also counted as a press depended on how iOS settled
+  the two. Gesture-handler is meant to cancel React Native's touch when the hold starts, but on the phone it
+  evidently didn't, and the exact reason couldn't be confirmed without a simulator; guards on the Pressable
+  depended on the same uncertain hand-off. So the fix removes the hand-off instead of guarding it.
+  **Fix:** one system owns the card. The Pressable is gone; the card is `Gesture.Exclusive(hold, tap)` (both
+  gesture-handler): the tap only counts if the hold never started (lifted before 350 ms, moved under 10 pt), so a
+  hold can't open the idea at all. Second layer: Home refuses to open any idea while a fan is up (`fanUp`, set as
+  the hold opens a fan and cleared only when the newest fan has tucked in; each fan is numbered as it starts, so an
+  older one closing can't clear it). Press-in look (scale/fade) kept; VoiceOver activate still opens.
+  Verified against gesture-handler 2.32's iOS source (pan fails if moved >10 pt before 350 ms; its failure test
+  only runs before it starts). Not testable here (no Xcode/simulator on this Mac), so the phone check below is the
+  proof. Files: `src/board/FolderCard.tsx`, `app/(tabs)/index.tsx`. What's new **0.12.5** (Settings → What's new
+  shows it: that's how to know the phone has this update).
+  - **What to check on the phone:** first, Settings → What's new says 0.12.5 (if not, close Budge fully and open
+    it again). Then (1) hold an idea, lift without moving: the fan stays, nothing opens; (2) tap Tuck away: tuck
+    mode, nothing opens; (3) hold, slide to Tuck away, let go: same; (4) a quick tap opens an idea; (5) scrolling
+    over ideas scrolls and opens nothing.
+
 ## 2026-10-26 (fix: hold opened the idea)
 
 - **Fix: holding an idea also opened it** (founder: "when I click tuck away, it opens the idea itself"). Cause: the

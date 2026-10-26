@@ -66,6 +66,8 @@ export default function Home() {
   const [fanRelease, setFanRelease] = useState(0);
   const rootAt = useRef({ x: 0, y: 0 });
   const holding = useRef(false);
+  /** A fan is up (from the moment a hold opens it until it has tucked in): no idea opens meanwhile. */
+  const fanUp = useRef(false);
   const root = useRef<View>(null);
   const insets = useSafeAreaInsets();
   const safeTop = insets.top;
@@ -312,6 +314,11 @@ export default function Home() {
       selected={picked.includes(f.id)}
       onToggle={() => toggle(f.id)}
       actions={{
+        // A ref, not `fan`: cards re-render only when what they show changes, so this closure can be old.
+        onOpen: () => {
+          if (fanUp.current) return;
+          router.push({ pathname: '/folder/[id]', params: { id: f.id } });
+        },
         onPin: () => {
           if (!f.pinned) justPinned.mark([f.id], Date.now());
           store.setPinned(f.id, !f.pinned);
@@ -348,16 +355,21 @@ export default function Home() {
   /** Hold an idea: its options fan out from the finger, kept on screen clear of the status bar and the orb. */
   const openFan = (id: string, x: number, y: number) => {
     const f = store.getState().folders[id];
-    if (!f || selecting) return;
+    const rootView = root.current;
+    if (!f || selecting || !rootView) return;
+    // Numbered now, not when measured, so an older fan tucking in meanwhile can't clear this one's guard.
+    const seq = ++fanSeq.current;
+    fanUp.current = true;
     holding.current = true;
     setFanFinger(null);
-    root.current?.measureInWindow((rx, ry, w, h) => {
+    rootView.measureInWindow((rx, ry, w, h) => {
+      if (seq !== fanSeq.current) return;
       rootAt.current = { x: rx, y: ry };
       const options = ideaFanOptions(f, parseTucked(store.getState().kv[TUCKED_KEY]).has(id));
       const area = { x: 0, y: safeTop, width: w, height: Math.max(0, h - safeTop - 110) };
       const { origin, spots } = noteFanSpots({ x: x - rx, y: y - ry }, area, options.length);
       haptic('light');
-      setFan({ id, seq: ++fanSeq.current, options, origin, spots, area });
+      setFan({ id, seq, options, origin, spots, area });
     });
   };
   const runFan = (id: string, key: string) => {
@@ -699,7 +711,11 @@ export default function Home() {
               : null
           }
           onChoose={(k) => runFan(fan.id, k)}
-          onClose={() => setFan((was) => (was?.seq === fan.seq ? null : was))}
+          onClose={() => {
+            // Only the newest fan clears the guard (a fan tucking in as another opens keeps it up).
+            if (fanSeq.current === fan.seq) fanUp.current = false;
+            setFan((was) => (was?.seq === fan.seq ? null : was));
+          }}
         />
       ) : null}
     </View>
