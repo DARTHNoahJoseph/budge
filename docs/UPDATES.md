@@ -22,6 +22,23 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-10-26 (tuck mode)
+
+- **Tuck mode** (founder: from the fan, go into a mode where tapped ideas turn a color, then a Tuck away button).
+  Hold an idea → **Tuck away** no longer tucks at once: it enters tuck mode with that idea marked. Tap other ideas to
+  mark or unmark them (or hold and drag to sweep, as in Select); the bar at the bottom reads "2 to tuck away" with
+  **Cancel** and a filled **Tuck away** button; the top-right button reads Cancel. One Undo for the lot
+  ("Tucked away 2 · Undo"). Bring back on a tucked idea is still immediate.
+  - Marked cards (tuck mode and Select) now **fill with the accent** (22% over the card), not just an outline and
+    check, so what you've tapped is plain at a glance.
+  - Select's bar gained **Tuck** (Tuck · Pin · Spaces · Delete); its buttons sit a little tighter so all fit on a
+    390 pt phone.
+  - Files: `app/(tabs)/index.tsx`, `src/board/FolderCard.tsx`, `src/strings.ts`. What's new 0.12.4. 693 tests, `tsc`,
+    iOS export pass.
+  - **What to check on the phone:** (1) hold an idea → Tuck away: it fills with color, the bar says "1 to tuck
+    away"; (2) tap two more: they fill; tap one again: it clears; (3) Tuck away: all leave Home, Undo brings all
+    back; (4) Cancel (bar or top right): nothing tucked; (5) Select's bar fits on one line with Tuck in it.
+
 ## 2026-10-26 (Tucked away)
 
 - **Tucked away** (founder: a hidden place, separate from Spaces, for constants like work that don't need to sit on

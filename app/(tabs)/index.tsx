@@ -3,7 +3,7 @@
  * by the Space chosen in the bar. Pull down to search. Select to act on several.
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { AccessibilityInfo, ActionSheetIOS, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PULL_TO_SEARCH, pullDistance } from '../../src/logic/board/pull';
@@ -54,6 +54,8 @@ export default function Home() {
   const [selecting, setSelecting] = useState(false);
   const [showDone, setShowDone] = useState(false);
   const [showTucked, setShowTucked] = useState(false);
+  /** Tuck mode: Select, entered from an idea's fan (Tuck away) with that idea marked; the bar only tucks away. */
+  const [tuckMode, setTuckMode] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const armed = useRef(false);
   /** The idea whose options are fanned out (hold an idea), and where; one at a time. */
@@ -130,7 +132,15 @@ export default function Home() {
   const toggle = (id: string) => setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   const endSelect = () => {
     setSelecting(false);
+    setTuckMode(false);
     setPicked([]);
+  };
+  const tuckPicked = () => {
+    if (store.setTucked(picked, true)) {
+      haptic('light');
+      undoToast(store, S.ideaFan.tuckedN(picked.length));
+    }
+    endSelect();
   };
 
   function chooseSpace(onPick: (id: string) => void) {
@@ -355,10 +365,17 @@ export default function Home() {
     if (!f) return;
     switch (key) {
       case 'tuck':
+        // Tuck mode: this idea is marked; tap others to mark them too, then Tuck away in the bar.
+        haptic('light');
+        setPicked([id]);
+        setTuckMode(true);
+        setSelecting(true);
+        AccessibilityInfo.announceForAccessibility(S.ideaFan.tuckModeHint);
+        return;
       case 'untuck':
-        if (store.setTucked([id], key === 'tuck')) {
+        if (store.setTucked([id], false)) {
           haptic('light');
-          undoToast(store, key === 'tuck' ? S.ideaFan.tuckedToast : S.ideaFan.broughtBackToast);
+          undoToast(store, S.ideaFan.broughtBackToast);
         }
         return;
       case 'open':
@@ -428,8 +445,8 @@ export default function Home() {
               </Pressable>
             ) : null}
             {empty ? null : (
-              <Pressable accessibilityLabel={selecting ? S.done : S.select} haptic="light" onPress={() => (selecting ? endSelect() : setSelecting(true))}>
-                <Text variant="headline" color="accentBright">{selecting ? S.done : S.select}</Text>
+              <Pressable accessibilityLabel={tuckMode ? S.cancel : selecting ? S.done : S.select} haptic="light" onPress={() => (selecting ? endSelect() : setSelecting(true))}>
+                <Text variant="headline" color="accentBright">{tuckMode ? S.cancel : selecting ? S.done : S.select}</Text>
               </Pressable>
             )}
           </View>
@@ -599,8 +616,26 @@ export default function Home() {
             borderWidth: 0.5, borderColor: p.line,
           }}
         >
-          <Text variant="subhead" color="inkSoft">{S.selected(picked.length)}</Text>
+          <Text variant="subhead" color="inkSoft" numberOfLines={1} style={{ flexShrink: 1 }}>{tuckMode ? S.ideaFan.toTuck(picked.length) : S.selected(picked.length)}</Text>
+          {tuckMode ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Pressable accessibilityLabel={S.cancel} onPress={endSelect} style={{ paddingHorizontal: SPACE.m }}>
+              <Text variant="headline" color="inkSoft">{S.cancel}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel={S.ideaFan.tuckAway}
+              disabled={!picked.length}
+              onPress={tuckPicked}
+              style={{ marginVertical: SPACE.s, paddingHorizontal: SPACE.m, paddingVertical: SPACE.s, borderRadius: RADIUS.m, backgroundColor: picked.length ? p.accent : p.surfaceSunken }}
+            >
+              <Text variant="headline" color={picked.length ? 'onAccent' : 'inkFaint'}>{S.ideaFan.tuckAway}</Text>
+            </Pressable>
+          </View>
+          ) : (
           <View style={{ flexDirection: 'row' }}>
+            <Pressable accessibilityLabel={S.ideaFan.tuckAway} disabled={!picked.length} onPress={tuckPicked} style={{ paddingHorizontal: SPACE.s }}>
+              <Text variant="headline" color="accentBright">{S.ideaFan.tuck}</Text>
+            </Pressable>
             <Pressable
               accessibilityLabel={S.pin}
               disabled={!picked.length}
@@ -612,7 +647,7 @@ export default function Home() {
                 }
                 endSelect();
               }}
-              style={{ paddingHorizontal: SPACE.m }}
+              style={{ paddingHorizontal: SPACE.s }}
             >
               <Text variant="headline" color="accentBright">{S.pin}</Text>
             </Pressable>
@@ -628,7 +663,7 @@ export default function Home() {
                   endSelect();
                 })
               }
-              style={{ paddingHorizontal: SPACE.m }}
+              style={{ paddingHorizontal: SPACE.s }}
             >
               <Text variant="headline" color="accentBright">{S.spacesTitle}</Text>
             </Pressable>
@@ -639,11 +674,12 @@ export default function Home() {
                 if (store.deleteFolders(picked)) undoToast(store, S.deletedFolders(picked.length));
                 endSelect();
               }}
-              style={{ paddingHorizontal: SPACE.m }}
+              style={{ paddingHorizontal: SPACE.s }}
             >
               <Text variant="headline" color="stop">{S.delete}</Text>
             </Pressable>
           </View>
+          )}
         </View>
       ) : null}
       {fan ? (

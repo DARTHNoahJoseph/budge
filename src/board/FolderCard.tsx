@@ -46,7 +46,8 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected }: {
   const { p } = useTheme();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const edge = colorForGravity(folder.gravity) ?? p.inkFaint;
-  const fill = mixHex(p.surface, edge, FOLDER_FILL);
+  // Marked in Select (or tuck mode): the card fills with the accent, so what you've tapped is plain at a glance.
+  const fill = selected ? mixHex(p.surface, p.accentBright, 0.22) : mixHex(p.surface, edge, FOLDER_FILL);
   // The latest note's line; with no notes the schedule stands in, else "No notes yet". The when row only repeats under a note.
   const line = firstLine ?? when ?? S.noNotesYet;
   const showWhen = !!firstLine && !!when;
