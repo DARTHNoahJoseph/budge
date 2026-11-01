@@ -1,7 +1,8 @@
 const coldStart = performance.now();
 
 import { useEffect, useRef, useState } from 'react';
-import { Stack, usePathname, useRouter } from 'expo-router';
+import { Stack, usePathname, useRouter, type ErrorBoundaryProps } from 'expo-router';
+import { Alert, Pressable, ScrollView, Share, Text, View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -25,6 +26,37 @@ import { useStore } from '../src/data/StoreProvider';
 import { LOCK_KEY, LockGate } from '../src/lock/LockGate';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+/** Why the app last went down (a JavaScript error), kept for the next launch. */
+const CRASH_KEY = 'crash.last';
+/** 'starting' until a launch has run this long without going down, then 'ok'. */
+const LAUNCH_KEY = 'launch.state';
+const STEADY_MS = 15_000;
+
+/**
+ * Anything that breaks while drawing: the error on screen (selectable, to send), and Try again — never a silent quit.
+ * Plain React Native only, so it can't fail the way the app just did.
+ */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  const text = `${error.message}\n\n${(error.stack ?? '').slice(0, 1500)}`;
+  return (
+    <View style={{ flex: 1, backgroundColor: '#0B1614', paddingTop: 80, paddingHorizontal: 20, gap: 16 }}>
+      <Text style={{ color: '#EAEFEC', fontSize: 24, fontWeight: '700' }}>Budge hit a problem</Text>
+      <Text style={{ color: '#A9BDB6', fontSize: 15 }}>Nothing you saved is lost. Send this to get it fixed, then try again.</Text>
+      <ScrollView style={{ maxHeight: 360, backgroundColor: '#0F1E1A', borderRadius: 12, padding: 12 }}>
+        <Text selectable style={{ color: '#EAEFEC', fontSize: 12, fontFamily: 'Menlo' }}>{text}</Text>
+      </ScrollView>
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <Pressable accessibilityRole="button" onPress={() => void Share.share({ message: `Budge ${APP_VERSION}\n${text}` }).catch(() => {})} style={{ backgroundColor: '#1E8F76', borderRadius: 14, paddingHorizontal: 18, paddingVertical: 12 }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 17, fontWeight: '600' }}>Send</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={retry} style={{ borderRadius: 14, paddingHorizontal: 18, paddingVertical: 12, borderWidth: 1, borderColor: '#2A3C37' }}>
+          <Text style={{ color: '#EAEFEC', fontSize: 17, fontWeight: '600' }}>Try again</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
 
 function Shell() {
   const { p, name } = useTheme();
@@ -60,6 +92,33 @@ function Shell() {
   }, [drawn, calm]);
   const introDone = drawn && (timeUp || skipped);
 
+  // When Budge goes down, keep why (founder, 2026-11-01: the app quit on open and nothing said why): a JavaScript
+  // error that would close the app is written down first, and shown on the next launch to send on.
+  useEffect(() => {
+    const EU = (globalThis as { ErrorUtils?: { getGlobalHandler: () => (e: unknown, fatal?: boolean) => void; setGlobalHandler: (h: (e: unknown, fatal?: boolean) => void) => void } }).ErrorUtils;
+    if (!EU) return;
+    const before = EU.getGlobalHandler();
+    EU.setGlobalHandler((e, fatal) => {
+      try {
+        const err = e as { message?: string; stack?: string };
+        store.setKv(CRASH_KEY, JSON.stringify({ message: String(err?.message ?? e), stack: String(err?.stack ?? '').slice(0, 1500), fatal: !!fatal, at: Date.now() }));
+      } catch {
+        // Writing it down must never be what fails.
+      }
+      before(e, fatal);
+    });
+    return () => EU.setGlobalHandler(before);
+  }, [store]);
+
+  // A launch that didn't get through its first seconds last time (it crashed): this time, don't reopen the folder
+  // that was open — it may be what took the app down — and open on Home.
+  const crashedLast = useRef(store.getState().kv[LAUNCH_KEY] === 'starting');
+  useEffect(() => {
+    store.setKv(LAUNCH_KEY, 'starting');
+    const ok = setTimeout(() => store.setKv(LAUNCH_KEY, 'ok'), STEADY_MS);
+    return () => clearTimeout(ok);
+  }, [store]);
+
   // Reopen where you left it: the last tab, then the folder that was open.
   const [restored, setRestored] = useState(false);
   useEffect(() => {
@@ -67,7 +126,7 @@ function Shell() {
     setRestored(true);
     // The tab comes back at once, under the opening's blanket, so nothing moves once it lifts.
     const t = restoreTarget(store.getState().kv, (id) => !!store.getState().folders[id]);
-    if (t.tab !== '/') router.navigate(t.tab);
+    if (t.tab !== '/' && !crashedLast.current) router.navigate(t.tab);
   }, [drawn, restored, locked, store, router]);
   // What opens over the page waits for the opening to end: onboarding, the folder that was open, the update note.
   // A ref, not state: setting it must not re-run this effect (its cleanup would cancel the update note).
@@ -93,6 +152,27 @@ function Shell() {
         INTRO_FALL_DELAY_MS + INTRO_FALL_MS + 300,
       );
     }
+    // Why it went down last time, if it was a JavaScript error: shown once, to send on.
+    const crash = s.kv[CRASH_KEY];
+    if (crash) {
+      store.setKv(CRASH_KEY, '');
+      let report = crash;
+      try {
+        const c = JSON.parse(crash) as { message: string; stack: string };
+        report = `${c.message}\n\n${c.stack}`;
+      } catch {
+        // Shown as it was saved.
+      }
+      setTimeout(() => {
+        Alert.alert(S.crash.title, report.slice(0, 700), [
+          { text: S.crash.send, onPress: () => void Share.share({ message: `Budge ${APP_VERSION}\n${report}` }).catch(() => {}) },
+          { text: S.crash.ok, style: 'cancel' },
+        ]);
+      }, INTRO_FALL_DELAY_MS + INTRO_FALL_MS + 300);
+    } else if (crashedLast.current) {
+      setTimeout(() => toast(S.crash.openedHome), INTRO_FALL_DELAY_MS + INTRO_FALL_MS + 300);
+    }
+    if (crashedLast.current) return;
     const t = restoreTarget(s.kv, (id) => !!s.folders[id]);
     if (t.folder) router.push({ pathname: '/folder/[id]', params: { id: t.folder } });
   }, [introDone, restored, locked, store, router]);

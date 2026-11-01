@@ -22,6 +22,21 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-11-01 (still crashing on open: safety net, error capture)
+
+- **Still crashing after 0.12.12** (founder: "when I tap it, the app will load up, and as soon as it loads up fully
+  … it just quits"). Without a crash log, 0.12.13 removes the last new risk and adds a way to see the next one:
+  - **Home's outline worklet is back to exactly 0.12.10's** (byte-for-byte; 0.12.11 had restructured it — default
+    shape object, a worklet calling another). The card's bigger shape and the lip are now plain JS-only functions
+    (`shapedFolderPath`, `folderTabPath`); a test pins the button shape to draw exactly `folderPath`.
+  - **Crash-loop breaker:** a launch that didn't run 15 s last time (kv `launch.state` still `starting`) doesn't
+    reopen the last open folder or tab — it opens on Home and says so.
+  - **Errors are kept and shown:** a JavaScript error that would close the app is written to kv `crash.last` first
+    and shown on the next launch (with Send, via the share sheet); a drawing error shows a "Budge hit a problem"
+    screen with the error (selectable), Send and Try again, instead of quitting (`ErrorBoundary` in `app/_layout.tsx`).
+    A native crash can't be caught this way: then the phone's own crash report is needed.
+  - 711 tests, `tsc`, iOS export pass.
+
 ## 2026-11-01 (fix: 0.12.11 didn't open)
 
 - **0.12.11 stopped the app opening** (founder: "the application is not opening"). First, the last good update

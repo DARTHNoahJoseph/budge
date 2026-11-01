@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CARD_SHAPE, folderPath, folderTabPath } from './shape';
+import { BUTTON_SHAPE, CARD_SHAPE, folderPath, folderTabPath, shapedFolderPath } from './shape';
 
 const SIZES: [number, number][] = [[40, 30], [390, 80], [2000, 400]];
 
@@ -36,7 +36,7 @@ test('folderPath: the tab is 36% of the width, at most 150, and its top is 10 ab
 });
 
 test('folderPath with the card\'s shape: a taller tab, still inside the box', () => {
-  const d = folderPath(390, 600, 2, CARD_SHAPE);
+  const d = shapedFolderPath(390, 600, 2, CARD_SHAPE);
   assert.ok(d.startsWith('M') && d.endsWith('Z'));
   assert.ok(d.includes(` ${1 + CARD_SHAPE.tab}`), 'the body starts a tab-height down');
 });
@@ -47,4 +47,8 @@ test('folderTabPath is the tab alone: from the body\'s top up to the tip and bac
   assert.ok(d.endsWith('Z'));
   const ys = [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((m) => Number(m[2]));
   assert.ok(Math.max(...ys) <= 10.9 && Math.min(...ys) >= 0.9);
+});
+
+test('shapedFolderPath with the button\'s proportions draws exactly folderPath', () => {
+  for (const [w, h] of SIZES) assert.equal(shapedFolderPath(w, h, 1.8, BUTTON_SHAPE), folderPath(w, h, 1.8));
 });

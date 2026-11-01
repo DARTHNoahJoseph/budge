@@ -5,7 +5,7 @@
  * shadow at its foot that lights up toward its tip (founder, 2026-11-01).
  */
 import Svg, { Defs, G, LinearGradient, Path, Stop } from 'react-native-svg';
-import { folderPath, folderTabPath, type FolderShape } from '../logic/folder/shape';
+import { folderTabPath, shapedFolderPath, type FolderShape } from '../logic/folder/shape';
 
 /** The glow's strokes, outermost first: width and opacity. */
 const GLOW: readonly [number, number][] = [[16, 0.06], [10, 0.12], [5, 0.26]];
@@ -27,7 +27,7 @@ export function FolderOutline({ id, width, height, shape, stroke, fill, color, l
 }) {
   if (width <= 0 || height <= 0) return null;
   const sw = 2;
-  const d = folderPath(width, height, sw, shape);
+  const d = shapedFolderPath(width, height, sw, shape);
   const lip = folderTabPath(width, sw, shape);
   return (
     <Svg width={width + PAD * 2} height={height + PAD * 2} style={{ position: 'absolute', left: -PAD, top: -PAD }} pointerEvents="none">

@@ -219,6 +219,12 @@ export const S = {
   markDone: 'Mark done',
   /** The fan on an idea on Home (hold it). */
   orderInUrgency: 'Your own order is kept in Urgency order — switch to it with the filter button',
+  crash: {
+    title: 'Budge closed last time',
+    send: 'Send',
+    ok: 'OK',
+    openedHome: 'Budge closed unexpectedly last time, so it opened on Home',
+  },
   gotIt: (what: string) => `Got it: ${what}`,
   updatedTo: (v: string) => `Budge updated to ${v}`,
   whatsNewAction: "What's new",
