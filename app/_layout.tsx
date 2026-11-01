@@ -117,10 +117,10 @@ function Shell() {
       <StatusBar style={name === 'light' ? 'dark' : 'light'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: p.ground } }}>
         <Stack.Screen name="(tabs)" />
+        {/* A new idea is the folder card itself (app/capture.tsx), drawn the same way. */}
         <Stack.Screen
           name="capture"
-          // The full logger opens tall (the keyboard takes the bottom); drag up for all of it.
-          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.85, 1], sheetGrabberVisible: true, sheetCornerRadius: 22 }}
+          options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: 'transparent' } }}
         />
         <Stack.Screen name="settings" options={{ presentation: 'pageSheet' }} />
         <Stack.Screen name="search" options={{ presentation: 'pageSheet' }} />

@@ -22,6 +22,29 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-11-01 (a new idea is the folder card)
+
+- **Capture keeps the brand: a new idea opens as the folder card itself** (founder: "have like a folder just pop
+  up… the name at the top, the fan button top right, the four buttons on the left side… maintain brand integrity").
+  Holding the orb (or + Idea, a Space chip the orb is dropped on, an empty calendar slot, a shared thought) now makes
+  the idea at once and opens it in the same card every idea uses — outline, title, the Habit / Task fan button, and
+  the Urgency · Spaces · Schedule · Notes rail. The separate sheet from earlier today is gone.
+  - The card's screen became a component (`src/folder/FolderCardView.tsx`; `app/folder/[id].tsx` is now a thin
+    route). With `fresh` (Capture): the title asks "What's on your mind?"; finishing the title reads "tomorrow 5pm"
+    and "@Gym" out of the words into the idea's time and Spaces ("Got it: tomorrow 5:00 PM · Gym"), as Capture
+    always did (a time it already has stays); templates show while it's empty (tap one: that template's idea
+    replaces the blank one).
+  - Closed untouched it leaves no trace — the folder card's blank rule, now ignoring the Space and time a fresh idea
+    arrived with, so an empty capture from inside a Space or a calendar slot still goes.
+  - `app/capture.tsx` makes the idea (with its Space, calendar time, or shared thought) and shows the card; its route
+    is presented like the folder card (transparent modal).
+- What's new **0.12.10**. 708 tests, `tsc`, iOS export pass.
+  - **What to check on the phone:** (1) hold the orb: a folder card rises — title focused, Habit/Task at top right,
+    the four tabs down the left; (2) type "call mom tomorrow 5pm @Home", tap Done: a "Got it" note, Schedule and
+    Spaces filled, the words gone from the title; (3) set urgency and a note in the tabs, close: it's on Home;
+    (4) hold the orb and close without typing: nothing left behind (also from inside a Space, and from a calendar
+    slot); (5) with nothing typed, tap a template: that idea opens instead.
+
 ## 2026-11-01 (Capture is the full idea logger)
 
 - **Hold the orb → the full menu** (founder: "not only put in the title, but the urgency, the scheduling, if it needs

@@ -17,19 +17,6 @@ export const S = {
   calendarEmptyBody: 'Day, week and month arrive in Phase 3.',
   captureTitle: 'Catch a thought',
   capturePlaceholder: "What's on your mind?",
-  /** Capture's full sheet (hold the orb). */
-  capture: {
-    urgency: 'Urgency',
-    when: 'When',
-    today: 'Today',
-    tomorrow: 'Tomorrow',
-    pickTime: 'Pick a time',
-    clearWhen: 'Clear',
-    fromTitle: 'from what you wrote',
-    kind: 'Habit or task',
-    notes: 'Notes',
-    notesPlaceholder: 'One note per line',
-  },
   save: 'Save',
   settingsTitle: 'Settings',
   themeTitle: 'Look',
@@ -232,6 +219,7 @@ export const S = {
   markDone: 'Mark done',
   /** The fan on an idea on Home (hold it). */
   orderInUrgency: 'Your own order is kept in Urgency order — switch to it with the filter button',
+  gotIt: (what: string) => `Got it: ${what}`,
   updatedTo: (v: string) => `Budge updated to ${v}`,
   whatsNewAction: "What's new",
   ideaFan: { open: 'Open', tuck: 'Tuck', tuckN: (n: number) => (n > 1 ? `Tuck ${n}` : 'Tuck'), tuckAway: 'Tuck away', tuckedN: (n: number) => (n === 1 ? 'Tucked away' : `Tucked away ${n}`), tuckModeHint: 'Tap other ideas to tuck them away too, then Tuck', bringBack: 'Bring back', tuckedAway: 'Tucked away', tuckedToast: 'Tucked away', broughtBackToast: 'Back on Home', done: 'Done', undone: 'Not done', urgency: 'Urgency', clearUrgency: 'Clear', options: 'Idea options', urgencyOptions: 'Urgency options', urgencySet: (name: string) => `Urgency: ${name}`, urgencyCleared: 'Urgency cleared' },
