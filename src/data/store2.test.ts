@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openNodeSql } from './sqlNode';
+import { CHARACTER } from '../design/palette';
 import { createStore } from './store';
 import { LATEST, MIGRATIONS, userVersion } from './schema';
 import type { Sql } from './sql';
@@ -152,6 +153,35 @@ test('captureFolder makes the folder, its spaces and schedule in one undo entry 
   assert.equal(s.undo(), 'Caught a thought');
   assert.equal(s.getState().folders[f.id], undefined);
   assert.equal(Object.values(s.getState().schedules).length, 0);
+});
+
+test('captureFolder with everything from the full sheet: urgency, habit or task, notes, Spaces — one Undo, both drafts cleared', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const sp = s.createSpace('Work', '#1FA6C9')!;
+  s.setDraft('capture', 'Quarterly plan');
+  s.setDraft('capture.notes', 'goals\n\n  budget  ');
+  const f = s.captureFolder({
+    title: 'Quarterly plan', spaceIds: [sp.id, sp.id, 'gone'], schedule: null, clearDraft: ['capture', 'capture.notes'],
+    gravity: 4, kind: 'task', notes: ['goals', '', '  budget  '],
+  })!;
+  const st = s.getState();
+  assert.equal(st.folders[f.id].gravity, 4);
+  assert.equal(st.folders[f.id].color, CHARACTER.hudge);
+  assert.equal(st.folders[f.id].kind, 'task');
+  assert.deepEqual(st.folderSpaces[f.id], [sp.id], 'once, and never a Space that is gone');
+  assert.deepEqual(Object.values(st.blocks).filter((b) => b.folderId === f.id).sort((a, b) => a.position - b.position).map((b) => b.body), ['goals', 'budget']);
+  assert.equal(st.drafts['capture'], undefined);
+  assert.equal(st.drafts['capture.notes'], undefined);
+  assert.equal(s.undo(), 'Caught a thought');
+  assert.equal(s.getState().folders[f.id], undefined);
+  assert.equal(Object.values(s.getState().blocks).filter((b) => b.folderId === f.id).length, 0);
+});
+
+test('captureFolder leaves out an urgency or kind it does not know', () => {
+  const s = createStore(openNodeSql(':memory:'));
+  const f = s.captureFolder({ title: 'x', spaceIds: [], schedule: null, gravity: 9, kind: 'chore' as never })!;
+  assert.equal(s.getState().folders[f.id].gravity, null);
+  assert.equal(s.getState().folders[f.id].kind, null);
 });
 
 test('a Phase 1 database migrates to the latest with everything intact', () => {

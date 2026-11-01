@@ -119,7 +119,8 @@ function Shell() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen
           name="capture"
-          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 1], sheetGrabberVisible: true, sheetCornerRadius: 22 }}
+          // The full logger opens tall (the keyboard takes the bottom); drag up for all of it.
+          options={{ presentation: 'formSheet', sheetAllowedDetents: [0.85, 1], sheetGrabberVisible: true, sheetCornerRadius: 22 }}
         />
         <Stack.Screen name="settings" options={{ presentation: 'pageSheet' }} />
         <Stack.Screen name="search" options={{ presentation: 'pageSheet' }} />

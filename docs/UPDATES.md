@@ -22,6 +22,30 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-11-01 (Capture is the full idea logger)
+
+- **Hold the orb → the full menu** (founder: "not only put in the title, but the urgency, the scheduling, if it needs
+  to go into a space, notes… the full menu… sturdy"). Capture (`app/capture.tsx`) now has, under the title:
+  **Urgency** (Nudge … Judge chips, tap again to clear), **When** (what Budge understood from the title, or Today /
+  Tomorrow / Pick a time with iOS's date-and-time picker, and Clear; a time picked here wins until a different date
+  is typed in the title), **Spaces** (tap to add or take off; "@Gym" in the title counts and is taken out of the
+  words), **Habit or task**, and **Notes** (one per line). Templates still show while nothing is typed. The sheet
+  opens taller (0.85) and scrolls clear of the keyboard. The title, notes and the sheet's choices are all drafts, so
+  nothing is lost if the sheet is swiped away; Save makes everything in **one step, one Undo**, clearing the drafts
+  in the same write.
+  - Store: `captureFolder` takes `gravity`, `kind`, `notes` and several draft keys; Spaces that are gone, an
+    unknown urgency or kind are left out (+ tests in `store2.test.ts`). The date/time picker moved out of
+    `NoteRow.tsx` into `src/folder/SchedulePicker.tsx` (shared with notes). "@Space" stripping is
+    `src/logic/capture/mentions.ts` (+ test).
+  - Reviewed (code review, high): fixed the keyboard covering Notes, a picked time silently overriding a newly typed
+    date, and the sheet's choices not being kept as drafts. Known, not fixed: Undo of "Caught a thought" doesn't
+    bring the typed words back into Capture (it never did; now it's notes too).
+- What's new **0.12.9**. 708 tests, `tsc`, iOS export pass.
+  - **What to check on the phone:** (1) hold the orb: the tall sheet, keyboard on the title; (2) type "call mom
+    tomorrow 5pm @Home": When shows it "from what you wrote", Home is lit under Spaces; (3) pick Judge, Task, add two
+    notes, Save: open the idea — all there; Undo removes it in one go; (4) Pick a time: iOS's picker, Set; then
+    type a different date: the typed one takes over; (5) swipe the sheet away midway and reopen: everything's kept.
+
 ## 2026-10-26 (your own order; Ideas header; Spaces as planets)
 
 - **Your own order within an urgency** (founder: dragging ≡ in tuck mode "just went back to where it was"; move

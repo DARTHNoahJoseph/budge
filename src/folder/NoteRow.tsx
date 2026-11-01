@@ -16,7 +16,6 @@
  */
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, TextInput, View, type LayoutChangeEvent } from 'react-native';
-import { requireOptionalNativeModule } from 'expo';
 import { SymbolView } from 'expo-symbols';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -25,12 +24,11 @@ import { haptic } from '../design/haptics';
 import { CROSSFADE_MS, SPRINGS } from '../design/motion';
 import { mixHex } from '../design/tint';
 import { FONTS } from '../design/type';
-import { RADIUS } from '../design/space';
 import { useReduceMotion } from '../design/useMotion';
 import { scheduleLabel } from '../logic/folder/notesView';
-import { localDateKey } from '../logic/services/time';
 import { Pressable, Text, useTheme } from '../ui';
 import { useCard } from './Card';
+import { SchedulePicker } from './SchedulePicker';
 import { S } from '../strings';
 
 /** How long a still hold takes. */
@@ -38,7 +36,8 @@ const HOLD_MS = 400;
 /** After the hold, this far up or down and a pinned note lifts. */
 const LIFT_AT = 6;
 
-export type NoteWhen = { date: string; startMinute: number | null };
+export type { NoteWhen } from './SchedulePicker';
+import type { NoteWhen } from './SchedulePicker';
 
 type Props = {
   block: Block;
@@ -299,92 +298,6 @@ export function NoteRow(props: Props) {
         />
       ) : null}
     </Animated.View>
-  );
-}
-
-/** Expo UI (SwiftUI) is in the app's build; loaded only when it's there, so nothing breaks without it. */
-type ExpoUI = typeof import('@expo/ui/swift-ui') & typeof import('@expo/ui/swift-ui/modifiers');
-let expoUI: ExpoUI | null | undefined;
-function loadExpoUI(): ExpoUI | null {
-  if (expoUI === undefined) {
-    try {
-      expoUI = requireOptionalNativeModule('ExpoUI')
-        ? ({ ...require('@expo/ui/swift-ui'), ...require('@expo/ui/swift-ui/modifiers') } as ExpoUI)
-        : null;
-    } catch {
-      expoUI = null;
-    }
-  }
-  return expoUI;
-}
-
-const dateKey = (d: Date) => localDateKey(0, d);
-
-/** The inline picker: iOS's date and time picker, All day, Set, Clear (when scheduled), Cancel. */
-function SchedulePicker({ scheduled, onSet, onClear, onCancel }: {
-  scheduled: NoteWhen | null;
-  onSet: (w: NoteWhen) => void;
-  onClear: () => void;
-  onCancel: () => void;
-}) {
-  const { p, name } = useTheme();
-  const ui = loadExpoUI();
-  const [value, setValue] = useState(() => {
-    if (scheduled) {
-      const [y, m, d] = scheduled.date.split('-').map(Number);
-      const minute = scheduled.startMinute ?? 600;
-      return new Date(y, m - 1, d, Math.floor(minute / 60), minute % 60);
-    }
-    // Tomorrow at 10:00.
-    const t = new Date();
-    return new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1, 10, 0);
-  });
-  const [allDay, setAllDay] = useState(scheduled !== null && scheduled.startMinute === null);
-
-  const button = (label: string, onPress: () => void, kind: 'main' | 'ghost') => (
-    <Pressable
-      accessibilityLabel={label}
-      haptic={kind === 'main' ? 'light' : undefined}
-      onPress={onPress}
-      style={{ paddingHorizontal: 12, borderRadius: RADIUS.s, backgroundColor: kind === 'main' ? p.accent : 'transparent' }}
-    >
-      <Text variant="subhead" style={{ fontFamily: FONTS.uiMedium, color: kind === 'main' ? p.onAccent : p.inkSoft }}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-
-  return (
-    <View style={{ paddingHorizontal: 13, paddingBottom: 10, gap: 6 }}>
-      {ui ? (
-        <ui.Host matchContents colorScheme={name === 'light' ? 'light' : 'dark'} style={{ alignSelf: 'flex-start' }}>
-          <ui.DatePicker
-            title={S.card.note.when}
-            selection={value}
-            displayedComponents={allDay ? ['date'] : ['date', 'hourAndMinute']}
-            onDateChange={setValue}
-            modifiers={[ui.labelsHidden(), ui.tint(p.accentBright)]}
-          />
-        </ui.Host>
-      ) : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityLabel={S.card.note.allDay}
-          accessibilityState={{ checked: allDay }}
-          haptic="select"
-          onPress={() => setAllDay((v) => !v)}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: RADIUS.s, backgroundColor: p.surface }}
-        >
-          <SymbolView name={allDay ? 'checkmark.square.fill' : 'square'} size={15} tintColor={allDay ? p.accentBright : p.inkSoft} />
-          <Text variant="footnote" color={allDay ? 'accentBright' : 'inkSoft'}>{S.card.note.allDay}</Text>
-        </Pressable>
-        <View style={{ flex: 1 }} />
-        {scheduled ? button(S.card.note.clear, onClear, 'ghost') : null}
-        {button(S.card.note.cancelSchedule, onCancel, 'ghost')}
-        {ui ? button(S.card.note.set, () => onSet({ date: dateKey(value), startMinute: allDay ? null : value.getHours() * 60 + value.getMinutes() }), 'main') : null}
-      </View>
-    </View>
   );
 }
 

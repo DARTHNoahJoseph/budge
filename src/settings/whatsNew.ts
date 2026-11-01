@@ -1,8 +1,9 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.8';
+export const APP_VERSION = '0.12.9';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'Hold the orb for the full idea logger: title, urgency, when (Today, Tomorrow or pick a time), Spaces, habit or task, and notes, all saved in one go.',
     'Put ideas in your own order: in tuck mode or Select, drag ≡ to move an idea anywhere within its urgency. A line shows where it lands.',
     'Home is now Ideas, centered at the top. Spaces are little planets under a few stars, and the one you\u2019re in has a moon.',
     'A new opening: the orb on a teal blanket rippling in the wind, then it falls into place. Tap to skip it.',

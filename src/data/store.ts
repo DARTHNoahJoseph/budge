@@ -138,7 +138,15 @@ export interface Store {
   createFolder(input?: { title?: string; color?: string | null; clearDraft?: string }): Folder | null;
   /** A folder made with its lines already in it (a template, a Reminders list): one undo entry. Null if it would be blank. */
   createFolderWith(input: { title: string; symbol?: string | null; color?: string | null; spaceIds?: string[]; lines: { kind: BlockKind; body: string; checked?: boolean }[] }, label: string): Folder | null;
-  captureFolder(input: { title: string; spaceIds: string[]; schedule: ScheduleInput | null; clearDraft?: string }): Folder | null;
+  /**
+   * Capture's Save: the idea with everything chosen on the sheet — its Spaces, schedule, urgency (gravity 1–5), habit
+   * or task, and notes (one per non-empty line) — in one undo entry, clearing the sheet's drafts in the same write.
+   * Spaces that no longer exist and anything out of range are left out. Null if it didn't hold.
+   */
+  captureFolder(input: {
+    title: string; spaceIds: string[]; schedule: ScheduleInput | null; clearDraft?: string | string[];
+    gravity?: number | null; kind?: FolderKind; notes?: string[];
+  }): Folder | null;
   updateFolder(id: string, patch: FolderPatch): void;
   deleteFolder(id: string): boolean;
   /** Done (off the board, into Completed) or back. False when nothing changed. */
@@ -774,17 +782,21 @@ export function createStore(
       return ok ? f : null;
     },
 
-    captureFolder({ title, spaceIds, schedule, clearDraft }) {
+    captureFolder({ title, spaceIds, schedule, clearDraft, gravity = null, kind = null, notes = [] }) {
       const t = now();
-      const f = newFolder(t, title);
+      const color = colorForGravity(gravity);
+      const f: Folder = { ...newFolder(t, title, { color }), kind: kind === 'habit' || kind === 'task' ? kind : null };
+      const lines = notes.map((n) => n.trim()).filter(Boolean);
+      const drafts = clearDraft === undefined ? [] : typeof clearDraft === 'string' ? [clearDraft] : clearDraft;
       const ok = store.mutate(
         'Caught a thought',
         (tx) => {
           tx.put('folders', folderRow(f));
-          for (const sid of spaceIds) tx.put('folder_spaces', { folder_id: f.id, space_id: sid });
+          for (const sid of new Set(spaceIds)) if (state.spaces[sid]) tx.put('folder_spaces', { folder_id: f.id, space_id: sid });
           if (schedule) tx.put('schedules', scheduleRow({ travelMinutes: null, travelSource: null, ...schedule, id: newId(t), folderId: f.id, blockId: null }));
+          lines.forEach((body, i) => tx.put('blocks', blockRow(newBlock(t, f.id, 'text', body, (i + 1) * 1024, false))));
         },
-        clearDraft === undefined ? {} : clearing(clearDraft),
+        drafts.length ? clearing(...drafts) : {},
       );
       return ok ? f : null;
     },
@@ -1377,13 +1389,15 @@ export function createStore(
 
 
   /** Clears a draft in the same write as a mutation. */
-  function clearing(draft: string) {
+  function clearing(...keys: string[]) {
     return {
-      also: () => db.run('delete from drafts where key = ?', [draft]),
+      also: () => {
+        for (const k of keys) db.run('delete from drafts where key = ?', [k]);
+      },
       next: (s: State) => {
-        if (!(draft in s.drafts)) return s;
+        if (!keys.some((k) => k in s.drafts)) return s;
         const drafts = { ...s.drafts };
-        delete drafts[draft];
+        for (const k of keys) delete drafts[k];
         return { ...s, drafts };
       },
     };
