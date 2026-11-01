@@ -9,6 +9,11 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
+0. **Install the fresh build (2026-11-01, version 0.1.1)** — the app stopped opening on 0.12.11, and the phone couldn't
+   stay open long enough to download the fix. Open on the iPhone and tap Install (it installs over Budge 2 and keeps
+   your data): https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/2d44378f-817f-4893-9bea-7c5f850fbc33
+   It has 0.12.13 built in (crash safety net included). Runtime is now **0.1.1**: updates are published for it.
+
 1. **Install the preview build with automatic updates** (built 2026-10-20), if you haven't:
    https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/7b5962e6-2473-449d-afe4-56772c9cb6fe — open on the
    iPhone, Install. It replaces the earlier preview build. Open it twice: the first open downloads the latest update
