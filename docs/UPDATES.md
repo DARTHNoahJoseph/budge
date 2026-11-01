@@ -22,6 +22,22 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-11-01 (fix: 0.12.11 didn't open)
+
+- **0.12.11 stopped the app opening** (founder: "the application is not opening"). First, the last good update
+  (0.12.10, group `53a17a21`) was republished at once (group `d42ab44c`) so the phone could open again.
+  - **Likely cause:** the card followed the keyboard with Reanimated's `useAnimatedKeyboard` (deprecated in
+    Reanimated 4) — the one new native-level call in 0.12.11 — and the app reopens the last open idea at launch, so
+    the card (and that call) ran on every open. No crash log was available here, so this couldn't be proven.
+  - **Fix (0.12.12), removing every new risk rather than betting on one:** the card follows the keyboard with React
+    Native's own `keyboardWillShow` / `keyboardWillHide` events (the keyboard's own timing); the lit lip on Home's
+    folders is drawn plainly instead of on the UI thread (at the width the card settles to). Nothing in 0.12.12
+    runs natively that 0.12.10 didn't. The folder look, white glow and keyboard lift from 0.12.11 stay.
+  - Lesson kept: anything new that runs on the UI thread or through a native API at launch gets the extra
+    question "what if this throws?" before it ships.
+  - 710 tests, `tsc`, iOS export pass. **What to check:** the app opens (twice if the first open is still the old
+    one); hold the orb: the card is a folder and rises with the keyboard.
+
 ## 2026-11-01 (the open card is a folder; keyboard; lit lips)
 
 - **The open idea card looks like a folder** (founder: "give it that same outline as the folders… like we're opening

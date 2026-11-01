@@ -1,5 +1,5 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.11';
+export const APP_VERSION = '0.12.12';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [

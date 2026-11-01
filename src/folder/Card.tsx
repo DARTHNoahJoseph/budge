@@ -13,10 +13,10 @@
  * `showLayer` (a note's options fan, src/folder/NoteFan.tsx), placed with `layerFrame`. Closing the card clears it.
  */
 import { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Pressable as RNPressable, StyleSheet, View, useWindowDimensions, type ScrollViewProps } from 'react-native';
+import { Keyboard, Pressable as RNPressable, StyleSheet, View, useWindowDimensions, type ScrollViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  Extrapolation, interpolate, runOnJS, useAnimatedKeyboard, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue,
+  Easing, Extrapolation, interpolate, runOnJS, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue,
   withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -215,8 +215,22 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
   );
 
   // The keyboard: the card rises with it, as far as it can while its top stays clear of the status bar (what's still
-  // under the keyboard scrolls into view — the page adjusts its own insets).
-  const keyboard = useAnimatedKeyboard();
+  // under the keyboard scrolls into view — the page adjusts its own insets). Followed with React Native's own
+  // keyboard events, on the keyboard's own timing (not Reanimated's deprecated useAnimatedKeyboard — 0.12.11 used it
+  // and the app stopped opening).
+  const keyboard = { height: useSharedValue(0) };
+  useEffect(() => {
+    const kb = keyboard.height;
+    const show = Keyboard.addListener('keyboardWillShow', (e) => {
+      kb.value = withTiming(e.endCoordinates.height, { duration: e.duration || 250, easing: Easing.bezier(0.17, 0.59, 0.4, 0.77) });
+    });
+    const hide = Keyboard.addListener('keyboardWillHide', (e) => {
+      kb.value = withTiming(0, { duration: e.duration || 250, easing: Easing.bezier(0.17, 0.59, 0.4, 0.77) });
+    });
+    return () => (show.remove(), hide.remove());
+    // The shared value is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const maxLift = Math.max(0, height - cardH - insets.top - SPACE.l - CARD_SHAPE.tab);
   const cardStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value - Math.min(keyboard.height.value, maxLift) }], opacity: fade.value }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: interpolate(y.value, [0, cardH], [1, 0], Extrapolation.CLAMP) * fade.value }));

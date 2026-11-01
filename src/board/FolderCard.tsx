@@ -76,8 +76,9 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected, inset }: 
   const stroke = selected ? 3 : 1.8;
   const { w, h } = size;
   const outline = useAnimatedProps(() => ({ d: w > 0 ? folderPath(Math.max(w - inset.value, 2 * stroke + 30), h, stroke) : '' }));
-  // The lip: a shadow at its foot that lights up toward its tip, in the urgency's color.
-  const lipShape = useAnimatedProps(() => ({ d: w > 0 ? folderTabPath(Math.max(w - inset.value, 2 * stroke + 30), stroke) : '' }));
+  // The lip: a shadow at its foot that lights up toward its tip, in the urgency's color. Drawn plainly (not on the UI
+  // thread), at the width the card settles to.
+  const lip = w > 0 ? folderTabPath(Math.max(w - (selectMode ? SELECT_INSET : 0), 2 * stroke + 30), stroke) : '';
   const narrow = useAnimatedStyle(() => ({ marginRight: inset.value }));
   return (
     <View
@@ -96,7 +97,7 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected, inset }: 
             </LinearGradient>
           </Defs>
           <AnimatedPath animatedProps={outline} fill={fill} stroke={selected ? p.accentBright : edge} strokeWidth={stroke} strokeLinejoin="round" />
-          <AnimatedPath animatedProps={lipShape} fill={`url(#lip-${folder.id})`} />
+          <Path d={lip} fill={`url(#lip-${folder.id})`} />
         </Svg>
       ) : null}
       <Animated.View style={[{ paddingHorizontal: SPACE.l, paddingBottom: SPACE.m, paddingTop: SPACE.m + 10, gap: 2 }, narrow]}>
