@@ -225,7 +225,7 @@ export function FolderCardView({ id, fresh = null }: { id: string; fresh?: Prese
 
   return (
     <View style={{ flex: 1 }}>
-      <Card ref={card} preview={preview} onClosed={onClosed} top={top}>
+      <Card ref={card} preview={preview} onClosed={onClosed} top={top} outline={urgencyColor}>
         {folder ? (
           <View style={{ flex: 1, flexDirection: 'row' }}>
             <TabRail open={tab} onSelect={(t) => setTab((was) => (was === t ? null : t))} urgencyColor={urgencyColor} values={values} />

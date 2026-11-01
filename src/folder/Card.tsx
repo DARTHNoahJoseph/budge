@@ -16,14 +16,16 @@ import { createContext, forwardRef, useCallback, useContext, useEffect, useImper
 import { Pressable as RNPressable, StyleSheet, View, useWindowDimensions, type ScrollViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  Extrapolation, interpolate, runOnJS, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue,
+  Extrapolation, interpolate, runOnJS, useAnimatedKeyboard, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useReducedMotion, useSharedValue,
   withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CROSSFADE_MS, SPRINGS } from '../design/motion';
 import { FONTS } from '../design/type';
-import { RADIUS, SPACE } from '../design/space';
+import { SPACE } from '../design/space';
 import { Text, useTheme } from '../ui';
+import { CARD_SHAPE } from '../logic/folder/shape';
+import { FolderOutline } from './FolderOutline';
 import { S } from '../strings';
 
 /** The card's share of the screen's height. */
@@ -34,6 +36,8 @@ const CLOSE_AT = 90;
 const FLING = 800;
 /** The card runs this far below the screen, so the calm spring's small overshoot never shows a gap at the bottom. */
 const BELOW = 80;
+/** The card sits this far in from the screen's sides, so its folder outline and glow show all round. */
+const INSET = 8;
 /** The scrim (the mockup's): ink at 28% on light, black at 50% on dark. */
 const SCRIM = { light: 'rgba(12,32,28,0.28)', dark: 'rgba(0,0,0,0.5)' } as const;
 
@@ -72,9 +76,11 @@ type Props = {
   children: ReactNode;
   /** Shown in Home's hold preview: just the card, filling the preview, no scrim, no motion. */
   preview?: boolean;
+  /** The folder's outline color (its urgency); null: bright white, as a new idea is. */
+  outline?: string | null;
 };
 
-export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top, children, preview = false }, ref) {
+export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top, children, preview = false, outline = null }, ref) {
   const { p, name } = useTheme();
   const { height, width } = useWindowDimensions();
   const cardH = Math.round(height * CARD_HEIGHT);
@@ -198,7 +204,7 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
     const f = frame.current;
     const h = f.height || height;
     // The card's box stops above the home indicator, so nothing placed in it sits there.
-    return { origin: { x: f.x, y: f.y }, card: { x: 0, y: h - cardH, width: f.width || width, height: cardH - insets.bottom } };
+    return { origin: { x: f.x, y: f.y }, card: { x: INSET, y: h - cardH + CARD_SHAPE.tab, width: (f.width || width) - INSET * 2, height: cardH - CARD_SHAPE.tab - insets.bottom } };
   }, [cardH, height, width, insets.bottom]);
 
   const page = useRef<CardCtx['page']['current']>(null);
@@ -208,12 +214,17 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
     [close, scrollY, pagePan, preview, layerFrame, scrollPageTo],
   );
 
-  const cardStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }], opacity: fade.value }));
+  // The keyboard: the card rises with it, as far as it can while its top stays clear of the status bar (what's still
+  // under the keyboard scrolls into view — the page adjusts its own insets).
+  const keyboard = useAnimatedKeyboard();
+  const maxLift = Math.max(0, height - cardH - insets.top - SPACE.l - CARD_SHAPE.tab);
+  const cardStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.value - Math.min(keyboard.height.value, maxLift) }], opacity: fade.value }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: interpolate(y.value, [0, cardH], [1, 0], Extrapolation.CLAMP) * fade.value }));
   // The lettering arrives with the card: it shows once the card is nearly in place, and leaves as it's pulled down.
   const letteringStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: y.value }],
-    opacity: 0.42 * interpolate(y.value, [0, 60], [1, 0], Extrapolation.CLAMP) * fade.value,
+    transform: [{ translateY: y.value - Math.min(keyboard.height.value, maxLift) }],
+    // Out of the way while the keyboard has lifted the card toward the top.
+    opacity: 0.42 * interpolate(y.value, [0, 60], [1, 0], Extrapolation.CLAMP) * interpolate(keyboard.height.value, [0, 80], [1, 0], Extrapolation.CLAMP) * fade.value,
   }));
 
   const grab = (
@@ -248,13 +259,24 @@ export const Card = forwardRef<CardHandle, Props>(function Card({ onClosed, top,
         <Animated.View
           style={[
             {
-              position: 'absolute', left: 0, right: 0, bottom: -BELOW, height: cardH + BELOW, paddingBottom: BELOW,
-              backgroundColor: p.surface, borderTopLeftRadius: RADIUS.l, borderTopRightRadius: RADIUS.l,
+              position: 'absolute', left: INSET, right: INSET, bottom: -BELOW, height: cardH + BELOW, paddingBottom: BELOW, paddingTop: CARD_SHAPE.tab,
               shadowColor: '#000', shadowOffset: { width: 0, height: -8 }, shadowOpacity: 0.18, shadowRadius: 15,
             },
             cardStyle,
           ]}
         >
+          {/* The card is a folder: its outline (the urgency's color, or a new idea's glowing white) and lit lip. */}
+          <FolderOutline
+            id="card"
+            width={width - INSET * 2}
+            height={cardH + BELOW}
+            shape={CARD_SHAPE}
+            fill={p.surface}
+            color={outline ?? '#FFFFFF'}
+            stroke={outline ?? (name === 'light' ? p.inkFaint : '#FFFFFF')}
+            lit={outline ?? (name === 'light' ? p.accentBright : '#FFFFFF')}
+            glow
+          />
           <GestureDetector gesture={topPan}>
             <View style={{ zIndex: 10 }}>
               {grab}

@@ -12,11 +12,11 @@ import { haptic } from '../design/haptics';
 import { CROSSFADE_MS, NARROW_MS } from '../design/motion';
 import { useMotion } from '../design/useMotion';
 import { SymbolView } from 'expo-symbols';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
 import type { Folder, Space } from '../data/store';
 import { PAGE_MARGIN, SPACE } from '../design/space';
 import { mixHex } from '../design/tint';
-import { folderPath } from '../logic/folder/shape';
+import { folderPath, folderTabPath } from '../logic/folder/shape';
 import { URGENCY, colorForGravity } from '../logic/folder/urgency';
 import { Sym, Text, useTheme } from '../ui';
 import { justPinned } from '../logic/app/recent';
@@ -76,6 +76,8 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected, inset }: 
   const stroke = selected ? 3 : 1.8;
   const { w, h } = size;
   const outline = useAnimatedProps(() => ({ d: w > 0 ? folderPath(Math.max(w - inset.value, 2 * stroke + 30), h, stroke) : '' }));
+  // The lip: a shadow at its foot that lights up toward its tip, in the urgency's color.
+  const lipShape = useAnimatedProps(() => ({ d: w > 0 ? folderTabPath(Math.max(w - inset.value, 2 * stroke + 30), stroke) : '' }));
   const narrow = useAnimatedStyle(() => ({ marginRight: inset.value }));
   return (
     <View
@@ -86,7 +88,15 @@ function Body({ folder, firstLine, when, spaces, selectMode, selected, inset }: 
     >
       {w > 0 ? (
         <Svg width={w} height={h} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
+          <Defs>
+            <LinearGradient id={`lip-${folder.id}`} x1="0" y1="1" x2="0" y2="0">
+              <Stop offset="0" stopColor="#000000" stopOpacity="0.14" />
+              <Stop offset="0.5" stopColor={edge} stopOpacity="0.1" />
+              <Stop offset="1" stopColor={edge} stopOpacity="0.6" />
+            </LinearGradient>
+          </Defs>
           <AnimatedPath animatedProps={outline} fill={fill} stroke={selected ? p.accentBright : edge} strokeWidth={stroke} strokeLinejoin="round" />
+          <AnimatedPath animatedProps={lipShape} fill={`url(#lip-${folder.id})`} />
         </Svg>
       ) : null}
       <Animated.View style={[{ paddingHorizontal: SPACE.l, paddingBottom: SPACE.m, paddingTop: SPACE.m + 10, gap: 2 }, narrow]}>

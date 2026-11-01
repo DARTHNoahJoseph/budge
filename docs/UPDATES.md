@@ -22,6 +22,25 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-11-01 (the open card is a folder; keyboard; lit lips)
+
+- **The open idea card looks like a folder** (founder: "give it that same outline as the folders… like we're opening
+  up a new folder… a white color… bright white, with some glow… the top left lip… a gradual shadow that lights up
+  as it gets to the tip"). The card (`src/folder/Card.tsx`) is drawn as the folder shape — the same outline as
+  Home's folder buttons, in bigger proportions (`CARD_SHAPE`: a 22 pt tab, rounder corners) — set 8 pt in from the
+  screen's sides so it shows all round. Its outline is the idea's **urgency color**, or **bright white** before it
+  has one (a new idea), with a **soft glow** (three wider, fainter strokes under the fill, so it only shows outside;
+  `src/folder/FolderOutline.tsx`). The **lip** (tab) has a gradient: a shadow at its foot lighting up toward the
+  tip — on the card and on every folder on Home (`folderTabPath` in `src/logic/folder/shape.ts`, + tests).
+- **The keyboard no longer covers the card**: the card rises with the keyboard (Reanimated's keyboard height, on the
+  UI thread) as far as it can while its top stays clear of the status bar; anything still under the keyboard scrolls
+  into view; "Swipe down to close" fades while it's lifted.
+- What's new **0.12.11**. 710 tests, `tsc`, iOS export pass.
+  - **What to check on the phone:** (1) hold the orb: the card rises as a folder — tab on the top left, white
+    glowing outline; the keyboard comes up and the card rises with it, title and tabs in view; (2) set an urgency:
+    the outline turns that color; (3) Home's folders: the tab is darker at its foot and lit at its tip; (4) a note's
+    options fan inside the card still opens where you hold.
+
 ## 2026-11-01 (a new idea is the folder card)
 
 - **Capture keeps the brand: a new idea opens as the folder card itself** (founder: "have like a folder just pop

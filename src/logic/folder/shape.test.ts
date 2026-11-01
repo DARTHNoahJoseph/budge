@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { folderPath } from './shape';
+import { CARD_SHAPE, folderPath, folderTabPath } from './shape';
 
 const SIZES: [number, number][] = [[40, 30], [390, 80], [2000, 400]];
 
@@ -33,4 +33,18 @@ test('folderPath: the tab is 36% of the width, at most 150, and its top is 10 ab
   assert.ok(d.includes('L141.4 11'), d);
   const wide = folderPath(2000, 400, 2);
   assert.ok(wide.includes('L151 11'), wide);
+});
+
+test('folderPath with the card\'s shape: a taller tab, still inside the box', () => {
+  const d = folderPath(390, 600, 2, CARD_SHAPE);
+  assert.ok(d.startsWith('M') && d.endsWith('Z'));
+  assert.ok(d.includes(` ${1 + CARD_SHAPE.tab}`), 'the body starts a tab-height down');
+});
+
+test('folderTabPath is the tab alone: from the body\'s top up to the tip and back, closed', () => {
+  const d = folderTabPath(390, 1.8);
+  assert.ok(d.startsWith('M0.9 10.9'), d);
+  assert.ok(d.endsWith('Z'));
+  const ys = [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)/g)].map((m) => Number(m[2]));
+  assert.ok(Math.max(...ys) <= 10.9 && Math.min(...ys) >= 0.9);
 });
