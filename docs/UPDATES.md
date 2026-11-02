@@ -27,6 +27,31 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-11-02
+
+- **+ Schedule inside an idea** (founder: "the scheduling within the tasks menu is not usable … put a plus sign that
+  says schedule, and let the user choose whether it's a daily thing or a repetitive thing or just a task thing, and
+  what the time frames look like"). The Schedule tab had no way to add a time at all (only Remove, travel and the
+  calendar). Now a **+ Schedule** button at the top of the tab opens a form in place:
+  - **How often:** One time · Every day · Certain days (M T W T F S S, tap to toggle).
+  - **Day** (one time): Today / Tomorrow chips, or iOS's date picker.
+  - **For how long** (repeats): Every week (no end), or For 1, 2 or 4 weeks (these become one date each, as Tell
+    Budge does, since a weekly time has no end date in storage).
+  - **Time:** All day, or From / To with iOS's own time pickers (±15 min steppers if Expo UI were missing). Moving
+    From keeps the length.
+  - It says what it will add ("Adds: Every day · 9–10am", or "8 times, starting …"), or why not (already gone, no
+    days picked, end before start). **Add** puts the times on the idea in one step (**one Undo**), never a time the
+    idea already has; the times then show in the tab's list (each with Remove), on Today and in the Calendar.
+  - No storage change: it uses the store's existing, tested add-times path (`applyPlan`, the one Tell Budge uses).
+    No new UI-thread code; the time pickers are the same Expo UI pickers notes already use.
+  - Files: rules `src/logic/folder/addTime.ts` (+ 8 tests), form `src/folder/AddTime.tsx`, tab `src/folder/SchedulePart.tsx`.
+  - What's new 0.12.14. 719 tests, `tsc`, iOS export pass.
+  - **What to check on the phone:** (1) open an idea → Schedule → + Schedule: the form opens in the tab;
+    (2) One time, Tomorrow, 9:00–10:00 → Add: "Scheduled · Undo", it's in the list and tomorrow on Today;
+    (3) Every day, all day → Add: "Every day" in the list; (4) Certain days Mon/Wed/Fri, For 2 weeks → Add: six
+    dates; Undo removes all six at once; (5) set To before From: Add is greyed with the reason; (6) the pickers fit
+    the narrow page and the keyboard never covers the form.
+
 ## 2026-11-01 (still crashing on open: safety net, error capture)
 
 - **Still crashing after 0.12.12** (founder: "when I tap it, the app will load up, and as soon as it loads up fully

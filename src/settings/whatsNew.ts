@@ -1,8 +1,9 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.13';
+export const APP_VERSION = '0.12.14';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'Schedule an idea from inside it: open the Schedule tab and tap + Schedule. Choose One time, Every day or Certain days, all day or from–to, and for repeats every week or for 1, 2 or 4 weeks. Budge says what it will add before you tap Add (one Undo).',
     'An open idea is a folder now: the folder outline with its tab, glowing white until it has an urgency, then in that color. Folder tabs light up toward their tip. The card rises with the keyboard so nothing hides under it.',
     'Hold the orb and a new idea opens as its own folder card: name it at the top, Habit or Task at the top right, and Urgency, Spaces, Schedule and Notes down the side. Write "tomorrow 5pm @Gym" in the name and Budge sets the time and Space.',
     'Put ideas in your own order: in tuck mode or Select, drag ≡ to move an idea anywhere within its urgency. A line shows where it lands.',

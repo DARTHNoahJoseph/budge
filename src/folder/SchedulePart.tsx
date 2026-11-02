@@ -1,6 +1,6 @@
 /**
- * Schedule: the folder's times as they were on the old folder page — each time ahead, who it's for (shared Spaces),
- * Remove, and the travel time ("Getting there"). The calendar sits under them.
+ * Schedule: "+ Schedule" (one time, every day or certain days, and when — AddTime), then the folder's times — each
+ * time ahead, who it's for (shared Spaces), Remove — and the travel time ("Getting there"). The calendar sits under them.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, InputAccessoryView, Keyboard, TextInput, View } from 'react-native';
@@ -12,9 +12,11 @@ import { localDateKey } from '../logic/services/time';
 import { homeSpace } from '../logic/sync/outgoing';
 import { readHomes, readMembers, readState, sharedMap } from '../sync/engine';
 import { FONTS, TYPE } from '../design/type';
-import { SPACE } from '../design/space';
+import { RADIUS, SPACE } from '../design/space';
 import { Pressable, Text, undoToast, useTheme } from '../ui';
 import { PartHeading } from './PartHeading';
+import { AddTime } from './AddTime';
+import { SymbolView } from 'expo-symbols';
 import { CalendarStrip } from './CalendarStrip';
 import { colorForGravity } from '../logic/folder/urgency';
 import { S } from '../strings';
@@ -61,6 +63,7 @@ function TravelField({ value, onSave }: { value: number | null; onSave: (n: numb
 
 export function SchedulePart({ folderId }: { folderId: string }) {
   const store = useStore();
+  const { p } = useTheme();
   const id = folderId;
   const allSchedules = useStoreState((s) => Object.values(s.schedules).filter((x) => x.folderId === id), shallowEqual);
   // Its times still ahead (a folder can hold several — a work rota); the first carries the travel time for all.
@@ -74,6 +77,7 @@ export function SchedulePart({ folderId }: { folderId: string }) {
   const noteText = useStoreState((s) => Object.fromEntries(allSchedules.filter((x) => x.blockId).map((x) => [x.id, subtaskTitle(s.blocks[x.blockId!]?.body)])), shallowEqual);
   const gravity = useStoreState((s) => s.folders[id]?.gravity ?? null);
   const [allTimes, setAllTimes] = useState(false);
+  const [adding, setAdding] = useState(false);
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
   // Shared Spaces: the Space this folder is shared in (its home), who's in it, and who's me — for "For …".
   const syncKv = useStoreState((s) => s.kv['sync.v1']);
@@ -99,7 +103,21 @@ export function SchedulePart({ folderId }: { folderId: string }) {
   return (
     <View style={{ gap: SPACE.s }}>
       <PartHeading>{S.card.tabs.schedule}</PartHeading>
-      {times.length === 0 ? <Text variant="footnote" color="inkFaint">{S.card.noTime}</Text> : null}
+      {adding ? (
+        <AddTime folderId={id} onClose={() => setAdding(false)} />
+      ) : (
+        <Pressable
+          accessibilityLabel={S.addTime.open}
+          accessibilityHint={S.addTime.openHint}
+          haptic="light"
+          onPress={() => setAdding(true)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s, alignSelf: 'flex-start', backgroundColor: p.accent, borderRadius: RADIUS.m, paddingHorizontal: SPACE.l }}
+        >
+          <SymbolView name="plus" size={17} tintColor={p.onAccent} />
+          <Text variant="headline" color="onAccent">{S.addTime.open}</Text>
+        </Pressable>
+      )}
+      {times.length === 0 && !adding ? <Text variant="footnote" color="inkFaint">{S.card.noTime}</Text> : null}
       {(allTimes ? times : times.slice(0, 3)).map((sc) => (
         <View key={sc.id} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: SPACE.m }}>
           <Text variant="callout" color="accentBright" style={{ fontFamily: FONTS.uiMedium, flexShrink: 1 }}>{noteText[sc.id] ? `${noteText[sc.id]} · ` : ''}{describeSchedule(sc, localDateKey())}</Text>

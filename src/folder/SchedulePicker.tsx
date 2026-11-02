@@ -18,7 +18,7 @@ export type NoteWhen = { date: string; startMinute: number | null };
 /** Expo UI (SwiftUI) is in the app's build; loaded only when it's there, so nothing breaks without it. */
 type ExpoUI = typeof import('@expo/ui/swift-ui') & typeof import('@expo/ui/swift-ui/modifiers');
 let expoUI: ExpoUI | null | undefined;
-function loadExpoUI(): ExpoUI | null {
+export function loadExpoUI(): ExpoUI | null {
   if (expoUI === undefined) {
     try {
       expoUI = requireOptionalNativeModule('ExpoUI')
