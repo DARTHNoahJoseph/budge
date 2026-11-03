@@ -3,7 +3,7 @@ export const APP_VERSION = '0.12.15';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
-    'Move the orb: tap it to open the menu, then hold the orb — the menu tucks back in and the orb follows your finger anywhere. Let go and it stays there.',
+    'Move the orb: tap it to open the menu, then drag the orb (or hold it) — the menu tucks back in, the orb swells a little with a tick, and it follows your finger anywhere. Let go and it stays there.',
     'Schedule an idea from inside it: open the Schedule tab and tap + Schedule. Choose One time, Every day or Certain days, all day or from–to, and for repeats every week or for 1, 2 or 4 weeks. Budge says what it will add before you tap Add (one Undo).',
     'An open idea is a folder now: the folder outline with its tab, glowing white until it has an urgency, then in that color. Folder tabs light up toward their tip. The card rises with the keyboard so nothing hides under it.',
     'Hold the orb and a new idea opens as its own folder card: name it at the top, Habit or Task at the top right, and Urgency, Spaces, Schedule and Notes down the side. Write "tomorrow 5pm @Gym" in the name and Budge sets the time and Space.',

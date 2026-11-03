@@ -53,6 +53,8 @@ import {
   type Direction,
 } from '../logic/orb/geometry';
 
+/** How many points the orb grows while it's grabbed to move (about an eighth of an inch). */
+const GRAB_GROW = 20;
 /** How much bigger the orb is as the loading screen. */
 const HERO_SCALE = 2.4;
 const DOT_COLORS = [character.nudge, character.mudge, character.budge, character.hudge, character.judge];
@@ -190,6 +192,8 @@ export function Orb({
   // Touch: squash on press, lift while carried.
   const press = useSharedValue(1);
   const lift = useSharedValue(0);
+  // Grabbed to move: it swells by GRAB_GROW points (about an eighth of an inch) with a little overshoot, and settles back on the drop.
+  const grab = useSharedValue(0);
   const px = useSharedValue(center.x);
   const py = useSharedValue(center.y);
   // Read at touch time (the timer and handlers outlive a render).
@@ -257,7 +261,7 @@ export function Orb({
       { translateY: -1.5 * breath.value },
       {
         scale:
-          (1 + 0.03 * breath.value) * press.value * (1 + 0.08 * lift.value) * heroScale.value,
+          (1 + 0.03 * breath.value) * press.value * (1 + 0.08 * lift.value) * (1 + (GRAB_GROW / size) * grab.value) * heroScale.value,
       },
     ],
   }));
@@ -390,6 +394,12 @@ export function Orb({
           press.value = withSpring(1);
           onFan?.move(x, y);
         } else if (step === 'startDrag' || step === 'drag') {
+          if (step === 'startDrag') {
+            // The signal it's yours to move: the menu tucks in, a firm tick, and it swells.
+            if (menuOpenRef.current) onTuckRef.current?.();
+            haptic('medium');
+            grab.value = withSpring(1, { damping: 9, stiffness: 320 });
+          }
           const p = clamp({ x: s.ox + x - s.sx, y: s.oy + y - s.sy });
           px.value = p.x;
           py.value = p.y;
@@ -400,6 +410,7 @@ export function Orb({
         clearTimeout(s.timer);
         press.value = withSpring(1, { damping: 9, stiffness: 300 });
         lift.value = withSpring(0);
+        grab.value = withSpring(0, { damping: 14, stiffness: 260 });
         const intent = s.track.up(Date.now());
         if (intent === 'drag') onMoveEnd?.(clamp({ x: px.value, y: py.value }));
         else if (intent === 'menu') onPress?.();
@@ -411,6 +422,7 @@ export function Orb({
         clearTimeout(s.timer);
         press.value = withSpring(1);
         lift.value = withSpring(0);
+        grab.value = withSpring(0, { damping: 14, stiffness: 260 });
         if (s.track.isCarrying()) onMoveEnd?.(clamp({ x: px.value, y: py.value }));
         onFan?.end(false);
         s.track.down(0, 0, 0);

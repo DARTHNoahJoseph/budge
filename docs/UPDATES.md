@@ -32,6 +32,14 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-11-03
 
+- **Fix: the menu didn't tuck when you went to move the orb** (founder). Moving the orb straight away (before the
+  ⅓ s hold) was read as a slide to pick a page, so the menu stayed. Now, with the menu out, **any move of the orb grabs
+  it**: the menu tucks in and the orb follows the finger at once (a hold still works too; a quick tap still closes the
+  menu; with the menu closed, sliding still picks a page). **Grab signal:** the moment it's grabbed — from the menu or
+  by hold-and-move — a firm tick and the orb **swells by 20 pt (about ⅛ inch)** with a little overshoot, and settles
+  back when dropped. `GRAB_GROW` in `src/orb/Orb.tsx`; rule + tests in `src/logic/orb/gesture.ts`. 723 tests, `tsc`,
+  iOS export pass. Your phone still had the old orb (nothing was published since 2026-10-24), so publish to see it.
+
 - **Move the orb from its menu** (founder: "when you tap the orb the menu opens; then the user puts their finger on
   the orb and holds it, the menu tucks back in, and then it can move freely"). Now: tap → the menu fans out; hold the
   orb (⅓ s, a tick) → the menu tucks in and the orb follows the finger; let go and it stays there (or drops on a Space

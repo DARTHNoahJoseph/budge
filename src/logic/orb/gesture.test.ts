@@ -104,12 +104,21 @@ test('menu open: hold and let go without moving just tucks the menu (no capture)
   assert.equal(t.up(500), 'tuck');
 });
 
-test('menu open: a quick tap still closes the menu, a slide still picks', () => {
+test('menu open: moving the orb at once grabs it (no hold needed); a quick tap still closes the menu', () => {
   const tap = createOrbTracker();
   tap.down(0, 100, 100, true);
   assert.equal(tap.up(100), 'menu');
-  const slide = createOrbTracker();
-  slide.down(0, 100, 100, true);
-  assert.equal(slide.move(100, 130, 100), 'fan');
-  assert.equal(slide.up(200), 'fan');
+  const grab = createOrbTracker();
+  grab.down(0, 100, 100, true);
+  assert.equal(grab.move(40, 104, 104), 'none'); // under the slop: still a tap
+  assert.equal(grab.move(80, 110, 100), 'startDrag');
+  assert.equal(grab.move(120, 250, 400), 'drag');
+  assert.equal(grab.keepTouch(), true);
+  assert.equal(grab.up(200), 'drag');
+});
+
+test('menu closed: a quick slide still opens the fan to pick a page', () => {
+  const t = createOrbTracker();
+  t.down(0, 100, 100);
+  assert.equal(t.move(100, 130, 100), 'fan');
 });

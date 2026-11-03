@@ -7,8 +7,9 @@
  * a little as it presses still captures. Moving past PRE_HOLD_SLOP before the
  * hold slides into the page fan instead: the fan opens and the finger picks a
  * page by sliding onto it (founder, 2026-10-10). A slide never turns into a
- * drag of the orb. With the menu already open (a tap opened it), holding the orb tucks the menu in and the orb
- * then moves freely; let go without moving and the menu has just tucked in (no capture) (founder, 2026-11-03).
+ * drag of the orb. With the menu already open (a tap opened it), the orb is grabbed: moving it at once, or holding
+ * it, tucks the menu in and the orb then moves freely; hold and let go without moving and the menu has just tucked in
+ * (no capture); a quick tap still closes the menu (founder, 2026-11-03).
  * Pure: the component feeds it times and positions.
  */
 
@@ -61,7 +62,12 @@ export function createOrbTracker(): OrbTracker {
       if (fanning) return 'fan';
       if (carrying) return 'drag';
       if (!held) {
-        if (Math.abs(x - x0) > PRE_HOLD_SLOP || Math.abs(y - y0) > PRE_HOLD_SLOP) {
+        // Menu out: moving the orb grabs it straight away (the menu's pages are tapped, not slid onto).
+        if (fromMenu && Math.hypot(x - x0, y - y0) >= MOVE_SLOP) {
+          carrying = true;
+          return 'startDrag';
+        }
+        if (!fromMenu && (Math.abs(x - x0) > PRE_HOLD_SLOP || Math.abs(y - y0) > PRE_HOLD_SLOP)) {
           fanning = true;
           return 'fan';
         }
