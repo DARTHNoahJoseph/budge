@@ -1,7 +1,8 @@
 /**
  * Budge 2 — the orb, adapted from Budge's src/orb/Orb.tsx (commit 3a6520b).
  * What a touch means is decided by src/logic/orb/gesture.ts: tap = menu, hold
- * and let go = capture, hold and move = drag. Original notes follow.
+ * and let go = capture, hold and move = drag; with the menu open, hold = tuck the menu and move freely.
+ * Original notes follow.
  *
  * The B (Rubik Black, close to the wordmark's own B) is the
  * nucleus, with a soft teal glow, and the five wordmark dots orbit it clockwise, each on its own tilted path, passing in
@@ -67,6 +68,9 @@ export interface OrbProps {
   /** A slide off the orb: the page fan follows the finger (page coordinates); end(picked) on release, end(false) if interrupted. */
   onFan?: { move: (x: number, y: number) => void; end: (release: boolean) => void };
   onMoveEnd?: (c: Point) => void;
+  /** The menu is out: a hold on the orb tucks it in (onTuck) and the orb moves freely. */
+  menuOpen?: boolean;
+  onTuck?: () => void;
   screen?: Screen;
   /** false: just the orb (the Settings preview) — no touch, no positioning. */
   interactive?: boolean;
@@ -134,6 +138,8 @@ export function Orb({
   onCapture,
   onFan,
   onMoveEnd,
+  menuOpen = false,
+  onTuck,
   screen,
   interactive = true,
   hero = false,
@@ -186,6 +192,11 @@ export function Orb({
   const lift = useSharedValue(0);
   const px = useSharedValue(center.x);
   const py = useSharedValue(center.y);
+  // Read at touch time (the timer and handlers outlive a render).
+  const menuOpenRef = useRef(menuOpen);
+  menuOpenRef.current = menuOpen;
+  const onTuckRef = useRef(onTuck);
+  onTuckRef.current = onTuck;
   const g = useRef({
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
     track: createOrbTracker(),
@@ -355,13 +366,15 @@ export function Orb({
         s.sy = e.nativeEvent.pageY;
         s.ox = px.value;
         s.oy = py.value;
-        s.track.down(Date.now(), s.sx, s.sy);
+        s.track.down(Date.now(), s.sx, s.sy, menuOpenRef.current);
         press.value = withSpring(0.92, { damping: 14, stiffness: 400 });
         clearTimeout(s.timer);
         // At the hold: lift a little and tick, so the finger knows it can let go
         // (capture) or move (drag).
         s.timer = setTimeout(() => {
           if (!s.track.hold(Date.now())) return;
+          // Menu out: the hold tucks it in, and the orb is free to move.
+          if (menuOpenRef.current) onTuckRef.current?.();
           press.value = withSpring(1);
           lift.value = withSpring(1);
           haptic('select');

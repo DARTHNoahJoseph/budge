@@ -137,6 +137,11 @@ export function OrbLayer({ loading, onSkip }: { loading: boolean; /** A tap duri
             setMenuOpen(false);
             router.push('/capture');
           }}
+          menuOpen={menuOpen}
+          onTuck={() => {
+            setMenuOpen(false);
+            setFinger(null);
+          }}
           sendHome={sendHome}
           onMoveEnd={(c) => {
             // Dropped on a place that takes it (a Space on Home: catch a thought there) — or it just moves.

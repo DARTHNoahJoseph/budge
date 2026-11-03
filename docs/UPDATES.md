@@ -9,6 +9,9 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
+00. **Publish to the phone** (cloud sessions can't): `cd ~/Documents/budge-2 && git pull && eas update --channel preview
+    --platform ios --environment preview --message "+ Schedule in an idea; move the orb from its menu"`. Or share
+    `~/Documents/budge-2` in Claude desktop → Settings → Claude Code → Remote Control, and Claude can publish itself.
 0. **Install the fresh build (2026-11-01, version 0.1.1)** — the app stopped opening on 0.12.11, and the phone couldn't
    stay open long enough to download the fix. Open on the iPhone and tap Install (it installs over Budge 2 and keeps
    your data): https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/2d44378f-817f-4893-9bea-7c5f850fbc33
@@ -26,6 +29,21 @@ From then on, a JavaScript-only fix reaches your phone with
 
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
+
+## 2026-11-03
+
+- **Move the orb from its menu** (founder: "when you tap the orb the menu opens; then the user puts their finger on
+  the orb and holds it, the menu tucks back in, and then it can move freely"). Now: tap → the menu fans out; hold the
+  orb (⅓ s, a tick) → the menu tucks in and the orb follows the finger; let go and it stays there (or drops on a Space
+  chip as before). Hold and let go without moving just tucks the menu (no capture). A quick tap still closes the
+  menu; sliding off the orb still picks a page; with the menu closed, hold = catch a thought and hold-and-move = drag,
+  unchanged. Files: `src/logic/orb/gesture.ts` (+ 3 tests), `src/orb/Orb.tsx`, `src/orb/OrbLayer.tsx`; tip copy
+  updated. No new UI-thread code (the same responder handlers and springs as before). What's new 0.12.15. 722 tests,
+  `tsc` pass. **What to check:** tap the orb, then hold it: the menu goes and the orb moves with your finger; let go
+  anywhere; reopen the app: it's still there. Tap the orb with the menu open: it closes. Slide off the orb onto Today:
+  Today opens.
+- **Not published yet:** this session couldn't reach the Mac (no folder shared through Remote Control). Publish both
+  2026-11-02 and 2026-11-03 with one `eas update` (see "Waiting on you").
 
 ## 2026-11-02
 

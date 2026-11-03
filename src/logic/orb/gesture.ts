@@ -7,7 +7,9 @@
  * a little as it presses still captures. Moving past PRE_HOLD_SLOP before the
  * hold slides into the page fan instead: the fan opens and the finger picks a
  * page by sliding onto it (founder, 2026-10-10). A slide never turns into a
- * drag of the orb. Pure: the component feeds it times and positions.
+ * drag of the orb. With the menu already open (a tap opened it), holding the orb tucks the menu in and the orb
+ * then moves freely; let go without moving and the menu has just tucked in (no capture) (founder, 2026-11-03).
+ * Pure: the component feeds it times and positions.
  */
 
 export const HOLD_MS = 300;
@@ -16,11 +18,12 @@ export const MOVE_SLOP = 8;
 /** Movement before the hold that cancels the touch (points, per axis — as Budge). */
 export const PRE_HOLD_SLOP = 10;
 
-export type OrbIntent = 'menu' | 'capture' | 'drag' | 'fan';
+export type OrbIntent = 'menu' | 'capture' | 'drag' | 'fan' | 'tuck';
 export type OrbMove = 'none' | 'fan' | 'startDrag' | 'drag';
 
 export interface OrbTracker {
-  down(t: number, x: number, y: number): void;
+  /** menuOpen: the menu is already out (a hold then tucks it and moves the orb). */
+  down(t: number, x: number, y: number, menuOpen?: boolean): void;
   /** The hold timer fired. Returns whether the touch is now held. */
   hold(t: number): boolean;
   move(t: number, x: number, y: number): OrbMove;
@@ -32,7 +35,7 @@ export interface OrbTracker {
 
 export function createOrbTracker(): OrbTracker {
   let t0 = 0, x0 = 0, y0 = 0, hx = 0, hy = 0, lx = 0, ly = 0;
-  let held = false, fanning = false, carrying = false;
+  let held = false, fanning = false, carrying = false, fromMenu = false;
 
   const becomeHeld = () => {
     held = true;
@@ -41,7 +44,8 @@ export function createOrbTracker(): OrbTracker {
   };
 
   return {
-    down(t, x, y) {
+    down(t, x, y, menuOpen = false) {
+      fromMenu = menuOpen;
       t0 = t;
       x0 = lx = x;
       y0 = ly = y;
@@ -73,7 +77,7 @@ export function createOrbTracker(): OrbTracker {
     up(t) {
       if (fanning) return 'fan';
       if (carrying) return 'drag';
-      if (held || t - t0 >= HOLD_MS) return 'capture';
+      if (held || t - t0 >= HOLD_MS) return fromMenu ? 'tuck' : 'capture';
       return 'menu';
     },
     keepTouch: () => held || carrying || fanning,

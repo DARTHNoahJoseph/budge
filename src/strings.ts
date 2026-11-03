@@ -495,7 +495,7 @@ export const S = {
     itSitsAtThe: "It sits at the bottom of every screen. Tap it.",
     theOrbWithYour: "The orb, with your pages around it",
     theOrbTapIt: "The orb. Tap it.",
-    holdTheOrbAnd: "Hold the orb and let go anytime to catch a thought. Hold and move it to put it somewhere else.",
+    holdTheOrbAnd: "Hold the orb and let go anytime to catch a thought. To move it: tap it, then hold it — the menu tucks in and the orb follows your finger.",
     aPracticePoint: "A practice point",
     checkIn: "Check in",
     onTodayEachThing: "On Today, each thing you've planned is a point. Tap it to check in — or swipe it right for done.",

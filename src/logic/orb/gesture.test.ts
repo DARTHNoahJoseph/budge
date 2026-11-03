@@ -87,3 +87,29 @@ test('once held, the touch must not be taken away', () => {
   t.hold(300);
   assert.equal(t.keepTouch(), true);
 });
+
+test('menu open: hold the orb and it tucks the menu, then moves freely', () => {
+  const t = createOrbTracker();
+  t.down(0, 100, 100, true);
+  assert.equal(t.hold(300), true);
+  assert.equal(t.move(320, 109, 100), 'startDrag');
+  assert.equal(t.move(340, 200, 300), 'drag');
+  assert.equal(t.up(400), 'drag');
+});
+
+test('menu open: hold and let go without moving just tucks the menu (no capture)', () => {
+  const t = createOrbTracker();
+  t.down(0, 100, 100, true);
+  t.hold(300);
+  assert.equal(t.up(500), 'tuck');
+});
+
+test('menu open: a quick tap still closes the menu, a slide still picks', () => {
+  const tap = createOrbTracker();
+  tap.down(0, 100, 100, true);
+  assert.equal(tap.up(100), 'menu');
+  const slide = createOrbTracker();
+  slide.down(0, 100, 100, true);
+  assert.equal(slide.move(100, 130, 100), 'fan');
+  assert.equal(slide.up(200), 'fan');
+});
