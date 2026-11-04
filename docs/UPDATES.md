@@ -13,10 +13,10 @@ Do these in order; tick them off by deleting the line.
     old GitHub history is in `~/Documents/budge-app-github-backup-2026-11-04.bundle`; keep that file.
     `~/Documents/budge-2` itself already points at the new repo. Any cloud environment still set to `budge-2` should be
     switched to `DARTHNoahJoseph/budge`.
-0. **Install the fresh build (2026-11-01, version 0.1.1)** — the app stopped opening on 0.12.11, and the phone couldn't
-   stay open long enough to download the fix. Open on the iPhone and tap Install (it installs over Budge 2 and keeps
-   your data): https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/2d44378f-817f-4893-9bea-7c5f850fbc33
-   It has 0.12.13 built in (crash safety net included). Runtime is now **0.1.1**: updates are published for it.
+0. **Install the fresh build (2026-11-04, version 0.1.1)** — the name under the icon becomes Budge, and it has
+   everything so far built in (0.12.16). Open on the iPhone and tap Install (it installs over Budge 2 and keeps your
+   data): https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/ffede2ba-2afb-43ad-ae58-9159619969ad
+   It replaces the 2026-11-01 build. Runtime is **0.1.1**: updates are published for it.
 
 1. **Install the preview build with automatic updates** (built 2026-10-20), if you haven't:
    https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/7b5962e6-2473-449d-afe4-56772c9cb6fe — open on the
@@ -43,7 +43,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
     app group, `budge2://` links and the `budge-2` export tag (changing these would break the Expo project, your data
     or old exports); "Budge 2 export" wording in import and export (it tells those files from Budge 1's); and the
     share sheet's "Budge 2 Share" (it also names a build target).
-  - What's new **0.12.16**. 723 tests, `tsc`, iOS export pass. **Not published or built yet.**
+  - What's new **0.12.16**. 723 tests, `tsc`, iOS export pass. **Built** (preview build
+    `ffede2ba-2afb-43ad-ae58-9159619969ad`, commit `cb0e5bc`); install it from "Waiting on you", step 0.
 - **Published to the phone**: + Schedule in an idea, finishing an idea from Home, and the orb's grab and swell (EAS
   Update, channel `preview`, iOS, runtime 0.1.1, group `cc4e7975-3050-4704-ae26-9df3bc78b0ec`, commit `649b92e`).
   Published from the Mac with its EAS login; `EXPO_TOKEN` wasn't set in that session. 723 tests, `tsc`, iOS export
