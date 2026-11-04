@@ -9,9 +9,6 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
-00. **Publish to the phone** (cloud sessions can't): `cd ~/Documents/budge-2 && git pull && eas update --channel preview
-    --platform ios --environment preview --message "+ Schedule in an idea; move the orb from its menu"`. Or share
-    `~/Documents/budge-2` in Claude desktop → Settings → Claude Code → Remote Control, and Claude can publish itself.
 0. **Install the fresh build (2026-11-01, version 0.1.1)** — the app stopped opening on 0.12.11, and the phone couldn't
    stay open long enough to download the fix. Open on the iPhone and tap Install (it installs over Budge 2 and keeps
    your data): https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/2d44378f-817f-4893-9bea-7c5f850fbc33
@@ -29,6 +26,14 @@ From then on, a JavaScript-only fix reaches your phone with
 
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
+
+## 2026-11-04
+
+- **Published to the phone**: + Schedule in an idea, finishing an idea from Home, and the orb's grab and swell (EAS
+  Update, channel `preview`, iOS, runtime 0.1.1, group `cc4e7975-3050-4704-ae26-9df3bc78b0ec`, commit `649b92e`).
+  Published from the Mac with its EAS login; `EXPO_TOKEN` wasn't set in that session. 723 tests, `tsc`, iOS export
+  pass. It only reaches an install on runtime 0.1.1, so the fresh build ("Waiting on you", step 0) has to be on the
+  phone first; the last update before this was for runtime 0.1.0. Open the app twice to get it.
 
 ## 2026-11-03
 
@@ -50,8 +55,7 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   `tsc` pass. **What to check:** tap the orb, then hold it: the menu goes and the orb moves with your finger; let go
   anywhere; reopen the app: it's still there. Tap the orb with the menu open: it closes. Slide off the orb onto Today:
   Today opens.
-- **Not published yet:** this session couldn't reach the Mac (no folder shared through Remote Control). Publish both
-  2026-11-02 and 2026-11-03 with one `eas update` (see "Waiting on you").
+- **Published 2026-11-04** with 2026-11-02 in one update (group `cc4e7975-3050-4704-ae26-9df3bc78b0ec`).
 
 ## 2026-11-02
 
