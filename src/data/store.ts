@@ -264,7 +264,7 @@ export interface Store {
 }
 
 export const UNDO_LIMIT = 50;
-const S_READ_ONLY = "Budge 2 couldn't update its storage. Your things are safe and readable; changes are paused.";
+const S_READ_ONLY = "Budge couldn't update its storage. Your things are safe and readable; changes are paused.";
 /** SQL: kv rows that are NOT this phone's own (those are deleted on import). */
 const localKeep = () =>
   "not (key = 'touches.asked' or key like 'nav.%' or key = 'folder.open' or key like 'scroll.%' or key like 'calendar.%' or key = 'onboarded' or key = 'whatsnew.seen' or key = 'search.recent')";

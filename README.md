@@ -1,7 +1,7 @@
-# Budge 2
+# Budge
 
-Budge — operations management for people's lifestyles — rebuilt to the quality of the best apps
-there are. Same product, same rules, a separate app (`com.darthnoahjoseph.budge2`).
+Budge 2.0. Budge — operations management for people's lifestyles — rebuilt to the quality of the best
+apps there are. Same product, same rules, a separate app (`com.darthnoahjoseph.budge2`).
 
 ## Rules the code has to keep
 

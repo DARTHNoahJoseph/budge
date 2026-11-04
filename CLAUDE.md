@@ -1,5 +1,8 @@
 # Budge 2
 
+The app is called Budge (this is its 2.0); the GitHub repo is `DARTHNoahJoseph/budge`. The slug, bundle id, app group,
+`budge2://` scheme and `budge-2` export tag keep their names, and the local folder is still `~/Documents/budge-2`.
+
 Start here: read `docs/HANDOFF.md` — the bar (ten qualities from the best apps), current state, decisions, next steps.
 Nothing is done until it passes the ten qualities and the handoff's "Definition of done".
 Design: `docs/superpowers/specs/2026-10-09-budge-2-design.md`. Quality bar and its sources:

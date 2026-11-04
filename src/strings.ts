@@ -2,9 +2,9 @@ import type { Summary } from './logic/budge1/plan';
 
 /** Every user-facing line in Budge 2, in one place (ready for other languages; easy to hold to the voice rules). */
 export const S = {
-  appName: 'Budge 2',
+  appName: 'Budge',
   saveFailed: "That didn't save — it's back to how it was.",
-  readOnly: "Budge 2 couldn't update its storage. Your things are safe and readable; changes are paused.",
+  readOnly: "Budge couldn't update its storage. Your things are safe and readable; changes are paused.",
   homeTitle: 'Ideas',
   homeEmptyTitle: 'Nothing here yet',
   homeEmptyBody: 'Hold the orb and let go to catch a thought.',
@@ -106,7 +106,7 @@ export const S = {
   leaveSpace: 'Leave',
   sharedWith: (n: number) => (n <= 1 ? 'Shared — just you so far' : `Shared with ${n - 1} ${n === 2 ? 'other' : 'others'}`),
   inviteMessage: (space: string, code: string) =>
-    `Join “${space}” with me in Budge 2. In Budge 2, open Spaces → Join a shared space and paste this code: ${code}\n\nOr tap budge2://join/${code}`,
+    `Join “${space}” with me in Budge. In Budge, open Spaces → Join a shared space and paste this code: ${code}\n\nOr tap budge2://join/${code}`,
   stopSharingAsk: (space: string) => `Stop sharing “${space}”?`,
   stopSharingBody: 'It stays on your phone, just as it is. Everyone else’s copy goes.',
   leaveAsk: (space: string) => `Leave “${space}”?`,
@@ -119,7 +119,7 @@ export const S = {
   joinFailed: 'That code didn’t work. It may have been used, or it’s more than a week old — ask for a new one.',
   signInWhy: 'Sharing needs you to sign in, once — so the others know it’s you. Nothing private leaves your phone.',
   signInFailed: 'Signing in didn’t work. Try again in a moment.',
-  shareNeedsBuild: 'Sharing works in the Budge 2 app itself, not in Expo Go.',
+  shareNeedsBuild: 'Sharing works in the Budge app itself, not in Expo Go.',
   offline: 'Can’t reach Budge’s server right now. Your changes are safe here and will go when it’s back.',
   cantUndoShared: 'Someone else has changed it since — it can’t be undone now.',
   forWhom: (who: string) => `For ${who}`,
@@ -385,14 +385,14 @@ export const S = {
   resetOrb: 'Put the orb back at the bottom',
   orbHelp: 'Hold the orb and drag it anywhere. Tap it for the menu; hold and let go to catch a thought.',
   lock: {
-    title: 'Budge 2 is locked',
+    title: 'Budge is locked',
     unlock: 'Unlock',
-    prompt: 'Unlock Budge 2',
+    prompt: 'Unlock Budge',
     row: (method: string) => `Lock with ${method}`,
-    help: (method: string) => `Budge 2 asks for ${method} when it opens, and after you've been away more than a minute.`,
-    noPasscode: 'Set a passcode in iPhone Settings to lock Budge 2.',
-    turnOnPrompt: (method: string) => `Turn on ${method} for Budge 2`,
-    turnOffPrompt: (method: string) => `Turn off ${method} for Budge 2`,
+    help: (method: string) => `Budge asks for ${method} when it opens, and after you've been away more than a minute.`,
+    noPasscode: 'Set a passcode in iPhone Settings to lock Budge.',
+    turnOnPrompt: (method: string) => `Turn on ${method} for Budge`,
+    turnOffPrompt: (method: string) => `Turn off ${method} for Budge`,
   },
   budge1: {
     unreadable: "This file can't be read. Nothing was changed.",
@@ -412,7 +412,7 @@ export const S = {
       const n = s.folders + (s.logFolder ? 1 : 0);
       return `Imported ${n} ${n === 1 ? 'folder' : 'folders'} from Budge 1.`;
     },
-    monthlyNote: "Check these — monthly isn't in Budge 2 yet, so each is set for its next date:",
+    monthlyNote: "Check these — monthly isn't in Budge yet, so each is set for its next date:",
     droppedNote: (titles: string) => `Couldn't read a schedule for: ${titles}`,
     /** The confirmation's body: a line per non-zero count, then the monthly and unreadable-schedule notes. */
     summary: (s: Summary): string => {
@@ -454,7 +454,7 @@ export const S = {
     lookThemeDarkLight: "look theme dark light black",
     customizeTypefaceFontText: "customize typeface font text size",
     typefaceAndTextSize: "Typeface and text size",
-    budge: "Budge 2",
+    budge: "Budge",
     theQuickNote: "The quick note",
     thisIsHowYour: "This is how your folders and Today will read.",
     orbSizeBottomPosition: "orb size bottom position",

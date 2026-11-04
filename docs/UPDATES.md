@@ -9,6 +9,10 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
+00. **Don't pull or push in `~/Documents/budge-app`.** Its remote now leads to the Budge 2 code (see 2026-11-04). Budge 1's
+    old GitHub history is in `~/Documents/budge-app-github-backup-2026-11-04.bundle`; keep that file.
+    `~/Documents/budge-2` itself already points at the new repo. Any cloud environment still set to `budge-2` should be
+    switched to `DARTHNoahJoseph/budge`.
 0. **Install the fresh build (2026-11-01, version 0.1.1)** — the app stopped opening on 0.12.11, and the phone couldn't
    stay open long enough to download the fix. Open on the iPhone and tap Install (it installs over Budge 2 and keeps
    your data): https://expo.dev/accounts/darthdaddy/projects/budge-2/builds/2d44378f-817f-4893-9bea-7c5f850fbc33
@@ -29,6 +33,17 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-11-04
 
+- **Budge 2 is now Budge, version 2.0** (founder: "we can replace budge with budge 2 and budge 2 will just be the 2.0").
+  - **GitHub:** the repo is `DARTHNoahJoseph/budge`. The old `budge-app` repo was overwritten with Budge 2's 18 branches
+    and renamed, so its Budge 1 code and history are gone from GitHub; its `main` and `spaces` branches are saved in
+    `~/Documents/budge-app-github-backup-2026-11-04.bundle` (verified, complete). The old `budge-app` address redirects
+    to `budge`. The `budge-2` repo is still there, unchanged, and no longer updated.
+  - **The app's name:** "Budge" under the icon, on the widget, in iPhone's permission prompts and on screen (lock,
+    invite text, settings). Needs a new build to show under the icon. Kept on purpose: slug `budge-2`, bundle id,
+    app group, `budge2://` links and the `budge-2` export tag (changing these would break the Expo project, your data
+    or old exports); "Budge 2 export" wording in import and export (it tells those files from Budge 1's); and the
+    share sheet's "Budge 2 Share" (it also names a build target).
+  - What's new **0.12.16**. 723 tests, `tsc`, iOS export pass. **Not published or built yet.**
 - **Published to the phone**: + Schedule in an idea, finishing an idea from Home, and the orb's grab and swell (EAS
   Update, channel `preview`, iOS, runtime 0.1.1, group `cc4e7975-3050-4704-ae26-9df3bc78b0ec`, commit `649b92e`).
   Published from the Mac with its EAS login; `EXPO_TOKEN` wasn't set in that session. 723 tests, `tsc`, iOS export

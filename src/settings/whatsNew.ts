@@ -1,8 +1,9 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.15';
+export const APP_VERSION = '0.12.16';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'The app is called Budge now. This is Budge 2.0: same app, same ideas, nothing to move.',
     'Move the orb: tap it to open the menu, then drag the orb (or hold it) — the menu tucks back in, the orb swells a little with a tick, and it follows your finger anywhere. Let go and it stays there.',
     'Schedule an idea from inside it: open the Schedule tab and tap + Schedule. Choose One time, Every day or Certain days, all day or from–to, and for repeats every week or for 1, 2 or 4 weeks. Budge says what it will add before you tap Add (one Undo).',
     'An open idea is a folder now: the folder outline with its tab, glowing white until it has an urgency, then in that color. Folder tabs light up toward their tip. The card rises with the keyboard so nothing hides under it.',
