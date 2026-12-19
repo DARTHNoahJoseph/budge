@@ -2,7 +2,8 @@
  * Budge 2 — what the server's changes do to this phone (shared Spaces, Phase 8).
  *
  * The server makes a shared Space's id; the phone keeps its own, and SyncState remembers which is which (a Space
- * someone else shared arrives with the server's id as its phone id too). Fields this phone still has waiting to send
+ * someone else shared arrives with the server's id as its phone id too, unless another Space here already has that id;
+ * one of your own kept on the server, with the phone id it was made from). Fields this phone still has waiting to send
  * keep the phone's values (the rest of the row takes the server's): the phone's edit reaches the server right after,
  * and wins there. A row waiting whole (new, or deleted, here) is left as it is. Deletes arrive as tombstones. A Space
  * that's no longer in the pull was left, or stopped being shared: it goes from this phone — unless this phone shared
@@ -161,6 +162,23 @@ export function incoming(
 
   // Spaces: the pull lists every Space you're in, whole.
   const next: SyncState = { cursor: pull.cursor, spaces: {}, ...(state.sharing ? { sharing: state.sharing } : {}) };
+  /** A phone id no other server Space has here (a Space of this phone's that isn't linked yet is free to take). */
+  const free = (id: string) => id !== UNSORTED && !next.spaces[id] && !state.spaces[id];
+  /**
+   * The phone id for a server Space this phone hasn't linked yet. One of your own made by whole-Budge sync carries the
+   * phone id it was made from (client_ref): with it on, that's this phone's own Space if it's here and not linked
+   * (turned off and on again, or its answer was lost), else the id it takes here — the same on every phone of yours,
+   * so turning off and on again never makes a second copy. Otherwise the server's id, as before. Never an id another
+   * Space here already has (it would take that Space's place): then a new one.
+   */
+  const phoneId = (s: Row, server: string): string => {
+    const ref = typeof s.client_ref === 'string' ? s.client_ref : '';
+    if (on && ref && s.owner_id === me && free(ref) && (!!s.personal || !!phone.get('spaces', ref))) return ref;
+    if (free(server)) return server;
+    let n = 2;
+    while (!free(`${server}.${n}`) || phone.get('spaces', `${server}.${n}`)) n++;
+    return `${server}.${n}`;
+  };
   let position = nextSpacePosition;
   if (!on) for (const [id, e] of Object.entries(state.spaces)) if (e.personal) next.spaces[id] = e; // leftovers: untouched
   for (const s of pull.spaces) {
@@ -177,7 +195,7 @@ export function incoming(
       next.spaces[UNSORTED] = { server, owner: true, personal: true };
       continue; // no Space row on the phone
     }
-    id ??= server;
+    id ??= phoneId(s, server);
     toPhone.set(server, id);
     next.spaces[id] = { server, owner: s.owner_id === me, ...(!!s.personal ? { personal: true as const } : {}) };
     if (isWaiting('spaces', id)) continue;

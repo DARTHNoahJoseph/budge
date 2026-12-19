@@ -544,12 +544,14 @@ export function createSync(
     link(UNSORTED, { server, owner: true, personal: true });
   }
 
-  /** One of this phone's Spaces, as a personal server Space; a lost answer is found by its tag (incoming.ts). */
+  /**
+   * One of this phone's Spaces, as a personal server Space, tagged with its phone id: a lost answer is found by it, and
+   * every phone of yours links that Space to its own copy of it, or takes it with that id (incoming.ts).
+   */
   async function makePersonal(id: string): Promise<void> {
-    const ref = newRef();
-    if (!store.queuePushes([], { [SYNC_KEY]: JSON.stringify({ ...state(), sharing: { space: id, ref } }), ...addTodo(id) })) throw new Error('Couldn’t save');
+    if (!store.queuePushes([], addTodo(id))) throw new Error('Couldn’t save');
     const sp = store.getState().spaces[id];
-    const server = await remote.createSpace({ name: sp.name, color: sp.color, symbol: sp.symbol, client_ref: ref, personal: true });
+    const server = await remote.createSpace({ name: sp.name, color: sp.color, symbol: sp.symbol, client_ref: id, personal: true });
     link(id, { server, owner: true, personal: true });
   }
 

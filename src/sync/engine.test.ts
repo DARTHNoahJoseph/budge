@@ -2252,3 +2252,73 @@ test('whole: my other phone syncing halfway through my delete of an idea in two 
   assert.deepEqual(live(srv, w.both.id), [], 'and from the server');
   assert.deepEqual(livePlacements(srv, w.both.id), []);
 });
+
+test('whole: two phones turned off and on again, in either order — one server copy of each Space, and no Space twice on either phone', async () => {
+  for (const first of ['A', 'B'] as const) {
+    const srv = new FakeServer();
+    const w = wholeSetup(srv);
+    const { a } = w;
+    await a.sync.enableWhole();
+    const b = phone(srv, 'u-a');
+    await b.sync.enableWhole();
+    await b.sync.now();
+    // One phone turns it off; the other hears and goes off too. Then each turns it on again, the other one first.
+    const [off, other] = first === 'A' ? [a, b] : [b, a];
+    await off.sync.disableWhole();
+    await other.sync.now();
+    assert.equal(wholeOn(other.store.getState().kv), false, first);
+    await off.sync.enableWhole();
+    await off.sync.now();
+    await other.sync.enableWhole();
+    await other.sync.now();
+    for (let i = 0; i < 2; i++) {
+      await a.sync.now();
+      await b.sync.now();
+    }
+    const names = (st: Store) => Object.values(st.getState().spaces).map((x) => x.name).sort();
+    assert.deepEqual(srv.own('u-a').map((x) => x.name).sort(), ['Home', 'Unsorted', 'Work'], `${first}: the server`);
+    assert.deepEqual(names(a.store), ['Home', 'Work'], `${first}: A`);
+    assert.deepEqual(names(b.store), ['Home', 'Work'], `${first}: B`);
+    for (const p of [a.store, b.store]) {
+      assert.deepEqual(titles(p), ['Both', 'Home only', 'Loose'], first);
+      assert.equal(p.getState().folderSpaces[w.both.id].length, 2, `${first}: Both is in two Spaces`);
+      assert.deepEqual(p.pendingPushes(10), [], first);
+    }
+    assert.ok(wholeOn(a.store.getState().kv) && wholeOn(b.store.getState().kv), first);
+    everyLiveOnce(srv);
+  }
+});
+
+test('re-joining a Space whose old phone id is now one of my own Spaces takes a new phone id — neither is lost', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const { r, ctl } = holdable(srv, 'u-ed');
+  const ed = phone(srv, 'u-ed', r);
+  const s1 = olive.store.createSpace('S1', '#111111')!;
+  const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'olive line' }], spaceIds: [s1.id] }, 'Made')!;
+  const edS1 = await ed.sync.join(await olive.sync.share(s1.id), 'Ed');
+  const s1srv = serverOf(ed.store, edS1)!;
+  assert.equal(edS1, s1srv, 'a Space someone else shared takes the server’s id as its phone id');
+  await ed.sync.enableWhole();
+  // Ed is removed while his edit to X is unsent: S1 stays on his phone (private, with his work), then becomes his own.
+  ctl.hold = true;
+  const line = Object.values(ed.store.getState().blocks).find((b) => b.folderId === x.id)!;
+  ed.store.updateBlock(line.id, { body: 'ed edit' });
+  await ed.sync.now();
+  srv.unmember(s1srv, 'u-ed');
+  await ed.sync.now();
+  ctl.hold = false;
+  for (let i = 0; i < 2; i++) await ed.sync.now();
+  const mine = serverOf(ed.store, edS1)!;
+  assert.ok(mine && mine !== s1srv, 'his kept copy is one of his own Spaces now');
+  // Olive invites him back.
+  const again = await ed.sync.join(await olive.sync.invite(s1.id), 'Ed');
+  for (let i = 0; i < 2; i++) await ed.sync.now();
+  assert.notEqual(again, edS1, 'S1 has a new phone id');
+  assert.equal(serverOf(ed.store, again), s1srv);
+  assert.equal(serverOf(ed.store, edS1), mine, 'his own Space is still linked to his own copy');
+  assert.equal(srv.spaces.get(mine)?.personal, true);
+  assert.equal(ed.store.getState().spaces[again].name, 'S1');
+  assert.equal(ed.store.getState().spaces[edS1].name, 'S1');
+  assert.deepEqual(Object.keys(ed.store.getState().spaces).length, 2);
+});

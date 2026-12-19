@@ -420,3 +420,39 @@ test('sharedWithOthers: a synced Space counts as shared only if it isn’t one o
   assert.equal(sharedWithOthers({ server: 'x', owner: true }), true, 'shared by you');
   assert.equal(sharedWithOthers({ server: 'x', owner: false }), true, 'shared with you');
 });
+
+test('a Space of mine made by whole-Budge sync takes the phone id it was made from — or links to that Space here', () => {
+  const mine = (id: string, ref: string): Row => ({ ...pSpace(id), name: 'Work', client_ref: ref });
+  // A fresh phone: it takes the id every other phone of mine has.
+  let r = incoming(pulled({ spaces: [mine('srvW', 'work1')] }), phone({}), EMPTY_SYNC, ME, new Map(), 1, new Set(), true);
+  assert.deepEqual(r.state.spaces, { work1: { server: 'srvW', owner: true, personal: true } });
+  assert.deepEqual(keys(r.changes), ['+spaces:work1']);
+  // This phone has that Space, not linked (turned off and on again, or the answer was lost): linked, not made twice.
+  const p = phone({ spaces: [{ id: 'work1', name: 'Work', color: 'teal', symbol: null, position: 3 }] });
+  r = incoming(pulled({ spaces: [mine('srvW', 'work1')] }), p, EMPTY_SYNC, ME, new Map(), 9, new Set(), true);
+  assert.deepEqual(r.state.spaces, { work1: { server: 'srvW', owner: true, personal: true } });
+  assert.equal(r.changes.find((c) => c.table === 'spaces')!.row!.position, 3, 'the same Space, in its place');
+  // Linked here to another server Space already: a Space of its own (never taking the other's place).
+  const linked: SyncState = { cursor: '5', spaces: { work1: { server: 'srvOther', owner: true, personal: true } } };
+  r = incoming(pulled({ spaces: [mine('srvOther', 'x'), mine('srvW', 'work1')] }), p, linked, ME, new Map(), 9, new Set(), true);
+  assert.deepEqual(r.state.spaces, { work1: { server: 'srvOther', owner: true, personal: true }, srvW: { server: 'srvW', owner: true, personal: true } });
+  // With it off, a personal Space isn't taken at all; someone else's tag is never followed.
+  r = incoming(pulled({ spaces: [mine('srvW', 'work1')] }), p, EMPTY_SYNC, ME, new Map(), 9);
+  assert.deepEqual(r.state.spaces, {});
+  r = incoming(pulled({ spaces: [{ ...sSpace('srvS'), client_ref: 'work1' }] }), p, EMPTY_SYNC, ME, new Map(), 9, new Set(), true);
+  assert.deepEqual(Object.keys(r.state.spaces), ['srvS']);
+});
+
+test('a Space arriving under a server id that’s already another Space’s phone id here gets a new phone id', () => {
+  // My own Space, phone id "srvA" (I once joined srvA, then kept it), now linked to my own server copy srvMine.
+  const state: SyncState = { cursor: '5', spaces: { srvA: { server: 'srvMine', owner: true, personal: true }, [UNSORTED]: { server: 'srvU', owner: true, personal: true } } };
+  const p = phone({ spaces: [{ id: 'srvA', name: 'Home', color: 'teal', symbol: null, position: 1 }] });
+  const r = incoming(
+    pulled({ spaces: [sSpace('srvA'), pSpace('srvMine'), uSpace('srvU')] }),
+    p, state, ME, new Map(), 4, new Set(), true,
+  );
+  assert.deepEqual(r.state.spaces, {
+    'srvA.2': { server: 'srvA', owner: false }, srvA: { server: 'srvMine', owner: true, personal: true }, [UNSORTED]: { server: 'srvU', owner: true, personal: true },
+  });
+  assert.equal(r.changes.find((c) => c.table === 'spaces' && c.key === 'srvA.2')!.row!.position, 4);
+});
