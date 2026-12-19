@@ -99,10 +99,13 @@ select t.refused($$update public.spaces set personal = true where id = 'wbshared
   'owner can''t make a two-member Space personal');
 reset role;
 select t.is((select count(*) from public.spaces where id = 'wbshared001' and not personal), 1, 'the shared Space stays shared');
--- Back the other way: the owner can make a personal Space shared again (and an editor can't).
+-- Back the other way: the owner can make a personal Space shared again (and an editor can't), only with
+-- share_personal (it clears what was deleted there first; tested below).
 set role authenticated;
 select set_config('request.jwt.claim.sub', :olive, false);
-update public.spaces set personal = false where id = 'wbsoonmine1';
+select t.refused($$update public.spaces set personal = false where id = 'wbsoonmine1'$$, '42501', 'share it with share_personal',
+  'not by changing personal directly');
+select public.share_personal('wbsoonmine1');
 select t.is((select count(*) from public.spaces where id = 'wbsoonmine1' and not personal), 1, 'owner makes it shared again');
 update public.spaces set personal = true where id = 'wbsoonmine1';
 reset role;
@@ -118,6 +121,8 @@ select t.fails($$insert into public.spaces (name, color, personal, unsorted) val
 select t.fails($$update public.spaces set unsorted = false where unsorted$$, 'unsorted can''t be turned off');
 select t.fails($$update public.spaces set unsorted = true where id = 'wbsoonmine1'$$, 'a Space can''t become unsorted');
 select t.fails($$update public.spaces set personal = false where unsorted$$, 'unsorted stays personal');
+select t.refused($$select public.share_personal((select id from public.spaces where unsorted))$$, '42501', 'unsorted cannot change',
+  'unsorted can''t be shared');
 reset role;
 -- The phone has no grant to change unsorted; even a role that has one (the database here) is refused by the trigger.
 select t.refused($$update public.spaces set unsorted = false where unsorted and owner_id = '00000000-0000-0000-0000-000000000001'$$,
@@ -163,17 +168,17 @@ select set_config('request.jwt.claim.sub', :olive, false);
 select t.fails($$update public.placements set space_id = 'wbsoonmine1' where folder_id = 'folder0idea'$$, 'a placement can''t change Space');
 select t.fails($$update public.placements set folder_id = 'folder0else' where folder_id = 'folder0idea'$$, 'a placement can''t change idea');
 
--- ── Pull: your placements, in the same window as everything else ─────────────────────────────────────────────
-create temp table q0 as select public.pull('0') as j;
+-- ── pull_whole: your placements, in the same window as everything else (pull, for older builds, has none) ─────
+create temp table q0 as select public.pull_whole('0') as j;
 select t.is((select jsonb_array_length(j->'placements') from q0), 1, 'pull: Olive''s one placement');
 select t.is((select count(*) from q0, jsonb_array_elements(j->'placements') p where p ? 'txid'), 0, 'pull: no txid in placements');
 select t.is((select count(*) from q0, jsonb_array_elements(j->'spaces') s where (s->>'personal')::boolean and (s->>'unsorted')::boolean), 1,
   'pull: the Spaces say personal and unsorted');
 update public.placements set deleted_at = now() where folder_id = 'folder0idea';
-create temp table q1 as select public.pull((select j->>'cursor' from q0)) as j;
+create temp table q1 as select public.pull_whole((select j->>'cursor' from q0)) as j;
 select t.is((select count(*) from q1, jsonb_array_elements(j->'placements') p
   where p->>'folder_id' = 'folder0idea' and p->>'deleted_at' is not null), 1, 'pull: the tombstone comes through');
-create temp table q2 as select public.pull((select j->>'cursor' from q1)) as j;
+create temp table q2 as select public.pull_whole((select j->>'cursor' from q1)) as j;
 select t.is((select jsonb_array_length(j->'placements') from q2), 0, 'pull: nothing since');
 -- The phone writes placements as supabase-js upserts them (on conflict, every sent column is set again).
 insert into public.placements (space_id, folder_id, deleted_at) values ('wbshared001', 'folder0idea', null)
@@ -183,7 +188,7 @@ select t.is((select count(*) from public.placements where folder_id = 'folder0id
 reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :ed, false);
-select t.is((select jsonb_array_length(public.pull('0')->'placements')), 0, 'Ed''s pull has none of Olive''s placements');
+select t.is((select jsonb_array_length(public.pull_whole('0')->'placements')), 0, 'Ed''s pull has none of Olive''s placements');
 reset role;
 
 -- Leaving a Space, or being removed, takes your placements in it with you (and only yours).
@@ -225,7 +230,7 @@ insert into shared_codes select code from public.invites where space_id = 'wbsha
 set role authenticated;
 select set_config('request.jwt.claim.sub', :ed, false);
 select public.join_space((select code from shared_codes), 'Ed');
-select t.is((select count(*) from jsonb_array_elements(public.pull('0')->'placements') p where p->>'space_id' = 'wbshared001'), 0,
+select t.is((select count(*) from jsonb_array_elements(public.pull_whole('0')->'placements') p where p->>'space_id' = 'wbshared001'), 0,
   'after re-joining, Ed''s pull has no old placements');
 select t.is((select count(*) from public.spaces where id = 'wbshared001'), 1, 'Ed is back in');
 reset role;
@@ -239,13 +244,13 @@ create temp table olive_cursor as select '0'::text as cur;
 grant select, update on olive_cursor to authenticated;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :olive, false);
-update olive_cursor set cur = public.pull('0')->>'cursor';
+update olive_cursor set cur = public.pull_whole('0')->>'cursor';
 reset role;
 -- (Made as the database: Olive re-joins wbsoonmine1 after her cursor, as if from a fresh membership.)
 update public.members set joined_txid = pg_current_xact_id() where space_id = 'wbsoonmine1' and user_id = :olive;
 set role authenticated;
 select set_config('request.jwt.claim.sub', :olive, false);
-select t.is((select count(*) from jsonb_array_elements(public.pull((select cur from olive_cursor))->'placements') p
+select t.is((select count(*) from jsonb_array_elements(public.pull_whole((select cur from olive_cursor))->'placements') p
   where p->>'folder_id' = 'folder0soon'), 1, 'pull: a fresh join sends its placements whole');
 reset role;
 
@@ -323,7 +328,7 @@ select t.is((select count(*) from public.members where space_id = 'wboffshare1' 
 select t.is((select count(*) from public.placements where owner_id = :ed and space_id = 'wboffshare1'), 1, '…and Ed''s placement');
 set role authenticated;
 select set_config('request.jwt.claim.sub', :olive, false);
-create temp table off_pull as select public.pull('0') as j;
+create temp table off_pull as select public.pull_whole('0') as j;
 select t.is((select count(*) from off_pull, jsonb_array_elements(j->'spaces') s where s->>'id' = 'wboffshare1'), 1, 'pull: S is listed');
 select t.is((select count(*) from off_pull, jsonb_array_elements(j->'spaces') s where (s->>'personal')::boolean), 0,
   'pull: no personal or unsorted Space');
@@ -337,8 +342,8 @@ select set_config('request.jwt.claim.sub', :olive, false);
 insert into public.placements (space_id, folder_id, deleted_at) values ('wboffshare1', 'folder0offs', null)
   on conflict (owner_id, space_id, folder_id) do update
   set space_id = excluded.space_id, folder_id = excluded.folder_id, deleted_at = excluded.deleted_at;
--- unplace(): a tombstone.
-update public.placements set deleted_at = now() where space_id = 'wboffshare1' and folder_id in ('folder0offs');
+-- unplace(): a tombstone (each idea's placement in each of these Spaces, in one write).
+update public.placements set deleted_at = now() where space_id in ('wboffshare1') and folder_id in ('folder0offs');
 select t.is((select count(*) from public.placements where folder_id = 'folder0offs' and deleted_at is not null), 1, 'unplace: a tombstone');
 insert into public.placements (space_id, folder_id, deleted_at) values ('wboffshare1', 'folder0offs', null)
   on conflict (owner_id, space_id, folder_id) do update
@@ -353,3 +358,157 @@ select t.is((select count(*) from public.members where space_id = 'wboffshare1')
 select t.is((select count(*) from public.spaces where id = 'wboffshare1' and personal), 1, '…and it''s hers alone');
 select t.is((select count(*) from public.placements where owner_id = :ed and space_id = 'wboffshare1'), 0, '…Ed''s placements went with him');
 select t.is((select count(*) from public.folders where space_id = 'wboffshare1'), 2, '…and its ideas stay on the server');
+
+-- ── Stopping sharing, kept as yours: its unused invites go, so sharing it again never brings an old code back ───
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into public.spaces (id, name, color) values ('wbinvites01', 'Inv', 't');
+set role authenticated;
+insert into public.invites (space_id) values ('wbinvites01');
+reset role;
+create temp table stop_codes as select code from public.invites where space_id = 'wbinvites01';
+grant select on stop_codes to authenticated;
+select t.is((select count(*) from stop_codes), 1, 'an invite to the shared Space');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+update public.spaces set personal = true where id = 'wbinvites01';
+reset role;
+select t.is((select count(*) from public.invites where space_id = 'wbinvites01'), 0, 'made hers alone: its invites are gone');
+set role authenticated;
+select public.share_personal('wbinvites01');
+select set_config('request.jwt.claim.sub', :mal, false);
+select t.refused($$select public.join_space((select code from stop_codes))$$, 'P0001', 'invite not valid',
+  'shared again: a code from before doesn''t let anyone in');
+reset role;
+select t.is((select count(*) from public.members where space_id = 'wbinvites01'), 1, 'still only Olive');
+
+-- ── Sharing one of your own Spaces in place (share_personal): what was deleted there is blanked first ──────────
+-- Olive's personal Space P: an idea she keeps (with a line), and an idea, a line, a time and a check-in she deleted;
+-- and a line Ed wrote back when P was shared, which she deleted (its history holds his words).
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into public.spaces (id, name, color, personal) values ('wbsharepers', 'P', 't', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values
+  ('folder0keep', 'wbsharepers', 'kept idea', 1, 1), ('folder0gone', 'wbsharepers', 'my private deleted idea', 5, 6);
+insert into public.blocks (id, space_id, folder_id, kind, body, position) values
+  ('block0keep1', 'wbsharepers', 'folder0keep', 'text', 'kept line', 1),
+  ('block0gone1', 'wbsharepers', 'folder0keep', 'check', 'my deleted line', 2);
+insert into public.schedules (id, space_id, folder_id, recur, days, start_minute, duration_minutes, assigned_to) values
+  ('sched0gone1', 'wbsharepers', 'folder0keep', 'weekly', '1', 600, 30, :olive);
+insert into public.occurrences (id, space_id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status, assigned_to) values
+  ('occur0gone1', 'wbsharepers', 'folder0keep', 'sched0gone1', '2026-12-14', 600, 30, 'user', 'done', :olive);
+select set_config('request.jwt.claim.sub', :ed, false);
+insert into public.blocks (id, space_id, folder_id, kind, body, position) values ('block0ed001', 'wbsharepers', 'folder0keep', 'text', 'ed''s old words', 3);
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+create temp table share_c0 as select public.pull_whole('0')->>'cursor' as cur;
+update public.folders set deleted_at = now() where id = 'folder0gone';
+update public.blocks set deleted_at = now() where id in ('block0gone1', 'block0ed001');
+update public.schedules set deleted_at = now() where id = 'sched0gone1';
+update public.occurrences set deleted_at = now() where id = 'occur0gone1';
+create temp table share_c1 as select public.pull_whole('0')->>'cursor' as cur;
+reset role;
+select t.is((select count(*) from public.history where space_id = 'wbsharepers' and row_id = 'block0ed001'), 1, 'the history of Ed''s line');
+create temp table share_stamps as
+  select 'folders' as tbl, id, txid, updated_at, updated_by from public.folders where space_id = 'wbsharepers' and deleted_at is not null
+  union all select 'blocks', id, txid, updated_at, updated_by from public.blocks where space_id = 'wbsharepers' and deleted_at is not null
+  union all select 'schedules', id, txid, updated_at, updated_by from public.schedules where space_id = 'wbsharepers' and deleted_at is not null
+  union all select 'occurrences', id, txid, updated_at, updated_by from public.occurrences where space_id = 'wbsharepers' and deleted_at is not null;
+select t.is((select count(*) from share_stamps), 5, 'five things deleted in P');
+-- Only its owner, signed in; never the unsorted Space (above); not anon.
+reset role;
+select t.is(has_function_privilege('anon', 'public.share_personal(text)', 'execute')::int, 0, 'share_personal: not anon');
+select t.is(has_function_privilege('authenticated', 'public.share_personal(text)', 'execute')::int, 1, 'share_personal: authenticated');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '', false);
+select t.refused($$select public.share_personal('wbsharepers')$$, '28000', 'not signed in', 'share_personal: no one signed in');
+select set_config('request.jwt.claim.sub', :mal, false);
+select t.refused($$select public.share_personal('wbsharepers')$$, '42501', 'only the owner can change personal', 'Mal can''t share Olive''s Space');
+select t.refused($$select public.share_personal('nosuchspace')$$, '42501', 'only the owner can change personal', 'nor a Space that isn''t there');
+reset role;
+select t.is((select count(*) from public.spaces where id = 'wbsharepers' and personal), 1, 'P is still hers alone');
+select t.is((select count(*) from public.folders where id = 'folder0gone' and title = 'my private deleted idea'), 1, '…untouched');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+select public.share_personal('wbsharepers');
+reset role;
+select t.is((select count(*) from public.spaces where id = 'wbsharepers' and not personal), 1, 'shared: P isn''t personal now');
+select t.is((select count(*) from public.folders where id = 'folder0gone' and title = '' and color is null and gravity is null
+  and created_at = 0 and touched_at = 0 and deleted_at is not null), 1, 'the deleted idea: blank, still deleted');
+select t.is((select count(*) from public.blocks where id in ('block0gone1', 'block0ed001') and body = '' and checked = 0
+  and deleted_at is not null and folder_id = 'folder0keep'), 2, 'the deleted lines: blank, still deleted, still its idea''s');
+select t.is((select count(*) from public.schedules where id = 'sched0gone1' and days is null and start_minute is null
+  and assigned_to is null and deleted_at is not null), 1, 'the deleted time: blank');
+select t.is((select count(*) from public.occurrences where id = 'occur0gone1' and date = '' and start_minute = 0 and status = ''
+  and assigned_to is null and deleted_at is not null), 1, 'the deleted check-in: blank');
+select t.is((select count(*) from share_stamps st where st.txid = case st.tbl
+  when 'folders' then (select r.txid from public.folders r where r.space_id = 'wbsharepers' and r.id = st.id)
+  when 'blocks' then (select r.txid from public.blocks r where r.space_id = 'wbsharepers' and r.id = st.id)
+  when 'schedules' then (select r.txid from public.schedules r where r.space_id = 'wbsharepers' and r.id = st.id)
+  else (select r.txid from public.occurrences r where r.space_id = 'wbsharepers' and r.id = st.id) end), 5,
+  'each keeps its stamp (txid): nothing to send again to phones that have the delete');
+select t.is((select count(*) from share_stamps st join public.blocks r on r.space_id = 'wbsharepers' and r.id = st.id
+  where r.updated_at = st.updated_at and r.updated_by is not distinct from st.updated_by), 2, '…and its updated_at and updated_by');
+select t.is((select count(*) from public.folders where id = 'folder0keep' and title = 'kept idea' and deleted_at is null), 1, 'the kept idea is as it was');
+select t.is((select count(*) from public.blocks where id = 'block0keep1' and body = 'kept line'), 1, '…and its line');
+select t.is((select count(*) from public.history where space_id = 'wbsharepers' and row_id = 'block0ed001'), 0, 'the deleted line''s history is gone');
+-- Olive's other phone, last synced before the deletes, still gets them; one synced after them gets nothing again.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+create temp table share_other as select public.pull_whole((select cur from share_c0)) as j;
+select t.is((select count(*) from share_other, jsonb_array_elements(j->'folders') f where f->>'id' = 'folder0gone' and f->>'deleted_at' is not null), 1,
+  'Olive''s other phone gets the deleted idea''s tombstone');
+select t.is((select count(*) from share_other, jsonb_array_elements(j->'blocks') b where b->>'deleted_at' is not null and b->>'folder_id' = 'folder0keep'), 2,
+  '…and the deleted lines'' (with their idea)');
+select t.is((select count(*) from jsonb_array_elements(public.pull_whole((select cur from share_c1))->'folders') f where f->>'space_id' = 'wbsharepers'), 0,
+  'one that already had them gets nothing again');
+insert into public.invites (space_id) values ('wbsharepers');
+reset role;
+create temp table share_codes as select code from public.invites where space_id = 'wbsharepers';
+grant select on share_codes to authenticated;
+-- Ed joins: nothing that was deleted reaches him, by pull or by reading the tables.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+select public.join_space((select code from share_codes), 'Ed');
+create temp table share_ed as select public.pull_whole('0') as j, public.pull('0') as old;
+select t.is((select (j::text ~ 'private deleted|deleted line|old words|2026-12-14' or old::text ~ 'private deleted|deleted line|old words|2026-12-14')::int from share_ed), 0,
+  'Ed''s pull has none of what was deleted in P');
+select t.is((select count(*) from share_ed, jsonb_array_elements(j->'folders') f where f->>'id' = 'folder0gone' and f->>'deleted_at' is not null), 1,
+  '…just its tombstone');
+select t.is((select count(*) from share_ed, jsonb_array_elements(j->'folders') f where f->>'title' = 'kept idea'), 1, '…and the idea she kept');
+select t.is((select count(*) from public.folders where id = 'folder0gone' and title <> ''), 0, 'Ed reads nothing of the deleted idea');
+select t.is((select count(*) from public.history where space_id = 'wbsharepers'), 0, 'nor any history of what was deleted');
+reset role;
+
+-- ── pull (older builds) leaves out your own Spaces; pull_whole has everything ─────────────────────────────────
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into public.spaces (id, name, color, personal) values ('wbpullpers1', 'Own', 't', true);
+insert into public.spaces (id, name, color, personal, unsorted) values ('wbpullunso1', 'Unsorted', 't', true, true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values
+  ('folder0pull', 'wbpullpers1', 'own idea', 1, 1), ('folder0unso', 'wbpullunso1', 'loose idea', 1, 1);
+insert into public.blocks (id, space_id, folder_id, kind, body, position) values ('block0pull1', 'wbpullpers1', 'folder0pull', 'text', 'own line', 1);
+insert into public.placements (space_id, folder_id) values ('wbpullpers1', 'folder0pull'), ('wbsharepers', 'folder0pull');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+create temp table pulls as select public.pull('0') as old, public.pull_whole('0') as j;
+select t.is((select count(*) from pulls, jsonb_array_elements(old->'spaces') s where (s->>'personal')::boolean), 0, 'pull: no Space of hers alone');
+select t.is((select count(*) from pulls, jsonb_array_elements(old->'spaces') s where s->>'id' = 'wbsharepers'), 1, 'pull: the shared one is there');
+select t.is((select count(*) from pulls, jsonb_array_elements(old->'members') m where m->>'space_id' in ('wbpullpers1', 'wbpullunso1')), 0, 'pull: no members of them');
+select t.is((select count(*) from pulls, jsonb_array_elements(old->'folders') f where f->>'space_id' in ('wbpullpers1', 'wbpullunso1')), 0, 'pull: no ideas in them');
+select t.is((select count(*) from pulls, jsonb_array_elements(old->'blocks') f where f->>'space_id' = 'wbpullpers1'), 0, 'pull: no lines in them');
+select t.is((select (old ? 'placements')::int from pulls), 0, 'pull: no placements');
+select t.is((select count(*) from pulls, jsonb_array_elements(j->'spaces') s where s->>'id' in ('wbpullpers1', 'wbpullunso1', 'wbsharepers')), 3, 'pull_whole: every Space');
+select t.is((select count(*) from pulls, jsonb_array_elements(j->'folders') f where f->>'id' in ('folder0pull', 'folder0unso')), 2, 'pull_whole: their ideas');
+select t.is((select count(*) from pulls, jsonb_array_elements(j->'blocks') f where f->>'id' = 'block0pull1'), 1, 'pull_whole: their lines');
+select t.is((select count(*) from pulls, jsonb_array_elements(j->'placements') p where p->>'folder_id' = 'folder0pull'), 2, 'pull_whole: her placements');
+reset role;
+select t.is(has_function_privilege('anon', 'public.pull_whole(text)', 'execute')::int, 0, 'pull_whole: not anon');
+select t.is(has_function_privilege('authenticated', 'public.pull_whole(text)', 'execute')::int, 1, 'pull_whole: authenticated');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '', false);
+select t.refused($$select public.pull_whole('0')$$, '28000', 'not signed in', 'pull_whole: no one signed in');
+
+-- ── is_personal answers only for a Space you're in ───────────────────────────────────────────────────────────
+select set_config('request.jwt.claim.sub', :olive, false);
+select t.is(public.is_personal('wbpullpers1')::int, 1, 'Olive: her own Space is personal');
+select set_config('request.jwt.claim.sub', :mal, false);
+select t.is(public.is_personal('wbpullpers1')::int, 0, 'Mal: no answer about a Space he isn''t in');
+reset role;
