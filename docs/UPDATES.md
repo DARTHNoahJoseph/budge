@@ -33,6 +33,9 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-12-19
 
+- **Spec: Budge as the AI station (MCP)**, for the founder's review: `docs/superpowers/specs/2026-12-19-budge-ai-station-design.md`.
+  AIs connect by link and sign-in, see your whole Budge, add freely while edits ask, claim, hand off and ping through
+  inboxes; the Station page and the orb dot show what needs you. Five parts, whole-Budge sync first. Nothing built yet.
 - **The Live Activity is just the orb now** (founder: it "takes up the whole top area and can't be removed"). On the
   Dynamic Island, at rest: the still orb alone beside the camera (it used to stretch across the top with the time).
   **Hold it** and the island opens downward with the point, its countdown and **Hide**. Hide puts it away for that
