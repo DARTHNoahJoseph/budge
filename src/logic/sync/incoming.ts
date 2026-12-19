@@ -9,17 +9,24 @@
  * it, then it simply becomes private again — and so do folders this phone still had edits waiting to send for (removed
  * while offline: their work isn't lost). Pins and a Space's place in the bar stay this phone's own.
  *
+ * Whole-Budge sync: a pulled Space with `personal` is one of this person's own Spaces kept on the server (SyncState
+ * remembers it, and it follows the server's flag on every pull); the one with `unsorted` is the hidden Space for ideas
+ * in no Space, `UNSORTED` here, which has no Space row and no folder_spaces links on the phone. `placements` say which
+ * other Spaces an idea is in (one link each; a tombstone unlinks, but never an idea's home in the same pull). A personal
+ * Space gone from the pull is removed from the phone (its ideas stay, just in no Space) while unsorted is still there;
+ * with unsorted gone too, it was turned off elsewhere (`wholeOff`): everything stays and the entries go.
+ *
  * Pure: given the pull and the phone's rows, it returns the row changes to apply and the new sync state.
  */
 import type { Row, Table } from '../../data/rows';
-import type { SyncTable, View } from './outgoing';
+import { UNSORTED, type SyncTable, type View } from './outgoing';
 import { colorForGravity, gravityForColor } from '../folder/urgency';
 
 export interface SyncState {
   /** The pull cursor ('0' before the first pull). */
   cursor: string;
   /** Phone Space id → its server id, and whether this person owns it. */
-  spaces: Record<string, { server: string; owner: boolean }>;
+  spaces: Record<string, { server: string; owner: boolean; personal?: true }>;
   /**
    * A Space this phone was sharing when it last heard nothing back, and the tag it gave it: if the server made it
    * anyway, the Space with that tag is this one (not a new one).
@@ -38,6 +45,8 @@ export interface Pulled {
   blocks: Row[];
   schedules: Row[];
   occurrences: Row[];
+  /** This person's own placements (missing from an older server). */
+  placements?: Row[];
 }
 
 export interface Change { table: Table; key: string; row: Row | null }
@@ -91,7 +100,7 @@ export function incoming(
   nextSpacePosition: number,
   /** Spaces this phone just left itself: they go, even with edits still waiting. */
   leaving: ReadonlySet<string> = new Set(),
-): { changes: Change[]; state: SyncState; members: Member[]; revive: { table: SyncTable; id: string }[] } {
+): { changes: Change[]; state: SyncState; members: Member[]; revive: { table: SyncTable; id: string }[]; wholeOff: boolean } {
   const revive: { table: SyncTable; id: string }[] = [];
   const changes = new Map<string, Change>();
   const set = (table: Table, key: string, row: Row | null) => changes.set(`${table}\u0001${key}`, { table, key, row });
@@ -122,9 +131,14 @@ export function incoming(
       id = lost.space; // the share whose answer was lost
       delete next.sharing;
     }
+    if (!!s.unsorted) {
+      toPhone.set(server, UNSORTED);
+      next.spaces[UNSORTED] = { server, owner: true, personal: true };
+      continue; // no Space row on the phone
+    }
     id ??= server;
     toPhone.set(server, id);
-    next.spaces[id] = { server, owner: s.owner_id === me };
+    next.spaces[id] = { server, owner: s.owner_id === me, ...(!!s.personal ? { personal: true as const } : {}) };
     if (isWaiting('spaces', id)) continue;
     const have = phone.get('spaces', id);
     set('spaces', id, keep('spaces', id, { id, name: s.name, color: s.color, symbol: s.symbol ?? null, position: have ? have.position : position++ }));
@@ -138,7 +152,7 @@ export function incoming(
 
   // Folders and their lines leave together.
   const dropFolder = (folderId: string, spaceId: string) => {
-    set('folder_spaces', link(folderId, spaceId), null);
+    if (spaceId !== UNSORTED) set('folder_spaces', link(folderId, spaceId), null);
     if (arriving.has(folderId)) return; // it lives on, in the Space it moved to
     if (phone.spacesOf(folderId).some((s) => s !== spaceId)) return; // still in one of this phone's other Spaces
     removed.add(folderId);
@@ -150,6 +164,12 @@ export function incoming(
   const hasWaiting = (f: string) => !!held('folders', f) || phone.childrenOf(f).some((ch) => !!held(ch.table, String(ch.row.id)));
   for (const [id, s] of Object.entries(state.spaces)) {
     if (next.spaces[id]) continue;
+    if (s.owner && s.personal && next.spaces[UNSORTED]) {
+      // a personal Space removed elsewhere: it goes, its ideas stay (in no Space, or their others)
+      for (const f of phone.foldersIn(id)) set('folder_spaces', link(f, id), null);
+      set('spaces', id, null);
+      continue;
+    }
     if (s.owner) continue; // you shared it: it stays on your phone, private again
     let kept = false;
     for (const f of phone.foldersIn(id)) {
@@ -160,6 +180,7 @@ export function incoming(
   }
 
   const live = new Set<string>(); // folders that exist after this pull
+  const homes = new Set<string>(); // links this pull's folder rows made
   const dead = (r: Row) => r.deleted_at !== null && r.deleted_at !== undefined;
   // Live rows first, so a moved folder's new link is in place before its old Space's tombstone is read.
   for (const r of [...pull.folders.filter((x) => !dead(x)), ...pull.folders.filter(dead)]) {
@@ -175,7 +196,10 @@ export function incoming(
     }
     const have = phone.get('folders', id);
     set('folders', id, keep('folders', id, { ...oneUrgency(pick(r, PHONE_COLUMNS.folders)), deleted_at: null, pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
-    set('folder_spaces', link(id, space), { folder_id: id, space_id: space });
+    if (space !== UNSORTED) {
+      set('folder_spaces', link(id, space), { folder_id: id, space_id: space });
+      homes.add(link(id, space));
+    }
     live.add(id);
   }
 
@@ -196,6 +220,25 @@ export function incoming(
     }
   }
 
+  // Placements: the other Spaces an idea is in. Tombstones first, so a live one for the same link wins.
+  const placed = pull.placements ?? [];
+  const here = (f: string) => !removed.has(f) && (live.has(f) || !!phone.get('folders', f));
+  for (const pl of placed.filter(dead)) {
+    const space = toPhone.get(String(pl.space_id));
+    const f = String(pl.folder_id);
+    if (space === undefined || space === UNSORTED || homes.has(link(f, space))) continue;
+    set('folder_spaces', link(f, space), null);
+  }
+  for (const pl of placed.filter((x) => !dead(x))) {
+    const space = toPhone.get(String(pl.space_id));
+    const f = String(pl.folder_id);
+    if (space === undefined || space === UNSORTED || !here(f)) continue;
+    set('folder_spaces', link(f, space), { folder_id: f, space_id: space });
+  }
+
+  const wholeOff = !!state.spaces[UNSORTED] && !next.spaces[UNSORTED];
+  if (wholeOff) for (const [id, e] of Object.entries(next.spaces)) if (e.personal) delete next.spaces[id];
+
   const members: Member[] = pull.members.map((m) => ({
     spaceId: toPhone.get(String(m.space_id)) ?? String(m.space_id),
     userId: String(m.user_id),
@@ -203,5 +246,5 @@ export function incoming(
     name: String(m.display_name ?? ''),
   }));
 
-  return { changes: [...changes.values()], state: next, members, revive };
+  return { changes: [...changes.values()], state: next, members, revive, wholeOff };
 }
