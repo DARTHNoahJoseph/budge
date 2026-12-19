@@ -202,6 +202,14 @@ function revived(view: View, rows: { table: SyncTable; id: string }[], shared: S
   return out;
 }
 
+/** The longest Space name the server keeps (characters): a longer one goes up cut to fit (and comes back so). */
+export const SPACE_NAME_MAX = 200;
+const fitName = (name: string) => [...name].slice(0, SPACE_NAME_MAX).join('');
+/** A Space's fields as the server takes them. */
+function spaceFields(row: Row): Row {
+  return typeof row.name === 'string' ? { ...row, name: fitName(row.name) } : row;
+}
+
 /** A random tag for a Space being shared. */
 function newRef(): string {
   let r = '';
@@ -338,7 +346,7 @@ export function createSync(
         }
         const items = byTable.get(table) ?? [];
         if (table === 'spaces') {
-          for (const p of items) if (p.row) await attempt(() => remote.updateSpace(spaces[p.spaceId].server, p.row!));
+          for (const p of items) if (p.row) await attempt(() => remote.updateSpace(spaces[p.spaceId].server, spaceFields(p.row!)));
           continue;
         }
         if (table === 'placements') {
@@ -557,7 +565,7 @@ export function createSync(
   async function makePersonal(id: string): Promise<void> {
     if (!store.queuePushes([], addTodo(id))) throw new Error('Couldn’t save');
     const sp = store.getState().spaces[id];
-    const server = await remote.createSpace({ name: sp.name, color: sp.color, symbol: sp.symbol, client_ref: id, personal: true });
+    const server = await remote.createSpace({ name: fitName(sp.name), color: sp.color, symbol: sp.symbol, client_ref: id, personal: true });
     link(id, { server, owner: true, personal: true });
   }
 
@@ -605,7 +613,13 @@ export function createSync(
       for (const sp of mine) {
         if (!on() || stopping) return;
         if (state().spaces[sp.id] || !store.getState().spaces[sp.id]) continue;
-        await makePersonal(sp.id);
+        try {
+          await makePersonal(sp.id);
+        } catch (e) {
+          // One the server refuses for good stays on the phone, not on the server (tried again next sync); it never
+          // holds up the others, or the server copy of a Space deleted here going.
+          if (!isPermanent(e)) throw e;
+        }
       }
     } finally {
       queueMade(); // what was made goes up, even if a later one failed
@@ -698,7 +712,7 @@ export function createSync(
         const ref = newRef();
         store.applyRemote([], { [SYNC_KEY]: JSON.stringify({ ...state(), sharing: { space: spaceId, ref } }) });
         const sp = store.getState().spaces[spaceId];
-        const server = await remote.createSpace({ name: sp.name, color: sp.color, symbol: sp.symbol, client_ref: ref });
+        const server = await remote.createSpace({ name: fitName(sp.name), color: sp.color, symbol: sp.symbol, client_ref: ref });
         const was = state();
         const next: SyncState = { cursor: was.cursor, spaces: { ...was.spaces, [spaceId]: { server, owner: true } } };
         // Everything whose home is now this Space goes up (and leaves the Space it lived in, if it moved) — queued in

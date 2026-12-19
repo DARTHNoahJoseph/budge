@@ -121,6 +121,7 @@ class FakeServer {
       },
       async createSpace(f) {
         guard();
+        if ([...f.name].length > 200) throw refuse('23514', 'spaces_name_check'); // check (length(name) <= 200)
         if (f.unsorted && !f.personal) throw refuse('23514');
         if (f.unsorted && srv.own(me).some((s) => s.unsorted)) throw refuse('23505', 'spaces_one_unsorted');
         const id = `srv${++srv.n}`;
@@ -136,6 +137,7 @@ class FakeServer {
         guard();
         if (!member(id)) throw Object.assign(new Error('rls'), { code: '42501' });
         const was = srv.spaces.get(id)!;
+        if ('name' in f && [...String(f.name)].length > 200) throw refuse('23514', 'spaces_name_check');
         if ('unsorted' in f && !!f.unsorted !== !!was.unsorted) throw refuse('42501', 'unsorted cannot change');
         if ('personal' in f && !!f.personal !== !!was.personal) {
           if (was.owner_id !== me) throw refuse('42501', 'only the owner can change personal');
@@ -2396,4 +2398,55 @@ test('whole: I stop sharing a Space (kept as mine), then share it again — an i
   assert.deepEqual(titles(mal.store), []);
   await mal.sync.join(fresh, 'Mal');
   assert.deepEqual(titles(mal.store), ['X']);
+});
+
+// ── A Space the server won't take ────────────────────────────────────────────────────────────────────────────────
+
+test('a Space name longer than the server keeps (200) goes up cut to fit — made, shared, or renamed', async () => {
+  const long = 'Ä'.repeat(150) + '😀'.repeat(150); // 300 characters (450 UTF-16 units)
+  const fit = 'Ä'.repeat(150) + '😀'.repeat(50);
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  w.a.store.updateSpace(w.work.id, { name: long });
+  await w.a.sync.enableWhole();
+  await w.a.sync.now();
+  assert.equal(srv.spaces.get(serverOf(w.a.store, w.work.id)!)!.name, fit, 'made as one of mine');
+  assert.equal(w.a.store.getState().spaces[w.work.id].name, fit, 'and the phone takes the server’s name back, as every phone of mine does');
+  w.a.store.updateSpace(w.home.id, { name: long });
+  await w.a.sync.now();
+  assert.equal(srv.spaces.get(serverOf(w.a.store, w.home.id)!)!.name, fit, 'renamed');
+  const olive = phone(srv, 'u-olive');
+  const s = olive.store.createSpace(long, '#111111')!;
+  await olive.sync.share(s.id);
+  assert.equal(srv.spaces.get(serverOf(olive.store, s.id)!)!.name, fit, 'shared');
+});
+
+test('whole: a Space the server refuses for good is left on the phone — the other Spaces are still made, and a deleted one’s copy still goes', async () => {
+  const srv = new FakeServer();
+  const r = srv.remote('u-a');
+  const make = r.createSpace.bind(r);
+  let refused = 0;
+  r.createSpace = async (f) => {
+    if (f.name === 'Odd') {
+      refused++;
+      throw Object.assign(new Error('refused'), { code: '23514' });
+    }
+    return make(f);
+  };
+  const w = wholeSetup(srv, {}, r);
+  const odd = w.a.store.createSpace('Odd', '#999999')!;
+  const oddIdea = w.a.store.createFolderWith({ title: 'In Odd', lines: [], spaceIds: [odd.id] }, 'Made')!;
+  w.a.store.moveSpace(odd.id, w.work.id); // made first, before Work and Home
+  await w.a.sync.enableWhole();
+  assert.equal(await w.a.sync.now(), true, 'a sync with it isn’t a failure');
+  assert.ok(refused >= 1);
+  assert.deepEqual(srv.own('u-a').map((x) => x.name).sort(), ['Home', 'Unsorted', 'Work']);
+  assert.equal(serverOf(w.a.store, odd.id), undefined, 'not linked');
+  assert.equal(w.a.store.getState().spaces[odd.id].name, 'Odd', 'still on the phone');
+  assert.ok(w.a.store.getState().folders[oddIdea.id], 'with its idea');
+  assert.equal(live(srv, w.both.id).length, 1);
+  const homeServer = serverOf(w.a.store, w.home.id)!;
+  w.a.store.deleteSpace(w.home.id);
+  assert.equal(await w.a.sync.now(), true);
+  assert.equal(srv.spaces.has(homeServer), false, 'a deleted Space’s server copy still goes');
 });
