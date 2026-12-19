@@ -134,6 +134,22 @@ grant insert (personal, unsorted) on public.spaces to authenticated;
 grant update (personal) on public.spaces to authenticated;
 grant execute on function public.is_personal(text) to authenticated;
 
+-- ── Turning it off ──────────────────────────────────────────────────────────────────────────────────────────────
+
+-- Deletes your server copy in one transaction: all your placements, and every personal Space you own (unsorted is
+-- always personal) with everything in it. Spaces shared with others stay. One step, so another phone of yours never
+-- pulls a half-finished state (a personal Space gone while unsorted is still there would read as "deleted").
+-- Runs as you: row-level security lets an owner delete their own Spaces and placements, and the cascades do the rest.
+create function public.disable_whole() returns void
+language plpgsql set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  delete from public.placements p where p.owner_id = auth.uid();
+  delete from public.spaces s where s.owner_id = auth.uid() and s.personal;
+end $$;
+revoke execute on function public.disable_whole() from public, anon, authenticated;
+grant execute on function public.disable_whole() to authenticated;
+
 -- ── Pulling ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 -- As before (20261019000001_shared_spaces.sql), plus 'placements': your own, in your Spaces, in the same window and

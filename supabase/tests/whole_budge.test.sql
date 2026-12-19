@@ -260,3 +260,72 @@ select t.is((select count(*) from public.placements where space_id = 'wbsoonmine
 -- Deleting the account deletes the rest.
 delete from auth.users where id = :olive;
 select t.is((select count(*) from public.placements where owner_id = :olive), 0, 'deleting the account deletes its placements');
+
+-- ── Turning whole-Budge off: one step, so no other phone pulls a half-finished state ──────────────────────────
+-- Olive again, with two personal Spaces, her unsorted one, and a Space S shared with Ed. (Fixtures made as the
+-- database, with Olive as the caller, so the ids read well.)
+insert into auth.users (id) values (:olive);
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into public.spaces (id, name, color, personal) values ('wboffpers01', 'P1', 't', true), ('wboffpers02', 'P2', 't', true);
+insert into public.spaces (id, name, color, personal, unsorted) values ('wboffunsort', 'Unsorted', 't', true, true);
+insert into public.spaces (id, name, color) values ('wboffshare1', 'S', 't');
+insert into public.members (space_id, user_id, role) values ('wboffshare1', :ed, 'editor');
+insert into public.folders (id, space_id, title, created_at, touched_at) values
+  ('folder0off1', 'wboffpers01', 'p1', 1, 1), ('folder0off2', 'wboffpers02', 'p2', 1, 1),
+  ('folder0off3', 'wboffunsort', 'u', 1, 1), ('folder0offs', 'wboffshare1', 's', 1, 1);
+insert into public.blocks (id, space_id, folder_id, kind, body, position) values
+  ('block0off01', 'wboffpers01', 'folder0off1', 'text', 'a', 1), ('block0off03', 'wboffunsort', 'folder0off3', 'text', 'c', 1),
+  ('block0offs1', 'wboffshare1', 'folder0offs', 'text', 's', 1);
+insert into public.placements (space_id, folder_id) values
+  ('wboffpers01', 'folder0off1'), ('wboffpers02', 'folder0off1'), ('wboffunsort', 'folder0off3'), ('wboffshare1', 'folder0offs');
+-- Ed's own things: a folder and a placement in S, and a personal Space of his.
+select set_config('request.jwt.claim.sub', :ed, false);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('folder0offe', 'wboffshare1', 'ed', 1, 1);
+insert into public.placements (space_id, folder_id) values ('wboffshare1', 'folder0offe');
+insert into public.spaces (id, name, color, personal) values ('wboffedpers', 'Ed''s', 't', true);
+select t.is((select count(*) from public.spaces where owner_id = :olive), 4, 'Olive has 4 Spaces');
+select t.is((select count(*) from public.placements where owner_id = :olive), 4, 'and 4 placements');
+
+-- Signed out, or anon: refused.
+set role anon;
+select set_config('request.jwt.claim.sub', '', false);
+select t.fails($$select public.disable_whole()$$, 'anon can''t turn it off');
+reset role;
+select t.is(has_function_privilege('anon', 'public.disable_whole()', 'execute')::int, 0, 'disable_whole: not anon');
+select t.is(has_function_privilege('authenticated', 'public.disable_whole()', 'execute')::int, 1, 'disable_whole: authenticated');
+set role authenticated;
+select t.refused($$select public.disable_whole()$$, '28000', 'not signed in', 'no one signed in: refused');
+-- Ed turning his off touches none of Olive's things (and does remove his own personal Space).
+select set_config('request.jwt.claim.sub', :ed, false);
+select public.disable_whole();
+reset role;
+select t.is((select count(*) from public.spaces where owner_id = :olive), 4, 'Ed''s turn-off leaves Olive''s Spaces');
+select t.is((select count(*) from public.placements where owner_id = :olive), 4, '…and her placements');
+select t.is((select count(*) from public.spaces where id = 'wboffedpers'), 0, '…and removes his own personal Space');
+select t.is((select count(*) from public.placements where owner_id = :ed and space_id = 'wboffshare1'), 0, '…and his placements');
+-- Ed places again, so Olive's turn-off can be seen to leave his alone.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+insert into public.placements (space_id, folder_id) values ('wboffshare1', 'folder0offe');
+-- Olive turns hers off.
+select set_config('request.jwt.claim.sub', :olive, false);
+select public.disable_whole();
+reset role;
+select t.is((select count(*) from public.spaces where owner_id = :olive and personal), 0, 'her personal and unsorted Spaces are gone');
+select t.is((select count(*) from public.folders where space_id in ('wboffpers01', 'wboffpers02', 'wboffunsort')), 0, '…with their folders');
+select t.is((select count(*) from public.blocks where space_id in ('wboffpers01', 'wboffpers02', 'wboffunsort')), 0, '…and lines');
+select t.is((select count(*) from public.members where space_id in ('wboffpers01', 'wboffpers02', 'wboffunsort')), 0, '…and members');
+select t.is((select count(*) from public.placements where owner_id = :olive), 0, 'all her placements are gone, S''s too');
+select t.is((select count(*) from public.spaces where id = 'wboffshare1'), 1, 'S stays');
+select t.is((select count(*) from public.folders where space_id = 'wboffshare1'), 2, '…with its folders');
+select t.is((select count(*) from public.blocks where space_id = 'wboffshare1'), 1, '…and lines');
+select t.is((select count(*) from public.members where space_id = 'wboffshare1' and user_id = :ed), 1, '…and Ed in it');
+select t.is((select count(*) from public.placements where owner_id = :ed and space_id = 'wboffshare1'), 1, '…and Ed''s placement');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+create temp table off_pull as select public.pull('0') as j;
+select t.is((select count(*) from off_pull, jsonb_array_elements(j->'spaces') s where s->>'id' = 'wboffshare1'), 1, 'pull: S is listed');
+select t.is((select count(*) from off_pull, jsonb_array_elements(j->'spaces') s where (s->>'personal')::boolean), 0,
+  'pull: no personal or unsorted Space');
+select t.is((select jsonb_array_length(j->'placements') from off_pull), 0, 'pull: no placements');
+reset role;
