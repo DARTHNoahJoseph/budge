@@ -44,7 +44,25 @@ class FakeServer {
   /** A member row goes (leave, or the owner removes them): their placements there go with it. */
   unmember(space: string, user: string) {
     this.members = this.members.filter((m) => !(m.space_id === space && m.user_id === user));
+    // on delete set null (assigned_to): their times and check-ins there are everyone's again.
+    for (const t of [this.rows.schedules, this.rows.occurrences]) {
+      for (const [k, r] of t) if (r.space_id === space && r.assigned_to === user) t.set(k, { ...r, assigned_to: null, txid: this.txid++ });
+    }
     for (const [k, p] of this.placements) if (p.space_id === space && p.owner_id === user) this.placements.delete(k);
+  }
+  /**
+   * The database's foreign keys (refused with 23503, like Postgres): a line, time or check-in needs its idea in the
+   * same Space; a check-in's time, if it has one, too; and whoever a time or check-in is assigned to must be a member
+   * of that Space. (A tombstoned row still counts: the key is there.)
+   */
+  foreignKeys(table: string, r: Row) {
+    const fk = (what: string) => {
+      throw Object.assign(new Error(`violates foreign key: ${what}`), { code: '23503' });
+    };
+    const space = String(r.space_id);
+    if (table !== 'folders' && !this.rows.folders.has(`${space}|${r.folder_id}`)) fk(`${table}.folder_id`);
+    if (table === 'occurrences' && r.schedule_id != null && !this.rows.schedules.has(`${space}|${r.schedule_id}`)) fk('occurrences.schedule_id');
+    if ((table === 'schedules' || table === 'occurrences') && r.assigned_to != null && !this.members.some((m) => m.space_id === space && m.user_id === r.assigned_to)) fk(`${table}.assigned_to`);
   }
   own(me: string) {
     return [...this.spaces.values()].filter((s) => s.owner_id === me);
@@ -79,6 +97,7 @@ class FakeServer {
         guard();
         for (const r of rows) {
           if (!member(String(r.space_id))) throw Object.assign(new Error('rls'), { code: '42501' });
+          srv.foreignKeys(table, { ...srv.rows[table].get(`${r.space_id}|${r.id}`), ...r });
           const k = `${r.space_id}|${r.id}`;
           srv.rows[table].set(k, { deleted_at: null, ...srv.rows[table].get(k), ...r, txid: srv.txid++, updated_by: me });
         }
@@ -88,6 +107,7 @@ class FakeServer {
         if (!member(space)) throw Object.assign(new Error('rls'), { code: '42501' });
         const r = srv.rows[table].get(`${space}|${id}`);
         if (!r || r.deleted_at !== null) return 0;
+        srv.foreignKeys(table, { ...r, ...fields });
         srv.rows[table].set(`${space}|${id}`, { ...r, ...fields, txid: srv.txid++, updated_by: me });
         return 1;
       },
@@ -2106,4 +2126,93 @@ test('whole: an import while on that can’t be turned back on afterwards — sa
   assert.equal(wholeOn(a.store.getState().kv), false);
   assert.deepEqual(titles(a.store), ['Idea', 'Seeds']);
   assert.equal(srv.own('u-a').length, 0, 'no server copy left over from before');
+});
+
+// ── A time assigned to someone, when its idea moves to a Space they're not in ─────────────────────────────────────
+
+/** Olive's idea with a weekly time assigned to Ed (in S, which Ed shares), and a check-in for it assigned to him too. */
+async function assignedToEd(srv: FakeServer, olive: { store: Store; sync: Sync }, ed: { store: Store; sync: Sync }, s: { id: string }) {
+  const f = olive.store.createFolderWith({ title: 'Pick up the kids', lines: [{ kind: 'text', body: 'by 3' }], spaceIds: [s.id] }, 'Made')!;
+  olive.store.setSchedule(f.id, { recur: 'weekly', days: [1], date: null, startMinute: 900, durationMinutes: 30 });
+  const sid = Object.keys(olive.store.getState().schedules)[0];
+  await ed.sync.join(await olive.sync.share(s.id), 'Ed');
+  assert.ok(olive.store.assignSchedule(sid, 'u-ed'));
+  const blk = { id: `${sid}@2026-12-14`, goalId: f.id, scheduleId: sid, date: '2026-12-14', startMinute: 900, durationMinutes: 30, origin: 'user', status: 'pending', completedAt: null, assignedTo: 'u-ed' };
+  assert.ok(olive.store.checkIn(blk as never, 'done'));
+  const oid = Object.keys(olive.store.getState().occurrences)[0];
+  assert.equal(olive.store.getState().occurrences[oid].assignedTo, 'u-ed');
+  await olive.sync.now();
+  await ed.sync.now();
+  assert.deepEqual(liveRows(srv, 'schedules', sid).map((r) => r.assigned_to), ['u-ed']);
+  return { f, sid, oid };
+}
+
+test('whole: an idea with a time assigned to Ed leaves his Space for my own copy — the time and its check-in stay, on every phone of mine', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const s = olive.store.createSpace('S', '#111111')!;
+  const { f, sid, oid } = await assignedToEd(srv, olive, ed, s);
+  await olive.sync.enableWhole();
+  await olive.sync.now();
+  assert.ok(olive.store.setFolderSpaces(f.id, []));
+  for (let i = 0; i < 3; i++) await olive.sync.now();
+  assert.ok(olive.store.getState().schedules[sid], 'the time stays on my phone');
+  assert.ok(olive.store.getState().occurrences[oid], 'and its check-in');
+  // Ed isn't in it any more: the time is everyone's (mine) now, as when someone leaves a Space (the shared-Spaces spec:
+  // a point is assigned to a member).
+  assert.equal(olive.store.getState().schedules[sid].assignedTo, undefined);
+  assert.equal(olive.store.getState().occurrences[oid].assignedTo, undefined);
+  const unsorted = serverOf(olive.store, UNSORTED)!;
+  assert.deepEqual(live(srv, f.id), [unsorted]);
+  // Ed isn't in my own copy, so the server's copy is no one's in particular.
+  assert.deepEqual(liveRows(srv, 'schedules', sid).map((r) => [r.space_id, r.assigned_to]), [[unsorted, null]]);
+  assert.deepEqual(liveRows(srv, 'occurrences', oid).map((r) => [r.space_id, r.assigned_to]), [[unsorted, null]]);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+  const pad = phone(srv, 'u-olive');
+  await pad.sync.enableWhole();
+  assert.ok(pad.store.getState().schedules[sid], 'a fresh phone of mine gets the time');
+  assert.ok(pad.store.getState().occurrences[oid], 'and its check-in');
+  await ed.sync.now();
+  assert.equal(ed.store.getState().folders[f.id], undefined, 'it’s gone from Ed’s phone');
+});
+
+test('whole off: an idea with a time assigned to Ed moves to a Space he isn’t in — the time and its check-in stay on my phone, and reach the new Space', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const pat = phone(srv, 'u-pat');
+  const s1 = olive.store.createSpace('S1', '#111111')!;
+  const s2 = olive.store.createSpace('S2', '#222222')!;
+  const { f, sid, oid } = await assignedToEd(srv, olive, ed, s1);
+  const patS2 = await pat.sync.join(await olive.sync.share(s2.id), 'Pat');
+  assert.ok(olive.store.setFolderSpaces(f.id, [s2.id]));
+  for (let i = 0; i < 3; i++) await olive.sync.now();
+  assert.equal(wholeOn(olive.store.getState().kv), false);
+  assert.ok(olive.store.getState().schedules[sid], 'the time stays on my phone');
+  assert.ok(olive.store.getState().occurrences[oid], 'and its check-in');
+  assert.equal(olive.store.getState().schedules[sid].assignedTo, undefined, 'everyone’s, as Ed isn’t in S2');
+  const s2srv = serverOf(olive.store, s2.id)!;
+  assert.deepEqual(liveRows(srv, 'schedules', sid).map((r) => [r.space_id, r.assigned_to]), [[s2srv, null]]);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+  await pat.sync.now();
+  assert.deepEqual(pat.store.getState().folderSpaces[f.id], [patS2]);
+  assert.ok(pat.store.getState().schedules[sid], 'Pat gets the time');
+});
+
+test('a time assigned to Ed keeps him when its idea moves to another Space he’s in', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const s1 = olive.store.createSpace('S1', '#111111')!;
+  const s2 = olive.store.createSpace('S2', '#222222')!;
+  const { f, sid } = await assignedToEd(srv, olive, ed, s1);
+  await ed.sync.join(await olive.sync.share(s2.id), 'Ed');
+  await olive.sync.now(); // hears that Ed is in S2
+  assert.ok(olive.store.setFolderSpaces(f.id, [s2.id]));
+  for (let i = 0; i < 2; i++) await olive.sync.now();
+  assert.deepEqual(liveRows(srv, 'schedules', sid).map((r) => [r.space_id, r.assigned_to]), [[serverOf(olive.store, s2.id), 'u-ed']]);
+  assert.equal(olive.store.getState().schedules[sid].assignedTo, 'u-ed');
+  await ed.sync.now();
+  assert.equal(ed.store.getState().schedules[sid].assignedTo, 'u-ed');
 });

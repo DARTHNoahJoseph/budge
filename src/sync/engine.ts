@@ -266,12 +266,27 @@ export function createSync(
     }
   }
 
+  /**
+   * A row as it's sent whole to a Space (phone id). A time or check-in keeps who it's for only if that person is in the
+   * Space (in your own Spaces, only you): the server refuses any other (assigned_to must be a member there), and a
+   * refused row is dropped — it would be missing from the idea's new home while its old copies are deleted, and then
+   * from your phones too. On the phone it stays as it is.
+   */
+  function fit(table: ContentTable, row: Row, spaceId: string, s: SyncState, members: readonly Member[]): Row {
+    if ((table !== 'schedules' && table !== 'occurrences') || row.assigned_to === null || row.assigned_to === undefined) return row;
+    const who = String(row.assigned_to);
+    const there = who === remote.me() || (!s.spaces[spaceId]?.personal && members.some((m) => m.spaceId === spaceId && m.userId === who));
+    return there ? row : { ...row, assigned_to: null };
+  }
+
   /** Rows sent whole to the Space each lives in now (skipping any whose Space no longer syncs). */
   async function sendWhole(pushes: Push[]): Promise<void> {
-    const spaces = state().spaces;
+    const s = state();
+    const members = readMembers(store.getState().kv);
     for (const w of pushes) {
-      if (!spaces[w.spaceId]) continue;
-      await sendRows(w.table as ContentTable, [{ ...w.row!, space_id: spaces[w.spaceId].server, deleted_at: null }]);
+      if (!s.spaces[w.spaceId]) continue;
+      const t = w.table as ContentTable;
+      await sendRows(t, [{ ...fit(t, w.row!, w.spaceId, s, members), space_id: s.spaces[w.spaceId].server, deleted_at: null }]);
     }
   }
 
@@ -280,6 +295,7 @@ export function createSync(
       const batch = store.pendingPushes(200);
       if (!batch.length) return;
       const st = state();
+      const members = readMembers(store.getState().kv);
       const whole = on();
       const spaces = Object.fromEntries(Object.entries(st.spaces).filter(([, s]) => whole || !s.personal));
       const byTable = new Map<PushTable, Push[]>();
@@ -310,7 +326,7 @@ export function createSync(
         }
         const t = table as ContentTable;
         // A whole row is also back from the dead if it was deleted there (an Undo, or a folder back in the Space).
-        await sendRows(t, items.filter((p) => p.kind === 'whole').map((p) => ({ ...p.row!, space_id: server(p), deleted_at: null })));
+        await sendRows(t, items.filter((p) => p.kind === 'whole').map((p) => ({ ...fit(t, p.row!, p.spaceId, st, members), space_id: server(p), deleted_at: null })));
         for (const p of items) {
           if (p.kind !== 'patch') continue;
           // A change for a row the server never got (its whole copy was lost or refused): send the row as it is now.
