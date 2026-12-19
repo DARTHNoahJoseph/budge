@@ -25,7 +25,8 @@ import { ask, cancelAll, permission } from '../src/touches/scheduler';
 import { checkImport } from '../src/data/transfer';
 import { readBudge1 } from '../src/logic/budge1/read';
 import { planBudge1 } from '../src/logic/budge1/plan';
-import { deleteAllCopies, listBeforeImport, writeBeforeImport, writeExport, writeMarkdown } from '../src/settings/files';
+import { deleteAllCopies, restoreChoices, writeBeforeImport, writeExport, writeMarkdown } from '../src/settings/files';
+import type { CopyKind } from '../src/logic/app/copies';
 import { toMarkdown } from '../src/logic/export/markdown';
 import { localDateKey } from '../src/logic/services/time';
 import { ActionRow, Group, Row, StepperRow, SwitchRow } from '../src/settings/parts';
@@ -82,12 +83,13 @@ export default function Settings() {
   useEffect(() => {
     permission().then(setPerm).catch(() => {});
   }, [kv]);
-  const [restorable, setRestorable] = useState(false);
+  // The copies Budge made to restore from: before the last import, and before the copy on Budge's server.
+  const [restorable, setRestorable] = useState<CopyKind[]>([]);
   useEffect(() => {
     try {
-      setRestorable(listBeforeImport().length > 0);
+      setRestorable(restoreChoices().map((c) => c.kind));
     } catch {
-      setRestorable(false);
+      setRestorable([]);
     }
   }, [kv]);
   const touchesOn = kv['touches.asked'] === 'granted' && perm === 'granted';
@@ -293,10 +295,12 @@ export default function Settings() {
     ]);
   }
 
-  function restoreNow() {
-    const [latest] = listBeforeImport();
+  function restoreNow(kind: CopyKind) {
+    const latest = restoreChoices().find((c) => c.kind === kind)?.file;
     if (!latest) return;
-    Alert.alert(S.settingsCopy.restoreFromBeforeThe, S.settingsCopy.whatIsHereNow, [
+    const ask = kind === 'whole' ? S.settingsCopy.restoreBeforeServerAsk : S.settingsCopy.restoreFromBeforeThe;
+    const body = kind === 'whole' ? S.settingsCopy.restoreBeforeServerBody : S.settingsCopy.whatIsHereNow;
+    Alert.alert(ask, body, [
       { text: S.cancel, style: 'cancel' },
       {
         text: S.settingsCopy.restore,
@@ -510,7 +514,13 @@ export default function Settings() {
             <ActionRow label={S.settingsCopy.importABudgeExport} onPress={() => importNow().catch(() => toast(S.toasts.importFailed))} />
             <ActionRow label={S.reminders.action} onPress={() => importReminders().catch(() => toast(S.reminders.failed))} />
             <ActionRow label={S.budge1.action} onPress={() => importBudge1Now().catch(() => toast(S.toasts.importFailed))} />
-            {restorable ? <ActionRow label={S.settingsCopy.restoreFromBeforeThe2} onPress={restoreNow} /> : null}
+            {restorable.map((kind) => (
+              <ActionRow
+                key={kind}
+                label={kind === 'whole' ? S.settingsCopy.restoreBeforeServer : S.settingsCopy.restoreFromBeforeThe2}
+                onPress={() => restoreNow(kind)}
+              />
+            ))}
             <ActionRow danger label={S.settingsCopy.deleteEverything2} onPress={deleteNow} />
           </Group>
         ) : null}

@@ -5,6 +5,7 @@
  * everything" removes all of them, so nothing of yours stays behind.
  */
 import { Directory, File, Paths } from 'expo-file-system';
+import { copyName, restorable, type CopyKind } from '../logic/app/copies';
 import { localDateKey } from '../logic/services/time';
 
 const backups = () => new Directory(Paths.document, 'backups');
@@ -26,17 +27,17 @@ export function writeExport(json: unknown): File {
   return f;
 }
 
-function writeBefore(kind: 'import' | 'whole', json: unknown): void {
+function writeBefore(kind: CopyKind, json: unknown): void {
   const dir = backups();
   if (!dir.exists) dir.create({ intermediates: true });
-  const f = new File(dir, `before-${kind}-${Date.now()}.json`);
+  const f = new File(dir, copyName(kind, Date.now()));
   f.create();
   f.write(JSON.stringify(json));
   for (const old of listBefore(kind).slice(KEEP)) old.delete();
 }
 
 /** Newest first. */
-function listBefore(kind: 'import' | 'whole'): File[] {
+function listBefore(kind: CopyKind): File[] {
   const dir = backups();
   if (!dir.exists) return [];
   const name = new RegExp(`^before-${kind}-\\d+\\.json$`);
@@ -51,9 +52,12 @@ export function writeBeforeImport(json: unknown): void {
   writeBefore('import', json);
 }
 
-/** Newest first. */
-export function listBeforeImport(): File[] {
-  return listBefore('import');
+/** The copies to restore from: the newest made before an import, and the newest before the server copy, newest first. */
+export function restoreChoices(): { kind: CopyKind; file: File }[] {
+  const dir = backups();
+  if (!dir.exists) return [];
+  const files = dir.list().filter((x): x is File => x instanceof File);
+  return restorable(files.map((f) => f.name)).map((c) => ({ kind: c.kind, file: files.find((f) => f.name === c.name)! }));
 }
 
 /** A copy of what's here, before keeping a copy on Budge's server is turned on. Newest 3 kept. */
