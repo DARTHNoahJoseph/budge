@@ -56,7 +56,7 @@ test('tombstones remove; a deleted folder takes its lines with it', () => {
   const p = phone({ folders: [{ id: 'f1' }, { id: 'f2' }], blocks: [{ id: 'b1', folder_id: 'f1' }, { id: 'b2', folder_id: 'f2' }] }, { f1: ['srvA'], f2: ['srvA'] });
   const r = incoming(
     pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA', { deleted_at: 'now' })], blocks: [sBlock('b2', 'f2', 'srvA', { deleted_at: 'now' })] }),
-    p, state, ME, new Map(), 0,
+    p, state, ME, new Map(), 0, new Set(), true,
   );
   assert.deepEqual(keys(r.changes).sort(), ['+spaces:srvA', '-blocks:b1', '-blocks:b2', '-folder_spaces:f1/srvA', '-folders:f1']);
 });
@@ -179,14 +179,14 @@ const place = (space: string, folder: string, over: Row = {}): Row => ({ space_i
 const wholeState = (extra: SyncState['spaces'] = {}): SyncState => ({ cursor: '5', spaces: { '~unsorted': { server: 'u1', owner: true, personal: true }, ...extra } });
 
 test('a pulled unsorted Space is the virtual one: personal, owner, no Space row', () => {
-  const r = incoming(pulled({ spaces: [uSpace()] }), phone({}), EMPTY_SYNC, ME, new Map(), 0);
+  const r = incoming(pulled({ spaces: [uSpace()] }), phone({}), EMPTY_SYNC, ME, new Map(), 0, new Set(), true);
   assert.deepEqual(r.state.spaces, { '~unsorted': { server: 'u1', owner: true, personal: true } });
   assert.deepEqual(r.changes, []);
   assert.equal(r.wholeOff, false);
 });
 
 test('a folder pulled into unsorted is set, with no folder_spaces link', () => {
-  const r = incoming(pulled({ spaces: [uSpace()], folders: [sFolder('f1', 'u1')] }), phone({}), wholeState(), ME, new Map(), 0);
+  const r = incoming(pulled({ spaces: [uSpace()], folders: [sFolder('f1', 'u1')] }), phone({}), wholeState(), ME, new Map(), 0, new Set(), true);
   assert.deepEqual(keys(r.changes), ['+folders:f1']);
 });
 
@@ -194,7 +194,7 @@ test('placements link an idea into each Space it is in', () => {
   const state = wholeState({ p1: { server: 'p1', owner: true, personal: true }, p2: { server: 'p2', owner: true, personal: true } });
   const r = incoming(
     pulled({ spaces: [uSpace(), pSpace('p1'), pSpace('p2')], folders: [sFolder('f', 'p1')], placements: [place('p1', 'f'), place('p2', 'f')] }),
-    phone({}), state, ME, new Map(), 0,
+    phone({}), state, ME, new Map(), 0, new Set(), true,
   );
   assert.deepEqual(keys(r.changes).filter((k) => k.includes('folder_spaces')).sort(), ['+folder_spaces:f/p1', '+folder_spaces:f/p2']);
 });
@@ -204,7 +204,7 @@ test('a placement tombstone unlinks; one for the home in the same pull does not'
   const p = phone({ spaces: [{ id: 'p1' }, { id: 'p2' }], folders: [{ id: 'f' }] }, { f: ['p1', 'p2'] });
   const r = incoming(
     pulled({ spaces: [uSpace(), pSpace('p1'), pSpace('p2')], folders: [sFolder('f', 'p1')], placements: [place('p2', 'f', { deleted_at: 'now' }), place('p1', 'f', { deleted_at: 'now' })] }),
-    p, state, ME, new Map(), 0,
+    p, state, ME, new Map(), 0, new Set(), true,
   );
   const fs = keys(r.changes).filter((k) => k.includes('folder_spaces'));
   assert.deepEqual(fs.sort(), ['+folder_spaces:f/p1', '-folder_spaces:f/p2']);
@@ -213,7 +213,7 @@ test('a placement tombstone unlinks; one for the home in the same pull does not'
 test('a personal Space missing while unsorted is there: it goes with its links, its ideas stay', () => {
   const state = wholeState({ p1: { server: 'p1', owner: true, personal: true } });
   const p = phone({ spaces: [{ id: 'p1' }], folders: [{ id: 'f' }] }, { f: ['p1'] });
-  const r = incoming(pulled({ spaces: [uSpace()] }), p, state, ME, new Map(), 0);
+  const r = incoming(pulled({ spaces: [uSpace()] }), p, state, ME, new Map(), 0, new Set(), true);
   assert.deepEqual(keys(r.changes).sort(), ['-folder_spaces:f/p1', '-spaces:p1']);
   assert.deepEqual(r.state.spaces, { '~unsorted': { server: 'u1', owner: true, personal: true } });
   assert.equal(r.wholeOff, false);
@@ -222,25 +222,47 @@ test('a personal Space missing while unsorted is there: it goes with its links, 
 test('unsorted missing: turned off elsewhere; everything stays and the personal entries go', () => {
   const state = wholeState({ p1: { server: 'p1', owner: true, personal: true }, s1: { server: 's1', owner: true } });
   const p = phone({ spaces: [{ id: 'p1' }, { id: 's1' }], folders: [{ id: 'f' }] }, { f: ['p1'] });
-  const r = incoming(pulled({ spaces: [pSpace('s1', false)] }), p, state, ME, new Map(), 0);
+  const r = incoming(pulled({ spaces: [pSpace('s1', false)] }), p, state, ME, new Map(), 0, new Set(), true);
   assert.deepEqual(keys(r.changes), ['+spaces:s1']); // nothing deleted
   assert.deepEqual(r.state.spaces, { s1: { server: 's1', owner: true } });
   assert.equal(r.wholeOff, true);
-  const again = incoming(pulled({ spaces: [uSpace(), pSpace('p1')] }), p, state, ME, new Map(), 0);
+  const again = incoming(pulled({ spaces: [uSpace(), pSpace('p1')] }), p, state, ME, new Map(), 0, new Set(), true);
   assert.equal(again.wholeOff, false);
 });
 
 test('an owner flipping a Space personal and shared again reaches this phone', () => {
   const home: Row = { id: 'p1', name: 'p1', color: 'teal', symbol: null, position: 0 };
-  const toShared = incoming(pulled({ spaces: [uSpace(), pSpace('p1', false)] }), phone({ spaces: [home] }), wholeState({ p1: { server: 'p1', owner: true, personal: true } }), ME, new Map(), 0);
+  const toShared = incoming(pulled({ spaces: [uSpace(), pSpace('p1', false)] }), phone({ spaces: [home] }), wholeState({ p1: { server: 'p1', owner: true, personal: true } }), ME, new Map(), 0, new Set(), true);
   assert.deepEqual(toShared.state.spaces.p1, { server: 'p1', owner: true });
-  const toPersonal = incoming(pulled({ spaces: [uSpace(), pSpace('p1', true)] }), phone({ spaces: [home] }), wholeState({ p1: { server: 'p1', owner: true } }), ME, new Map(), 0);
+  const toPersonal = incoming(pulled({ spaces: [uSpace(), pSpace('p1', true)] }), phone({ spaces: [home] }), wholeState({ p1: { server: 'p1', owner: true } }), ME, new Map(), 0, new Set(), true);
   assert.deepEqual(toPersonal.state.spaces.p1, { server: 'p1', owner: true, personal: true });
 });
 
 test('a pull without placements behaves as before', () => {
-  const r = incoming(pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA')], blocks: [sBlock('b1', 'f1', 'srvA')] }), phone({}), EMPTY_SYNC, ME, new Map(), 5);
+  const r = incoming(pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA')], blocks: [sBlock('b1', 'f1', 'srvA')] }), phone({}), EMPTY_SYNC, ME, new Map(), 5, new Set(), true);
   assert.deepEqual(keys(r.changes), ['+spaces:srvA', '+folders:f1', '+folder_spaces:f1/srvA', '+blocks:b1']);
   assert.deepEqual(r.state, { cursor: '10', spaces: { srvA: { server: 'srvA', owner: false } } });
   assert.equal(r.wholeOff, false);
+});
+
+test('whole off: a pulled unsorted Space, personal Space, their folders and placements are all ignored', () => {
+  const pull = pulled({
+    spaces: [uSpace(), pSpace('p1')], folders: [sFolder('f1', 'u1'), sFolder('f2', 'p1')],
+    placements: [place('p1', 'f2'), place('u1', 'f1')],
+  });
+  const off = incoming(pull, phone({}), EMPTY_SYNC, ME, new Map(), 0);
+  assert.deepEqual(off.changes, []);
+  assert.deepEqual(off.state.spaces, {});
+  assert.equal(off.wholeOff, false);
+  const on = incoming(pull, phone({}), EMPTY_SYNC, ME, new Map(), 0, new Set(), true);
+  assert.deepEqual(Object.keys(on.state.spaces).sort(), ['p1', '~unsorted']);
+  assert.ok(on.changes.length > 0);
+});
+
+test('whole off: leftover personal entries are left untouched', () => {
+  const st = wholeState({ p1: { server: 'p1', owner: true, personal: true } });
+  const off = incoming(pulled({}), phone({}), st, ME, new Map(), 0);
+  assert.deepEqual(off.state.spaces, st.spaces);
+  assert.deepEqual(off.changes, []);
+  assert.equal(off.wholeOff, false);
 });

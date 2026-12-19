@@ -100,6 +100,8 @@ export function incoming(
   nextSpacePosition: number,
   /** Spaces this phone just left itself: they go, even with edits still waiting. */
   leaving: ReadonlySet<string> = new Set(),
+  /** Whole-Budge sync is on here. Off: personal and unsorted Spaces and placements are ignored, as if not pulled. */
+  whole = false,
 ): { changes: Change[]; state: SyncState; members: Member[]; revive: { table: SyncTable; id: string }[]; wholeOff: boolean } {
   const revive: { table: SyncTable; id: string }[] = [];
   const changes = new Map<string, Change>();
@@ -123,7 +125,9 @@ export function incoming(
   // Spaces: the pull lists every Space you're in, whole.
   const next: SyncState = { cursor: pull.cursor, spaces: {}, ...(state.sharing ? { sharing: state.sharing } : {}) };
   let position = nextSpacePosition;
+  if (!whole) for (const [id, e] of Object.entries(state.spaces)) if (e.personal) next.spaces[id] = e; // leftovers: untouched
   for (const s of pull.spaces) {
+    if (!whole && (!!s.personal || !!s.unsorted)) continue;
     const server = String(s.id);
     let id = toPhone.get(server);
     const lost = next.sharing;
@@ -221,7 +225,7 @@ export function incoming(
   }
 
   // Placements: the other Spaces an idea is in. Tombstones first, so a live one for the same link wins.
-  const placed = pull.placements ?? [];
+  const placed = whole ? (pull.placements ?? []) : [];
   const here = (f: string) => !removed.has(f) && (live.has(f) || !!phone.get('folders', f));
   for (const pl of placed.filter(dead)) {
     const space = toPhone.get(String(pl.space_id));
