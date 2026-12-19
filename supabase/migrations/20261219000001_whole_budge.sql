@@ -107,6 +107,16 @@ begin
 end $$;
 create trigger stamp before insert or update on public.placements for each row execute function public.stamp_placement();
 
+-- Leaving a Space, or being removed from it, takes your placements in it with you. Otherwise they'd stay on the server
+-- where you can't see or delete them (the rule below needs membership), and a re-join would send the stale ones back.
+create function public.drop_placements() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.placements p where p.owner_id = old.user_id and p.space_id = old.space_id;
+  return old;
+end $$;
+create trigger drop_placements after delete on public.members for each row execute function public.drop_placements();
+
 alter table public.placements enable row level security;
 create policy placements_own on public.placements for all to authenticated
   using (owner_id = (select auth.uid()) and public.is_member(space_id))

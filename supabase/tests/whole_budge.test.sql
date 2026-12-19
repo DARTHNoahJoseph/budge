@@ -186,6 +186,50 @@ select set_config('request.jwt.claim.sub', :ed, false);
 select t.is((select jsonb_array_length(public.pull('0')->'placements')), 0, 'Ed''s pull has none of Olive''s placements');
 reset role;
 
+-- Leaving a Space, or being removed, takes your placements in it with you (and only yours).
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+insert into public.placements (space_id, folder_id) values ('wbshared001', 'folder0edin');
+select t.is((select count(*) from public.placements), 1, 'Ed places an idea in the shared Space');
+delete from public.members where space_id = 'wbshared001' and user_id = auth.uid();
+reset role;
+select t.is((select count(*) from public.members where space_id = 'wbshared001' and user_id = :ed), 0, 'Ed leaves');
+select t.is((select count(*) from public.placements where owner_id = :ed and space_id = 'wbshared001'), 0, 'leaving drops his placements');
+select t.is((select count(*) from public.placements where owner_id = :olive and space_id = 'wbshared001' and folder_id = 'folder0idea'), 1,
+  'Olive''s placements stay when Ed leaves');
+-- Ed comes back, places again, and Olive removes him.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into public.invites (space_id) values ('wbshared001');
+reset role;
+truncate shared_codes;
+insert into shared_codes select code from public.invites where space_id = 'wbshared001' and used_at is null;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+select public.join_space((select code from shared_codes), 'Ed');
+insert into public.placements (space_id, folder_id) values ('wbshared001', 'folder0edin');
+select set_config('request.jwt.claim.sub', :olive, false);
+delete from public.members where space_id = 'wbshared001' and user_id = :ed;
+reset role;
+select t.is((select count(*) from public.members where space_id = 'wbshared001' and user_id = :ed), 0, 'Olive removes Ed');
+select t.is((select count(*) from public.placements where owner_id = :ed and space_id = 'wbshared001'), 0, 'removal drops his placements');
+select t.is((select count(*) from public.placements where owner_id = :olive and space_id = 'wbshared001' and folder_id = 'folder0idea'), 1,
+  'Olive''s placements stay when she removes Ed');
+-- Ed joins once more: nothing stale comes back to him.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into public.invites (space_id) values ('wbshared001');
+reset role;
+truncate shared_codes;
+insert into shared_codes select code from public.invites where space_id = 'wbshared001' and used_at is null;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+select public.join_space((select code from shared_codes), 'Ed');
+select t.is((select count(*) from jsonb_array_elements(public.pull('0')->'placements') p where p->>'space_id' = 'wbshared001'), 0,
+  'after re-joining, Ed''s pull has no old placements');
+select t.is((select count(*) from public.spaces where id = 'wbshared001'), 1, 'Ed is back in');
+reset role;
+
 -- A Space you've just joined sends your placements in it whole (as with its content).
 set role authenticated;
 select set_config('request.jwt.claim.sub', :olive, false);
