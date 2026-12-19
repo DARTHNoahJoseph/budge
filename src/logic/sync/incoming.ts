@@ -20,7 +20,8 @@
  * A line, schedule or point is taken only from its idea's home on the server (the idea's live row in the same pull,
  * else `knownHomes`): a move leaves the old home's copies behind, and they must never win. Its tombstone, never from a
  * Space the idea itself leaves in the same pull (then the idea decides), nor, with the home unknown, from a Space the
- * idea isn't in on this phone.
+ * idea isn't in on this phone — except when the idea moved, in the same pull, to another Space this phone syncs: then
+ * the old Space's tombstones count (a line deleted before the move), but not for a line that arrived live with it.
  *
  * Pure: given the pull and the phone's rows, it returns the row changes to apply and the new sync state.
  */
@@ -110,7 +111,19 @@ export function incoming(
   whole = false,
   /** Folder id → the server id of the Space it lives in, as this phone knows it (lines are taken only from there). */
   knownHomes: ReadonlyMap<string, string> = new Map(),
-): { changes: Change[]; state: SyncState; members: Member[]; revive: { table: SyncTable; id: string }[]; wholeOff: boolean } {
+): {
+  changes: Change[];
+  state: SyncState;
+  members: Member[];
+  revive: { table: SyncTable; id: string }[];
+  wholeOff: boolean;
+  /**
+   * Ideas whose row this pull really took out of a Space here (a tombstone applied, not one skipped for work still
+   * waiting, nor revived) that stay on this phone in other Spaces, and didn't arrive in another Space this phone syncs:
+   * left behind (moved somewhere this phone can't see, or taken out). The phone Space each left.
+   */
+  departed: { folder: string; space: string }[];
+} {
   const revive: { table: SyncTable; id: string }[] = [];
   const changes = new Map<string, Change>();
   const set = (table: Table, key: string, row: Row | null) => changes.set(`${table}\u0001${key}`, { table, key, row });
@@ -197,6 +210,7 @@ export function incoming(
     if (!kept) set('spaces', id, null);
   }
 
+  const left: { folder: string; space: string }[] = []; // folder tombstones applied (see `departed`)
   const live = new Set<string>(); // folders that exist after this pull
   const homes = new Set<string>(); // links this pull's folder rows made
   const dead = (r: Row) => r.deleted_at !== null && r.deleted_at !== undefined;
@@ -209,7 +223,10 @@ export function incoming(
       if (!phone.get('folders', id)) continue;
       // Deleted there while this phone has edits for it still to send: it stays, and comes back for everyone.
       if (hasWaiting(id)) revive.push({ table: 'folders', id });
-      else dropFolder(id, space);
+      else {
+        dropFolder(id, space);
+        left.push({ folder: id, space });
+      }
       continue;
     }
     const have = phone.get('folders', id);
@@ -232,14 +249,22 @@ export function incoming(
     if (r.deleted_at === null || r.deleted_at === undefined) liveAt.set(String(r.id), String(r.space_id));
     else leavesFrom.add(`${r.id}\u0001${r.space_id}`);
   }
+  // R25: an idea that moved between two Spaces this phone syncs, in this pull (it follows the move): its lines' tombstones
+  // in the Space it left still count (a line deleted there before the move) — but not one for a line that arrives live
+  // in the new home in this same pull (moved along with it).
+  const cameAlong = new Set<string>();
+  for (const table of CHILDREN) {
+    for (const r of pull[table]) if (!dead(r) && liveAt.get(String(r.folder_id)) === String(r.space_id)) cameAlong.add(`${table}\u0001${r.id}`);
+  }
   for (const table of CHILDREN) {
     for (const r of pull[table]) {
       const id = String(r.id);
       if (toPhone.get(String(r.space_id)) === undefined || isWaiting(table, id)) continue;
       const folder = String(r.folder_id);
       const at = liveAt.get(folder) ?? knownHomes.get(folder);
-      if (at !== undefined && at !== String(r.space_id)) continue;
-      if (dead(r)) {
+      const followed = dead(r) && liveAt.has(folder) && leavesFrom.has(`${folder}\u0001${r.space_id}`) && !cameAlong.has(`${table}\u0001${id}`);
+      if (at !== undefined && at !== String(r.space_id) && !followed) continue;
+      if (dead(r) && !followed) {
         if (leavesFrom.has(`${folder}\u0001${r.space_id}`)) continue;
         // Home unknown: only if the idea is in that Space on this phone (it may have left it in an earlier pull).
         const sp = toPhone.get(String(r.space_id));
@@ -266,10 +291,13 @@ export function incoming(
     if (space === undefined || space === UNSORTED || homes.has(link(f, space))) continue;
     set('folder_spaces', link(f, space), null);
   }
+  const departed = left.filter((d) => !removed.has(d.folder) && !arriving.has(d.folder));
+  const gone = new Set(departed.map((d) => link(d.folder, d.space)));
   for (const pl of placed.filter((x) => !dead(x))) {
     const space = toPhone.get(String(pl.space_id));
     const f = String(pl.folder_id);
-    if (space === undefined || space === UNSORTED || !here(f)) continue;
+    // Your own placement in a Space the idea's row just left: stale (the engine takes it back), not a way back in.
+    if (space === undefined || space === UNSORTED || !here(f) || gone.has(link(f, space))) continue;
     set('folder_spaces', link(f, space), { folder_id: f, space_id: space });
   }
 
@@ -283,5 +311,5 @@ export function incoming(
     name: String(m.display_name ?? ''),
   }));
 
-  return { changes: [...changes.values()], state: next, members, revive, wholeOff };
+  return { changes: [...changes.values()], state: next, members, revive, wholeOff, departed };
 }

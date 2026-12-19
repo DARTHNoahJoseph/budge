@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EMPTY_SYNC, incoming, waitingFrom, type Pulled, type SyncState } from './incoming';
-import { serverRow } from './outgoing';
+import { serverRow, UNSORTED } from './outgoing';
 import type { Row, Table } from '../../data/rows';
 
 function phone(rows: Partial<Record<Table, Row[]>>, folderSpaces: Record<string, string[]> = {}) {
@@ -315,4 +315,37 @@ test('a folder leaving a Space in this pull: its line tombstones there don’t d
   const later = pulled({ spaces: [sSpace('A')], blocks: [sBlock('b1', 'f', 'A', { deleted_at: 'now' })] });
   const kept = phone({ spaces: [{ id: 'a' }, { id: 'mine' }], folders: [{ id: 'f' }], blocks: [{ id: 'b1', folder_id: 'f', body: 'x' }] }, { f: ['mine'] });
   assert.deepEqual(noSpaces(incoming(later, kept, state, ME, new Map(), 0).changes), []);
+});
+
+test('departures: only an idea whose row really left a Space here and stays on this phone — and its own placement there doesn’t put it back', () => {
+  const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, mine: { server: 'M', owner: true, personal: true }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
+  const ph = phone(
+    { spaces: [{ id: 'a' }, { id: 'mine' }], folders: [{ id: 'kept' }, { id: 'edited' }, { id: 'moved' }, { id: 'only' }], blocks: [{ id: 'e1', folder_id: 'edited', body: 'x' }] },
+    { kept: ['a', 'mine'], edited: ['a', 'mine'], moved: ['a', 'mine'], only: ['a'] },
+  );
+  const pull = pulled({
+    spaces: [sSpace('A'), { ...sSpace('M', ME), personal: 1 }, { ...sSpace('U', ME), unsorted: 1, personal: 1 }],
+    folders: ['kept', 'edited', 'moved', 'only'].map((f) => sFolder(f, 'A', { deleted_at: 'now' })).concat([sFolder('moved', 'M')]),
+    placements: [{ space_id: 'A', folder_id: 'kept', deleted_at: null }, { space_id: 'M', folder_id: 'kept', deleted_at: null }],
+  });
+  const r = incoming(pull, ph, state, ME, new Map([['blocks\u0001e1', new Set(['body'])]]), 0, new Set(), true);
+  assert.deepEqual(r.departed, [{ folder: 'kept', space: 'a' }], 'not the revived one, the one that moved here, or the one that went');
+  assert.deepEqual(r.revive, [{ table: 'folders', id: 'edited' }]);
+  const links = keys(r.changes.filter((c) => c.table === 'folder_spaces')).sort();
+  assert.ok(links.includes('-folder_spaces:kept/a') && !links.includes('+folder_spaces:kept/a'), links.join());
+});
+
+test('R25: an idea moved between two Spaces this phone syncs: a line deleted in the old one goes; a line that came along stays', () => {
+  const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, b: { server: 'B', owner: false } } };
+  const ph = phone({ spaces: [{ id: 'a' }, { id: 'b' }], folders: [{ id: 'g' }], blocks: [{ id: 'gone', folder_id: 'g', body: 'x' }, { id: 'came', folder_id: 'g', body: 'y' }] }, { g: ['a'] });
+  const lines = (r: ReturnType<typeof incoming>) => keys(r.changes.filter((c) => c.table === 'blocks')).sort();
+  const old = [sBlock('gone', 'g', 'A', { deleted_at: 'now' }), sBlock('came', 'g', 'A', { deleted_at: 'now' })];
+  const moved = [sBlock('came', 'g', 'B')];
+  for (const blocks of [[...old, ...moved], [...moved, ...old]]) {
+    const pull = pulled({ spaces: [sSpace('A'), sSpace('B')], folders: [sFolder('g', 'A', { deleted_at: 'now' }), sFolder('g', 'B')], blocks });
+    assert.deepEqual(lines(incoming(pull, ph, state, ME, new Map(), 0, new Set(), false, new Map([['g', 'A']]))), ['+blocks:came', '-blocks:gone']);
+  }
+  // A stale live copy in the old Space still never wins.
+  const stale = pulled({ spaces: [sSpace('A'), sSpace('B')], folders: [sFolder('g', 'A', { deleted_at: 'now' }), sFolder('g', 'B')], blocks: [sBlock('gone', 'g', 'A', { body: 'old' })] });
+  assert.deepEqual(lines(incoming(stale, ph, state, ME, new Map(), 0)), []);
 });

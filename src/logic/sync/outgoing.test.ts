@@ -191,3 +191,42 @@ test('a move tombstones the lines left in the old home too (outgoing and rehome)
   const fromNone = outgoing([fs('f1', 'p')], view(rows, {}), view(rows, { f1: ['p'] }), on, new Map(), personal);
   assert.deepEqual(kinds(fromNone).slice(0, 2), [`tombstone folders:f1@${UNSORTED}`, `tombstone blocks:b1@${UNSORTED}`]);
 });
+
+test('homes: your own home (personal, or unsorted) holds against a shared Space — unless you just put the idea there, or shared it', () => {
+  const m = new Map([['p', 'a1'], ['q', 'a2'], ['s', 'b9'], [UNSORTED, 'u1']]);
+  const mine = new Set(['p', 'q']);
+  // Without `joined`: as before (gives way).
+  assert.equal(homeSpace(['p', 's'], m, 'p', mine), 's');
+  assert.equal(homeSpace(['s'], m, UNSORTED, mine), 's');
+  // Nothing just put in a shared Space: it holds.
+  assert.equal(homeSpace(['p', 's'], m, 'p', mine, new Set()), 'p');
+  assert.equal(homeSpace(['s'], m, UNSORTED, mine, new Set()), UNSORTED);
+  // Just put in, or just shared: it goes there.
+  assert.equal(homeSpace(['p', 's'], m, 'p', mine, new Set(['s'])), 's');
+  assert.equal(homeSpace(['s'], m, UNSORTED, mine, new Set(['s'])), 's');
+  // Out of its own Space: another of yours, else unsorted — never the shared one.
+  assert.equal(homeSpace(['q', 's'], m, 'p', mine, new Set()), 'q');
+  assert.equal(homeSpace(['s'], m, 'p', mine, new Set()), UNSORTED);
+  // From unsorted into a Space of yours: there. A shared home is as before.
+  assert.equal(homeSpace(['p', 's'], m, UNSORTED, mine, new Set(['p'])), 'p');
+  assert.equal(homeSpace(['p', 's'], m, 's', mine, new Set()), 's');
+});
+
+test('an idea whose own home holds against a shared Space: edits go there; put into another shared Space, it moves there', () => {
+  const homes = new Map([['f1', 'p']]);
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
+  const edited = { folders: [folder('f1')], blocks: [block('b1', 'f1', { body: 'new' })] };
+  assert.deepEqual(kinds(outgoing([{ table: 'blocks', key: 'b1' }], view(rows, { f1: ['p', 's'] }), view(edited, { f1: ['p', 's'] }), on, homes, personal)), ['patch blocks:b1@p']);
+  // Taken out of the shared Space: just the placement.
+  assert.deepEqual(kinds(outgoing([fs('f1', 's')], view(rows, { f1: ['p', 's'] }), view(rows, { f1: ['p'] }), on, homes, personal)), ['tombstone placements:f1@s']);
+  // Put into another shared Space: it moves there (gone from p, with its line).
+  assert.deepEqual(kinds(outgoing([fs('f1', 't')], view(rows, { f1: ['p', 's'] }), view(rows, { f1: ['p', 's', 't'] }), on, homes, personal)), [
+    'tombstone folders:f1@p', 'tombstone blocks:b1@p', 'whole folders:f1@t', 'whole blocks:b1@t', 'whole placements:f1@t',
+  ]);
+  // A sync that changes nothing about its Spaces leaves it; a Space of it becoming shared takes it there.
+  assert.deepEqual(rehome(view(rows, { f1: ['p', 's'] }), ['f1'], on, on, homes, personal), []);
+  const q = new Map([...on, ['q', 'a5']]);
+  assert.deepEqual(kinds(rehome(view(rows, { f1: ['p', 'q'] }), ['f1'], q, q, homes, personal, new Set(['p', 'q']))), [
+    'tombstone folders:f1@p', 'tombstone blocks:b1@p', 'whole folders:f1@q', 'whole blocks:b1@q',
+  ]);
+});

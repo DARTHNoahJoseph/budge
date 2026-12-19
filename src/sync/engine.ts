@@ -183,7 +183,7 @@ function revived(view: View, rows: { table: SyncTable; id: string }[], shared: S
     const row = view.get(table, id);
     if (!row) continue;
     const f = String(table === 'folders' ? row.id : row.folder_id);
-    const home = homeSpace(view.spacesOf(f), shared, homes.get(f), personal);
+    const home = homeSpace(view.spacesOf(f), shared, homes.get(f), personal, new Set());
     if (home === null) continue;
     out.push({ kind: 'whole', table, id, spaceId: home, row: serverRow(table, row, view) });
     if (table === 'folders') for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
@@ -321,7 +321,7 @@ export function createSync(
             const f = now && String(t === 'folders' ? now.id : now.folder_id);
             const homes = readHomes(store.getState().kv);
             const s = state();
-            if (!now || !f || homeSpace(view.spacesOf(f), synced(s), homes.get(f), personalOf(s)) === null) return;
+            if (!now || !f || homeSpace(view.spacesOf(f), synced(s), homes.get(f), personalOf(s), new Set()) === null) return;
             // Sent whole to where it lives now (which may not be where the change was queued); a folder brings its lines.
             await sendWhole(revived(view, [{ table: t, id: p.id }], synced(s), homes, personalOf(s)));
           });
@@ -394,8 +394,9 @@ export function createSync(
         if (sp === undefined) continue;
         const f = String(row.id);
         if (row.deleted_at === null || row.deleted_at === undefined) nextHomes.set(f, sp);
-        else if (nextHomes.get(f) === sp) nextHomes.delete(f);
       }
+      // A home goes only with a tombstone incoming applied (not one skipped for work waiting here, nor revived).
+      for (const c of r.changes) if (c.table === 'folders' && !c.row && nextHomes.get(c.key) === UNSORTED) nextHomes.delete(c.key);
     }
     for (const c of r.changes) {
       if (c.table !== 'folder_spaces') continue;
@@ -419,7 +420,7 @@ export function createSync(
     const folders = allFolders(view, was, r.state).filter((f) => !touched.has(f));
     const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was));
     pushes.push(...revived(view, r.revive, after, nextHomes, personalOf(r.state)));
-    if (byRows) pushes.push(...leftBehind(pulled, r, view, after));
+    if (byRows) pushes.push(...leftBehind(r, view, after));
     const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(nextHomes, pushes)) };
     // Turned off on another phone of yours: off here too, keeping everything (incoming.ts). If your unsorted Space is
     // gone (not replaced by a new one), sweep once for anything this phone made in a race with that turn-off.
@@ -442,25 +443,17 @@ export function createSync(
   }
 
   /**
-   * Whole-Budge sync: ideas whose row left a Space in this pull (moved or taken out by someone else) but which stay on
-   * this phone in other Spaces of yours — sent whole to where they live now, so your server copy keeps them, and your
-   * own placement in the Space they left is taken back (or a fresh phone would put them there again).
+   * Whole-Budge sync: ideas whose row this pull took out of a Space (moved where this phone can't see, or taken out, by
+   * someone else) but which stay on this phone in other Spaces — as incoming applied it (`departed`), never one revived
+   * or skipped for work waiting here. Each goes whole to your own copy: one of your personal Spaces it's in, else
+   * unsorted — never a Space you share with others (only your own doing puts an idea there). Your own placement in the
+   * Space it left is taken back, or a fresh phone would put it there again.
    */
-  function leftBehind(pulled: Pulled, r: ReturnType<typeof incoming>, view: ReturnType<Store['syncView']>, after: SharedMap): Push[] {
-    const toPhone = new Map(Object.entries(r.state.spaces).map(([id, e]) => [e.server, id]));
-    const left = new Map<string, Set<string>>();
-    const alive = new Set<string>();
-    for (const row of pulled.folders) {
-      const sp = toPhone.get(String(row.space_id));
-      if (sp === undefined) continue;
-      const f = String(row.id);
-      if (row.deleted_at === null || row.deleted_at === undefined) alive.add(f);
-      else left.set(f, new Set([...(left.get(f) ?? []), sp]));
-    }
+  function leftBehind(r: ReturnType<typeof incoming>, view: ReturnType<Store['syncView']>, after: SharedMap): Push[] {
+    const from = new Map<string, Set<string>>();
+    for (const d of r.departed) from.set(d.folder, new Set([...(from.get(d.folder) ?? []), d.space]));
     const links = new Map<string, { add: Set<string>; del: Set<string> }>();
-    const gone = new Set<string>();
     for (const c of r.changes) {
-      if (c.table === 'folders' && !c.row) gone.add(c.key);
       if (c.table !== 'folder_spaces') continue;
       const [f, sp] = c.key.split('\u0000');
       const l = links.get(f) ?? { add: new Set<string>(), del: new Set<string>() };
@@ -469,16 +462,17 @@ export function createSync(
     }
     const personal = personalOf(r.state);
     const out: Push[] = [];
-    for (const [f, from] of left) {
+    for (const [f, left] of from) {
       const folder = view.get('folders', f);
-      if (alive.has(f) || gone.has(f) || !folder) continue; // it lives on in this pull, or it's gone from here
+      if (!folder) continue;
       const l = links.get(f);
-      const spaces = [...view.spacesOf(f).filter((sp) => !l?.del.has(sp)), ...(l ? [...l.add] : [])].filter((sp) => !from.has(sp));
-      const home = homeSpace(spaces, after, undefined, personal);
+      const spaces = [...view.spacesOf(f).filter((sp) => !l?.del.has(sp)), ...(l ? [...l.add] : [])];
+      const own = spaces.filter((sp) => !left.has(sp) && personal.has(sp) && sp !== UNSORTED);
+      const home = homeSpace(own, after, undefined, personal);
       if (home === null) continue;
       out.push({ kind: 'whole', table: 'folders', id: f, spaceId: home, row: serverRow('folders', folder) });
       for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
-      for (const sp of from) if (sp !== UNSORTED && r.state.spaces[sp]) out.push({ kind: 'tombstone', table: 'placements', id: f, spaceId: sp, row: null });
+      for (const sp of left) if (sp !== UNSORTED && r.state.spaces[sp]) out.push({ kind: 'tombstone', table: 'placements', id: f, spaceId: sp, row: null });
     }
     return out;
   }

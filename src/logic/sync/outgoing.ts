@@ -65,22 +65,40 @@ export type SharedMap = ReadonlyMap<string, string>;
 /** Folder id → the phone id of the Space it lives in on the server. */
 export type Homes = ReadonlyMap<string, string>;
 
+/**
+ * The Space an idea lives in on the server: a shared one (lowest server id), else a personal one, else unsorted (with
+ * whole-Budge sync on). `sticky` is where it lives now: a shared home holds while it's still one of its Spaces.
+ *
+ * `joined`, when given, is the shared Spaces the person just put the idea in (or just shared): an own home — personal,
+ * or unsorted while the idea is in none of the person's own Spaces — then holds against any other shared Space, and,
+ * once out of it, goes to another own Space, else unsorted. (An idea gets into a shared Space only by the person's own
+ * doing.) Without `joined`, an own home gives way to any shared Space.
+ */
 export function homeSpace(
   spaceIds: readonly string[],
   shared: SharedMap,
   sticky?: string | null,
   personal: ReadonlySet<string> = new Set(),
+  joined?: ReadonlySet<string>,
 ): string | null {
-  const lowest = (wantPersonal: boolean): string | null => {
+  const lowest = (wantPersonal: boolean, only?: ReadonlySet<string>): string | null => {
     let home: string | null = null;
     for (const s of spaceIds) {
       const server = shared.get(s);
-      if (server === undefined || personal.has(s) !== wantPersonal) continue;
+      if (server === undefined || s === UNSORTED || personal.has(s) !== wantPersonal || (only && !only.has(s))) continue;
       if (home === null || server < shared.get(home)!) home = s;
     }
     return home;
   };
   const real = lowest(false);
+  const own = !!sticky && shared.has(sticky) && (sticky === UNSORTED || personal.has(sticky));
+  if (own && joined) {
+    const to = lowest(false, joined);
+    if (to !== null) return to;
+    const mine = lowest(true);
+    if (sticky === UNSORTED ? mine === null : spaceIds.includes(sticky!)) return sticky!;
+    return mine ?? (shared.has(UNSORTED) ? UNSORTED : real);
+  }
   // A sticky home holds while it's still one of the folder's Spaces — unless it's personal and a shared one now exists.
   if (sticky && shared.has(sticky) && spaceIds.includes(sticky) && (!personal.has(sticky) || real === null)) return sticky;
   return real ?? lowest(true) ?? (shared.has(UNSORTED) ? UNSORTED : null);
@@ -119,8 +137,13 @@ export function outgoing(
 ): Push[] {
   const out = new Map<string, Push>();
   const put = (p: Push) => out.set(`${p.table}\u0001${p.spaceId}\u0001${p.id}`, p);
-  const homeBefore = (f: string) => homeSpace(before.spacesOf(f), shared, homes.get(f), personal);
-  const homeAfter = (f: string) => homeSpace(after.spacesOf(f), shared, homes.get(f), personal);
+  const none = new Set<string>();
+  const homeBefore = (f: string) => homeSpace(before.spacesOf(f), shared, homes.get(f), personal, none);
+  // Spaces this action put the idea in: a shared one takes it from an own home (personal or unsorted).
+  const homeAfter = (f: string) => {
+    const was = before.spacesOf(f);
+    return homeSpace(after.spacesOf(f), shared, homes.get(f), personal, new Set(after.spacesOf(f).filter((s) => !was.includes(s))));
+  };
 
   // A folder that joined, left or changed its shared Space: gone from where it was, whole where it is now.
   const moved = new Set<string>();
@@ -202,10 +225,12 @@ export function rehome(
   personalWas: ReadonlySet<string> = personal,
 ): Push[] {
   const out: Push[] = [];
+  // Spaces that just started syncing as shared (shared, or no longer personal): they take ideas from own homes.
+  const joined = new Set([...now.keys()].filter((s) => s !== UNSORTED && !personal.has(s) && (!was.has(s) || personalWas.has(s))));
   for (const f of folders) {
     const spaces = view.spacesOf(f);
-    const from = homeSpace(spaces, was, homes.get(f), personalWas);
-    const to = homeSpace(spaces, now, homes.get(f), personal);
+    const from = homeSpace(spaces, was, homes.get(f), personalWas, new Set());
+    const to = homeSpace(spaces, now, homes.get(f), personal, joined);
     if (from === to && (from === null || was.get(from) === now.get(from))) continue;
     if (from !== null && now.has(from) && from !== to) {
       out.push({ kind: 'tombstone', table: 'folders', id: f, spaceId: from, row: null });
