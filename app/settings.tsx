@@ -1,6 +1,7 @@
 /**
  * Settings — everything a person expects, plainly: the look, type and the orb; touches; your day; what
- * Budge knows; your data; what's new. Searchable. Nothing leaves the phone.
+ * Budge knows; your data; what's new. Searchable. Nothing leaves the phone unless the person turns on keeping a copy
+ * on Budge's server (Your data), or shares a Space.
  */
 import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
@@ -11,7 +12,7 @@ import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { File } from 'expo-file-system';
-import { useSharedSpaceIds, useStore, useStoreState } from '../src/data/StoreProvider';
+import { useSharedSpaceIds, useStore, useStoreState, useSync } from '../src/data/StoreProvider';
 import { ORB_KEY } from '../src/orb/OrbLayer';
 import { Orb } from '../src/orb/Orb';
 import { parseOrbPrefs } from '../src/logic/orb/prefs';
@@ -44,7 +45,9 @@ import { haptic } from '../src/design/haptics';
 import { FONTS, TYPE } from '../src/design/type';
 import { RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
-import { signOut } from '../src/sync/remote';
+import { canSignIn, signOut } from '../src/sync/remote';
+import { deleteEverything, replaceEverything, wholeOn } from '../src/sync/engine';
+import { turnOffWhole, turnOnWhole } from '../src/sync/flows';
 
 const CHOICES: ThemeChoice[] = ['system', 'light', 'dark', 'black'];
 const json = (raw: string | undefined) => {
@@ -59,6 +62,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export default function Settings() {
   const store = useStore();
   const sharedSpaceIds = useSharedSpaceIds();
+  const sync = useSync();
   const router = useRouter();
   const { p } = useTheme();
   const [q, setQ] = useState('');
@@ -87,6 +91,13 @@ export default function Settings() {
     }
   }, [kv]);
   const touchesOn = kv['touches.asked'] === 'granted' && perm === 'granted';
+
+  // Keeping a copy on Budge's server needs Sign in with Apple (the Budge app itself, not Expo Go).
+  const whole = wholeOn(kv);
+  const [signable, setSignable] = useState(false);
+  useEffect(() => {
+    canSignIn().then(setSignable, () => setSignable(false));
+  }, []);
 
   const calOn = kv[EVENTS_KEY] === 'on';
   const [calPerm, setCalPerm] = useState<'granted' | 'denied' | 'undetermined'>('undetermined');
@@ -204,13 +215,32 @@ export default function Settings() {
     }
     const problem = checkImport(parsed);
     if (problem) return toast(problem);
-    // A copy of what's here now, first — so an import can always be walked back (Your data → Restore).
-    writeBeforeImport(store.exportAll());
-    const r = store.importAll(parsed);
-    if (r.ok) {
-      haptic('success');
-      toast(S.toasts.imported);
-    } else toast(r.reason);
+    await replacing(() => {
+      // A copy of what's here now, first — so an import can always be walked back (Your data → Restore).
+      writeBeforeImport(store.exportAll());
+      const r = store.importAll(parsed);
+      if (r.ok) {
+        haptic('success');
+        toast(S.toasts.imported);
+      } else toast(r.reason);
+    });
+  }
+
+  /**
+   * Replaces everything here. With a copy kept on Budge's server, that copy goes first (no server: nothing changes
+   * here, and it says so), then the new Budge goes up in its place. Off: just `replace`, as always.
+   */
+  async function replacing(replace: () => void) {
+    let reached = false;
+    try {
+      await replaceEverything(store, sync, () => {
+        reached = true;
+        replace();
+      });
+    } catch (e) {
+      if (reached) throw e;
+      toast(S.offline);
+    }
   }
 
   function planFor(board: Parameters<typeof planBudge1>[0]['board']) {
@@ -265,11 +295,14 @@ export default function Settings() {
         text: S.settingsCopy.restore,
         onPress: async () => {
           try {
-            const r = store.importAll(JSON.parse(await latest.text()));
-            if (r.ok) {
-              haptic('success');
-              toast(S.toasts.restored);
-            } else toast(r.reason);
+            const copy: unknown = JSON.parse(await latest.text());
+            await replacing(() => {
+              const r = store.importAll(copy);
+              if (r.ok) {
+                haptic('success');
+                toast(S.toasts.restored);
+              } else toast(r.reason);
+            });
           } catch {
             toast(S.toasts.copyUnreadable);
           }
@@ -281,14 +314,21 @@ export default function Settings() {
   function deleteNow() {
     Alert.alert(
       S.settingsCopy.deleteEverything,
-      `${plural(nF, 'folder')}, ${plural(nB, 'line')}, ${plural(nS, 'space')}, ${plural(nSc, 'schedule')} and ${plural(nO, 'check-in')} will be gone from this phone, with every export and backup copy Budge made. This can't be undone. (Files you saved elsewhere, like in Files, stay there.)`,
+      `${plural(nF, 'folder')}, ${plural(nB, 'line')}, ${plural(nS, 'space')}, ${plural(nSc, 'schedule')} and ${plural(nO, 'check-in')} will be gone from this phone, with every export and backup copy Budge made.${whole ? ` ${S.whole.deleteToo}` : ''} This can't be undone. (Files you saved elsewhere, like in Files, stay there.)`,
       [
         { text: S.cancel, style: 'cancel' },
         {
           text: S.settingsCopy.deleteEverything2,
           style: 'destructive',
-          onPress: () => {
-            if (store.deleteEverything()) {
+          onPress: async () => {
+            // With a copy on Budge's server, that goes first; if it can't, nothing here is deleted.
+            let ok: boolean;
+            try {
+              ok = await deleteEverything(store, sync);
+            } catch {
+              return toast(S.offline);
+            }
+            if (ok) {
               cancelAll().catch(() => {});
               // Shared Spaces end on this phone too (signed out, nothing comes back down); the others keep theirs.
               signOut().catch(() => {});
@@ -415,7 +455,7 @@ export default function Settings() {
         ) : null}
 
         {show(S.settingsCopy.whatBudgeKnowsPrivacy) ? (
-          <Group title={S.settingsCopy.whatBudgeKnows} help={S.settingsCopy.allOfItStays}>
+          <Group title={S.settingsCopy.whatBudgeKnows} help={whole ? S.whole.knows : S.settingsCopy.allOfItStays}>
             <Row first>
               <Text>
                 {plural(nF, 'folder')}, {plural(nB, 'line')}, {plural(nS, 'space')}, {plural(nSc, 'schedule')}, {plural(nO, 'check-in')}, and your settings.
@@ -443,9 +483,18 @@ export default function Settings() {
           </Group>
         ) : null}
 
-        {show(S.settingsCopy.dataExportImportDelete) ? (
+        {show(S.settingsCopy.dataExportImportDelete, S.whole.keywords) ? (
           <Group title={S.settingsCopy.yourData}>
-            <ActionRow first label={S.settingsCopy.exportEverything} onPress={() => exportNow().catch(() => toast(S.toasts.exportFailed))} />
+            {signable || whole ? (
+              <SwitchRow
+                first
+                label={S.whole.row}
+                detail={whole ? S.whole.on : S.whole.off}
+                value={whole}
+                onChange={(v) => (v ? turnOnWhole(store, sync) : turnOffWhole(store, sync))}
+              />
+            ) : null}
+            <ActionRow first={!(signable || whole)} label={S.settingsCopy.exportEverything} onPress={() => exportNow().catch(() => toast(S.toasts.exportFailed))} />
             <ActionRow label={S.exportMarkdown} onPress={() => exportMarkdownNow().catch(() => toast(S.toasts.exportFailed))} />
             <ActionRow label={S.settingsCopy.importABudgeExport} onPress={() => importNow().catch(() => toast(S.toasts.importFailed))} />
             <ActionRow label={S.reminders.action} onPress={() => importReminders().catch(() => toast(S.reminders.failed))} />

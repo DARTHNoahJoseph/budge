@@ -46,6 +46,11 @@ export interface SyncState {
 }
 export const EMPTY_SYNC: SyncState = { cursor: '0', spaces: {} };
 
+/** A synced Space someone else is (or can be) in: one that syncs and isn't this person's own kept on the server. */
+export function sharedWithOthers(entry: SyncState['spaces'][string] | undefined): boolean {
+  return !!entry && !entry.personal;
+}
+
 export interface Member { spaceId: string; userId: string; role: 'owner' | 'editor'; name: string }
 
 export interface Pulled {

@@ -1,8 +1,9 @@
 /** "What's new" — shown once after an update (and always in Settings). Plain words, no hype. */
-export const APP_VERSION = '0.12.17';
+export const APP_VERSION = '0.13.0';
 export const WHATS_NEW: { version: string; lines: string[] } = {
   version: APP_VERSION,
   lines: [
+    'Keep a copy of your whole Budge on Budge\u2019s server: Settings \u2192 Your data. Get it all back on a new phone; turn it off and the copy is deleted.',
     'The bar at the top while something is on is just the orb now, small beside the camera. Hold it to see what\u2019s on and how long is left, with Hide to put it away for that point (it comes back for the next one). Swipe it away and it stays away too.',
     'The app is called Budge now. This is Budge 2.0: same app, same ideas, nothing to move.',
     'Move the orb: tap it to open the menu, then drag the orb (or hold it) — the menu tucks back in, the orb swells a little with a tick, and it follows your finger anywhere. Let go and it stays there.',

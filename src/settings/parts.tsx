@@ -25,12 +25,20 @@ export function Row({ children, first }: { children: ReactNode; first?: boolean 
   );
 }
 
-export function SwitchRow({ label, value, onChange, first }: { label: string; value: boolean; onChange: (v: boolean) => void; first?: boolean }) {
+/** `detail`: a status line under the label. */
+export function SwitchRow({ label, value, onChange, first, detail }: { label: string; value: boolean; onChange: (v: boolean) => void; first?: boolean; detail?: string }) {
   const { p } = useTheme();
   return (
     <Row first={first}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text style={{ flex: 1 }}>{label}</Text>
+        {detail ? (
+          <View style={{ flex: 1 }}>
+            <Text>{label}</Text>
+            <Text variant="footnote" color="inkSoft">{detail}</Text>
+          </View>
+        ) : (
+          <Text style={{ flex: 1 }}>{label}</Text>
+        )}
         <Switch
           value={value}
           accessibilityLabel={label}

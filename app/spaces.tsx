@@ -1,7 +1,8 @@
 /**
  * Spaces: make, rename, color, order, delete — and share (Phase 8). Deleting a Space never deletes its folders. A
  * shared Space isn't deleted, it's left (or, by whoever shared it, no longer shared) — otherwise the next sync would
- * bring it back.
+ * bring it back. A Space kept on Budge's server only as your own copy (whole-Budge sync) isn't shared: it reads, and
+ * acts, like a private one.
  */
 import { useMemo, useState } from 'react';
 import { ActionSheetIOS, TextInput, View } from 'react-native';
@@ -9,6 +10,7 @@ import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useStore, useStoreState, useSync } from '../src/data/StoreProvider';
 import { readMembers, readState } from '../src/sync/engine';
+import { sharedWithOthers } from '../src/logic/sync/incoming';
 import { inviteTo, joinSpace, leaveSpace, shareSpace } from '../src/sync/flows';
 import { CHARACTER } from '../src/design/palette';
 import { haptic } from '../src/design/haptics';
@@ -39,7 +41,8 @@ export default function Spaces() {
 
   function more(i: number) {
     const sp = list[i];
-    const shared = sharing[sp.id];
+    const entry = sharing[sp.id];
+    const shared = sharedWithOthers(entry) ? entry : undefined;
     // Private: Share… / Delete. Shared by me: Invite someone… / Stop sharing. Shared with me: Leave.
     const shareOpt = !shared ? S.share : shared.owner ? S.inviteSomeone : null;
     const endOpt = !shared ? S.delete : shared.owner ? S.stopSharing : S.leaveSpace;
@@ -89,7 +92,7 @@ export default function Spaces() {
                 accessibilityLabel={`${S.spaceName}, ${sp.name}`}
                 style={input}
               />
-              {sharing[sp.id] ? (
+              {sharedWithOthers(sharing[sp.id]) ? (
                 <Text variant="footnote" color="inkSoft" style={{ marginTop: -SPACE.s, marginBottom: SPACE.s }}>
                   {S.sharedWith(members.filter((m) => m.spaceId === sp.id).length)}
                 </Text>

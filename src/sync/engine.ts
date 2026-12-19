@@ -756,3 +756,28 @@ export function createSync(
   };
   return sync;
 }
+
+/**
+ * Delete everything, with whole-Budge sync on: the server copy goes first (one call). If that fails it throws and
+ * nothing here is deleted. Off, it's the store's delete as before, with no server call.
+ */
+export async function deleteEverything(store: Store, sync: Sync): Promise<boolean> {
+  if (wholeOn(store.getState().kv)) await sync.disableWhole();
+  return store.deleteEverything();
+}
+
+/**
+ * An import or restore that replaces everything here, with whole-Budge sync on: the server copy goes first (if that
+ * fails it throws and `replace` never runs), then `replace`, then it's turned on again (a backup first, as always), so
+ * the server holds the new Budge and nothing from before. Off, it's just `replace`, with no server call.
+ */
+export async function replaceEverything<T>(store: Store, sync: Sync, replace: () => T): Promise<T> {
+  if (!wholeOn(store.getState().kv)) return replace();
+  await sync.disableWhole();
+  try {
+    return replace();
+  } finally {
+    // The switch stays as the person set it. If this can't save, it shows off, and nothing here is affected.
+    await sync.enableWhole().catch(() => {});
+  }
+}

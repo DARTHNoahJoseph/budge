@@ -9,7 +9,7 @@ import { UNSORTED, type SharedMap } from '../logic/sync/outgoing';
 import type { Row } from '../data/rows';
 import type { Sql } from '../data/sql';
 import type { Pulled } from '../logic/sync/incoming';
-import { createSync, HOMES_KEY, readMembers, syncHook, wholeOn, WHOLE_KEY, type Remote, type Sync } from './engine';
+import { createSync, deleteEverything, HOMES_KEY, readMembers, replaceEverything, syncHook, wholeOn, WHOLE_KEY, type Remote, type Sync } from './engine';
 
 /**
  * An in-memory stand-in for the server: membership-checked, txid-stamped, tombstones, invites. Like PostgREST's
@@ -1932,4 +1932,138 @@ test('R29: an idea held in my own unsorted and shown only in Pat’s S4 stays mi
     await pad.sync.enableWhole();
     assert.deepEqual(Object.values(pad.store.getState().blocks).filter((b) => b.folderId === x.id).map((b) => b.body), ['olive line'], `${how}: a fresh phone has it`);
   }
+});
+
+// ── Settings with whole-Budge sync: Delete everything, and an import that replaces everything ────────────────────
+
+/** A remote that counts its whole-Budge calls. */
+function counting(srv: FakeServer, me: string) {
+  const r = srv.remote(me);
+  const calls = { disable: 0 };
+  const disable = r.disableWhole.bind(r);
+  r.disableWhole = async () => {
+    calls.disable++;
+    return disable();
+  };
+  return { r, calls };
+}
+const serverEmpty = (srv: FakeServer) => {
+  assert.equal(srv.spaces.size, 0, 'no Spaces');
+  for (const [t, rows] of Object.entries(srv.rows)) assert.equal(rows.size, 0, `no ${t}`);
+  assert.equal(srv.placements.size, 0, 'no placements');
+};
+
+test('whole: Delete everything — the server copy goes first, then everything here; a later sync sends nothing (Review Focus 1)', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  const { a } = w;
+  await a.sync.enableWhole();
+  assert.equal(srv.own('u-a').length, 3);
+  assert.equal(await deleteEverything(a.store, a.sync), true);
+  serverEmpty(srv);
+  assert.equal(wholeOn(a.store.getState().kv), false);
+  assert.deepEqual(titles(a.store), []);
+  assert.deepEqual(a.store.getState().spaces, {});
+  // Still signed in here (the app signs out next): nothing comes back down, and nothing goes up, not even a new idea.
+  a.store.createFolderWith({ title: 'After', lines: [{ kind: 'text', body: 'new' }], spaceIds: [] }, 'Made');
+  a.store.createSpace('Later', '#444444');
+  assert.deepEqual(a.store.pendingPushes(10), []);
+  assert.equal(await a.sync.now(), true);
+  serverEmpty(srv);
+  assert.deepEqual(titles(a.store), ['After']);
+});
+
+test('whole: Delete everything can’t reach the server — nothing is deleted here, and it stays on', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  const { a } = w;
+  await a.sync.enableWhole();
+  srv.down = true;
+  await assert.rejects(deleteEverything(a.store, a.sync));
+  assert.equal(wholeOn(a.store.getState().kv), true);
+  assert.deepEqual(titles(a.store), ['Both', 'Home only', 'Loose']);
+  assert.equal(srv.own('u-a').length, 3, 'the server copy is still there');
+});
+
+test('whole off: Delete everything is as before — no server call, even offline', async () => {
+  const srv = new FakeServer();
+  const { r, calls } = counting(srv, 'u-a');
+  const w = wholeSetup(srv, {}, r);
+  srv.down = true;
+  assert.equal(await deleteEverything(w.a.store, w.a.sync), true);
+  assert.equal(calls.disable, 0);
+  assert.deepEqual(titles(w.a.store), []);
+});
+
+/** Another phone's export: a Space Garden with Seeds in it (and a line), and an idea in no Space. */
+function anotherBudge() {
+  const other = phone(new FakeServer(), 'u-x');
+  const garden = other.store.createSpace('Garden', '#333333')!;
+  const seeds = other.store.createFolderWith({ title: 'Seeds', lines: [{ kind: 'check', body: 'tomatoes' }], spaceIds: [garden.id] }, 'Made')!;
+  const idea = other.store.createFolderWith({ title: 'Idea', lines: [], spaceIds: [] }, 'Made')!;
+  return { file: other.store.exportAll(), ids: new Set([seeds.id, idea.id]) };
+}
+
+test('whole: an import that replaces everything, while on — the server holds only the imported Budge afterwards; still on (R15)', async () => {
+  const srv = new FakeServer();
+  let backups = 0;
+  const w = wholeSetup(srv, { backup: () => backups++ });
+  const { a } = w;
+  await a.sync.enableWhole();
+  await a.sync.now();
+  const before = new Set(srv.own('u-a').map((s) => String(s.id)));
+  const { file, ids } = anotherBudge();
+  const r = await replaceEverything(a.store, a.sync, () => a.store.importAll(file));
+  assert.deepEqual(r, { ok: true });
+  await a.sync.now();
+  assert.equal(wholeOn(a.store.getState().kv), true, 'the switch stays as the person set it');
+  assert.equal(backups, 2, 'a backup before each turn-on');
+  const mine = srv.own('u-a');
+  assert.deepEqual(mine.filter((s) => !s.unsorted).map((s) => s.name), ['Garden']);
+  assert.equal(mine.filter((s) => s.unsorted).length, 1);
+  assert.ok(mine.every((s) => !before.has(String(s.id))), 'none of the old Spaces');
+  const spaceIds = new Set(mine.map((s) => String(s.id)));
+  // Nothing from before lingers — not as a live row, not as a tombstone, not as a placement.
+  for (const [t, rows] of Object.entries(srv.rows)) for (const row of rows.values()) assert.ok(spaceIds.has(String(row.space_id)), `${t} ${String(row.id)} is in an old Space`);
+  assert.deepEqual([...srv.rows.folders.values()].map((x) => String(x.id)).sort(), [...ids].sort());
+  assert.deepEqual([...srv.rows.blocks.values()].map((x) => x.body), ['tomatoes']);
+  assert.equal(srv.rows.schedules.size, 0);
+  assert.equal(srv.rows.occurrences.size, 0);
+  for (const pl of srv.placements.values()) assert.ok(spaceIds.has(String(pl.space_id)) && ids.has(String(pl.folder_id)));
+  assert.deepEqual(a.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
+  // A fresh phone gets back the imported Budge, and nothing else.
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+  await b.sync.now();
+  assert.deepEqual(titles(b.store), ['Idea', 'Seeds']);
+  assert.deepEqual(Object.values(b.store.getState().spaces).map((s) => s.name), ['Garden']);
+});
+
+test('whole: an import while on that can’t reach the server — nothing is imported, and it stays on', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  const { a } = w;
+  await a.sync.enableWhole();
+  srv.down = true;
+  let ran = false;
+  await assert.rejects(replaceEverything(a.store, a.sync, () => (ran = true)));
+  assert.equal(ran, false);
+  assert.equal(wholeOn(a.store.getState().kv), true);
+  assert.deepEqual(titles(a.store), ['Both', 'Home only', 'Loose']);
+});
+
+test('whole off: an import is as before — no server call, nothing sent, still off', async () => {
+  const srv = new FakeServer();
+  const { r, calls } = counting(srv, 'u-a');
+  const w = wholeSetup(srv, {}, r);
+  const { file } = anotherBudge();
+  srv.down = true;
+  assert.deepEqual(await replaceEverything(w.a.store, w.a.sync, () => w.a.store.importAll(file)), { ok: true });
+  assert.equal(calls.disable, 0);
+  assert.equal(wholeOn(w.a.store.getState().kv), false);
+  assert.deepEqual(titles(w.a.store), ['Idea', 'Seeds']);
+  srv.down = false;
+  await w.a.sync.now();
+  assert.equal(srv.spaces.size, 0);
 });

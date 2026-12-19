@@ -1,6 +1,7 @@
 /**
  * Shared Spaces, as the person meets them: sign in only at the moment it's needed (Q7), then share, invite, join or
- * leave. Every failure says what happened in plain words; nothing on the phone is ever lost by one.
+ * leave — and keeping a copy of the whole Budge on Budge's server (asked first, in plain words). Every failure says what
+ * happened in plain words; nothing on the phone is ever lost by one.
  */
 import { Alert, Share } from 'react-native';
 import type { Store } from '../data/store';
@@ -73,6 +74,40 @@ export function leaveSpace(store: Store, sync: Sync, spaceId: string, owner: boo
       text: owner ? S.stopSharing : S.leaveSpace,
       style: 'destructive',
       onPress: () => void sync.leave(spaceId).catch(() => toast(S.offline)),
+    },
+  ]);
+}
+
+/**
+ * Keep a copy on Budge's server: says what goes and what stays first, then signs in if needed, then turns it on (a
+ * backup on the phone first; the upload carries on in the background).
+ */
+export function turnOnWhole(store: Store, sync: Sync): void {
+  Alert.alert(S.whole.ask, S.whole.askBody, [
+    { text: S.whole.notNow, style: 'cancel' },
+    {
+      text: S.whole.keep,
+      onPress: () =>
+        void (async () => {
+          if (!(await ensureSignedIn(store))) return;
+          await sync.enableWhole();
+        })().catch(() => toast(S.offline)),
+    },
+  ]);
+}
+
+/** Stop keeping a copy: asks first, then deletes the copy on the server (one call). Nothing on the phone changes. */
+export function turnOffWhole(store: Store, sync: Sync): void {
+  Alert.alert(S.whole.offAsk, S.whole.offBody, [
+    { text: S.cancel, style: 'cancel' },
+    {
+      text: S.whole.deleteCopy,
+      style: 'destructive',
+      onPress: () =>
+        void (async () => {
+          if (!(await ensureSignedIn(store))) return;
+          await sync.disableWhole();
+        })().catch(() => toast(S.offline)),
     },
   ]);
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY_SYNC, incoming, waitingFrom, type Pulled, type SyncState } from './incoming';
+import { EMPTY_SYNC, incoming, sharedWithOthers, waitingFrom, type Pulled, type SyncState } from './incoming';
 import { serverRow, UNSORTED } from './outgoing';
 import type { Row, Table } from '../../data/rows';
 
@@ -412,4 +412,11 @@ test('R29: with it on, an idea is removed only from its home — one held elsewh
   const off = incoming(pulled({}), ph, offState, ME, new Map(), 0, new Set(), false, homes);
   const offOut = keys(off.changes);
   assert.ok(offOut.includes('-folders:held') && offOut.includes('-folders:theirs'), offOut.join());
+});
+
+test('sharedWithOthers: a synced Space counts as shared only if it isn’t one of your own kept on the server', () => {
+  assert.equal(sharedWithOthers(undefined), false, 'not synced: private');
+  assert.equal(sharedWithOthers({ server: 'x', owner: true, personal: true }), false, 'yours alone (whole-Budge sync)');
+  assert.equal(sharedWithOthers({ server: 'x', owner: true }), true, 'shared by you');
+  assert.equal(sharedWithOthers({ server: 'x', owner: false }), true, 'shared with you');
 });

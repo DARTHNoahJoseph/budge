@@ -122,6 +122,23 @@ export const S = {
   shareNeedsBuild: 'Sharing works in the Budge app itself, not in Expo Go.',
   offline: 'Can’t reach Budge’s server right now. Your changes are safe here and will go when it’s back.',
   cantUndoShared: 'Someone else has changed it since — it can’t be undone now.',
+  // Whole-Budge sync — Settings → Your data
+  whole: {
+    row: 'Keep a copy on Budge’s server',
+    on: 'On',
+    off: 'Off',
+    ask: 'Keep a copy on Budge’s server?',
+    askBody:
+      'Budge keeps a copy of everything here — ideas, Spaces, schedules and notes — on its server, so you can get it all back on a new phone and, later, connect an AI. Pins and drafts stay on this phone. Turn this off any time and the copy is deleted.',
+    notNow: 'Not now',
+    keep: 'Keep a copy',
+    offAsk: 'Delete the copy on Budge’s server?',
+    offBody: 'Everything stays on this phone.',
+    deleteCopy: 'Delete the copy',
+    knows: 'A copy of it is kept on Budge’s server (Your data). Pins and drafts stay on this phone.',
+    deleteToo: 'The copy on Budge’s server is deleted too.',
+    keywords: 'server copy keep sync cloud new phone account',
+  },
   forWhom: (who: string) => `For ${who}`,
   everyone: 'everyone',
   me: 'me',

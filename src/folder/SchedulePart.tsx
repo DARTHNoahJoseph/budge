@@ -10,7 +10,7 @@ import { describeSchedule, upcomingSchedules } from '../logic/board/describe';
 import { subtaskTitle } from '../logic/today/adapter';
 import { localDateKey } from '../logic/services/time';
 import { homeSpace } from '../logic/sync/outgoing';
-import { readHomes, readMembers, readState, sharedMap } from '../sync/engine';
+import { personalOf, readHomes, readMembers, readState, sharedMap } from '../sync/engine';
 import { FONTS, TYPE } from '../design/type';
 import { RADIUS, SPACE } from '../design/space';
 import { Pressable, Text, undoToast, useTheme } from '../ui';
@@ -85,7 +85,9 @@ export function SchedulePart({ folderId }: { folderId: string }) {
   const homesKv = useStoreState((s) => s.kv['sync.homes']);
   const me = useStoreState((s) => s.kv['sync.me'] ?? null);
   const people = useMemo(() => {
-    const home = homeSpace(mySpaces ?? [], sharedMap(readState({ 'sync.v1': syncKv ?? '' })), readHomes({ 'sync.homes': homesKv ?? '{}' }).get(id));
+    // Only Spaces shared with others: your own copies on the server (whole-Budge sync) have no one else to assign to.
+    const st = readState({ 'sync.v1': syncKv ?? '' });
+    const home = homeSpace(mySpaces ?? [], sharedMap(st, false), readHomes({ 'sync.homes': homesKv ?? '{}' }).get(id), personalOf(st));
     if (home === null) return null;
     const list = readMembers({ 'sync.members': membersKv ?? '[]' }).filter((m) => m.spaceId === home);
     return list.map((m, i) => ({ id: m.userId, name: m.userId === me ? S.me : m.name || S.someone(i + 1) }));
