@@ -186,7 +186,9 @@ export function outgoing(
 /**
  * When the set of shared Spaces changes (a Space shared, no longer shared, left, or a lost share found), a folder's
  * home can change without the folder itself changing: it's then gone from its old home (if that's still shared) and
- * sent whole to its new one. `folders` are the folders to look at (those in any Space of either map).
+ * sent whole to its new one. `folders` are the folders to look at (those in any Space of either map). `personalWas` is
+ * which Spaces were personal before (default: as now) — a Space that starts or stops being personal keeps its server id,
+ * so only the flag shows its ideas' homes moved.
  */
 export function rehome(
   view: View,
@@ -195,11 +197,12 @@ export function rehome(
   now: SharedMap,
   homes: Homes = new Map(),
   personal: ReadonlySet<string> = new Set(),
+  personalWas: ReadonlySet<string> = personal,
 ): Push[] {
   const out: Push[] = [];
   for (const f of folders) {
     const spaces = view.spacesOf(f);
-    const from = homeSpace(spaces, was, homes.get(f), personal);
+    const from = homeSpace(spaces, was, homes.get(f), personalWas);
     const to = homeSpace(spaces, now, homes.get(f), personal);
     if (from === to && (from === null || was.get(from) === now.get(from))) continue;
     if (from !== null && now.has(from) && from !== to) out.push({ kind: 'tombstone', table: 'folders', id: f, spaceId: from, row: null });

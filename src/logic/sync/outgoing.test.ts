@@ -162,3 +162,20 @@ test('rehome passes personal through', () => {
   const now = new Map([['p', 'a1'], ['s', 'b9']]);
   assert.deepEqual(kinds(rehome(v, ['f1'], was, now, new Map([['f1', 'p']]), personal)), ['tombstone folders:f1@p', 'whole folders:f1@s']);
 });
+
+test('rehome: a Space that stops being personal (same server id) takes its ideas home from a personal one', () => {
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
+  const v = view(rows, { f1: ['p', 'q'] });
+  const m = new Map([['p', 'a1'], ['q', 'a2'], [UNSORTED, 'u1']]);
+  const homes = new Map([['f1', 'p']]);
+  // q is shared now (it was personal): the idea leaves p for q, with its lines.
+  assert.deepEqual(kinds(rehome(v, ['f1'], m, m, homes, new Set(['p', UNSORTED]), new Set(['p', 'q', UNSORTED]))), [
+    'tombstone folders:f1@p',
+    'whole folders:f1@q',
+    'whole blocks:b1@q',
+  ]);
+  // q goes back to personal: the idea stays where it lives (a sticky personal home holds).
+  assert.deepEqual(rehome(v, ['f1'], m, m, new Map([['f1', 'q']]), new Set(['p', 'q', UNSORTED]), new Set(['p', UNSORTED])), []);
+  // Without the earlier set, the flag change can't be seen: nothing (as before).
+  assert.deepEqual(rehome(v, ['f1'], m, m, homes, new Set(['p', UNSORTED])), []);
+});
