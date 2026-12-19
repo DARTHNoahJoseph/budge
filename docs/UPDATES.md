@@ -49,6 +49,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
     still works. iOS sets the Lock Screen card's width (edge to edge), so it got shorter, not narrower.
   - What's new **0.12.17**. 726 tests, `tsc`, iOS export pass. expo-doctor: 20/21; six Expo packages have newer patch
     releases (`npx expo install --check`), not from this change.
+  - **Published to the phone** (EAS Update, channel `preview`, iOS, runtime 0.1.1, group
+    `aed03a04-c992-4349-8f74-93bf5117262f`, commit `77cc734`). Open Budge twice to get it.
   - **What to check on the phone** (with a point on now, or within an hour of its leave-by): only the orb beside the
     camera; hold it → name, countdown and Hide below; Hide → gone, and it doesn't come back for that point; on the Lock
     Screen, one slim row; swipe it away → it stays away; the next point gets its own.
