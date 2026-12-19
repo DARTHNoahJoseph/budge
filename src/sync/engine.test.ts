@@ -139,9 +139,27 @@ class FakeServer {
         if ('unsorted' in f && !!f.unsorted !== !!was.unsorted) throw refuse('42501', 'unsorted cannot change');
         if ('personal' in f && !!f.personal !== !!was.personal) {
           if (was.owner_id !== me) throw refuse('42501', 'only the owner can change personal');
-          if (f.personal && srv.members.filter((m) => m.space_id === id).length > 1) throw refuse('42501', 'space has other members');
+          if (!f.personal) throw refuse('42501', 'share it with share_personal');
+          if (srv.members.filter((m) => m.space_id === id).length > 1) throw refuse('42501', 'space has other members');
+          for (const [code, inv] of srv.invites) if (inv.space === id) srv.invites.delete(code); // none survive
         }
         srv.spaces.set(id, { ...was, ...f });
+      },
+      async sharePersonal(id) {
+        guard();
+        const was = srv.spaces.get(id);
+        if (!was || was.owner_id !== me) throw refuse('42501', 'only the owner can change personal');
+        if (was.unsorted) throw refuse('42501', 'unsorted cannot change');
+        if (!was.personal) return;
+        // What was deleted there is blanked (keys, folder, deleted_at and stamp kept), then it's shared.
+        const keep = ['space_id', 'id', 'folder_id', 'schedule_id', 'deleted_at', 'txid', 'updated_by', 'created_by'];
+        for (const t of Object.values(srv.rows)) {
+          for (const [k, r] of t) {
+            if (r.space_id !== id || r.deleted_at === null) continue;
+            t.set(k, Object.fromEntries(Object.entries(r).map(([c, v]) => [c, keep.includes(c) ? v : typeof v === 'number' ? 0 : typeof v === 'string' ? '' : null])));
+          }
+        }
+        srv.spaces.set(id, { ...was, personal: false });
       },
       async deleteSpace(id) {
         guard();
@@ -2321,4 +2339,61 @@ test('re-joining a Space whose old phone id is now one of my own Spaces takes a 
   assert.equal(ed.store.getState().spaces[again].name, 'S1');
   assert.equal(ed.store.getState().spaces[edS1].name, 'S1');
   assert.deepEqual(Object.keys(ed.store.getState().spaces).length, 2);
+});
+
+// ── Sharing one of your own Spaces in place ──────────────────────────────────────────────────────────────────────
+
+test('whole: sharing one of my own Spaces in place — whoever joins gets nothing I deleted there, and my other phone keeps the deletes', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  const { a } = w;
+  const secret = a.store.createFolderWith({ title: 'My private deleted idea', lines: [{ kind: 'text', body: 'my secret line' }], spaceIds: [w.work.id] }, 'Made')!;
+  const kept = a.store.createFolderWith({ title: 'Kept', lines: [{ kind: 'text', body: 'kept line' }, { kind: 'text', body: 'my deleted line' }], spaceIds: [w.work.id] }, 'Made')!;
+  await a.sync.enableWhole();
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+  assert.ok(a.store.deleteFolder(secret.id));
+  const gone = Object.values(a.store.getState().blocks).find((x) => x.body === 'my deleted line')!;
+  assert.ok(a.store.deleteBlock(gone.id));
+  await a.sync.now();
+  const code = await a.sync.share(w.work.id);
+  assert.equal(srv.spaces.get(serverOf(a.store, w.work.id)!)!.personal, false);
+  const r = srv.remote('u-ed');
+  const seen: string[] = [];
+  const pull = r.pull.bind(r);
+  r.pull = async (c) => {
+    const out = await pull(c);
+    seen.push(JSON.stringify(out));
+    return out;
+  };
+  const ed = phone(srv, 'u-ed', r);
+  await ed.sync.join(code, 'Ed');
+  assert.ok(seen.length > 0);
+  for (const text of seen) assert.doesNotMatch(text, /private deleted|secret line|my deleted line/, 'nothing deleted reaches Ed');
+  assert.deepEqual(titles(ed.store), ['Both', 'Kept']);
+  assert.deepEqual(Object.values(ed.store.getState().blocks).map((x) => x.body).sort(), ['in both', 'kept line']);
+  await b.sync.now();
+  assert.equal(b.store.getState().folders[secret.id], undefined, 'my other phone keeps the delete');
+  assert.equal(b.store.getState().blocks[gone.id], undefined);
+  assert.deepEqual(titles(b.store), ['Both', 'Home only', 'Kept', 'Loose']);
+});
+
+test('whole: I stop sharing a Space (kept as mine), then share it again — an invite from before lets no one in', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const mal = phone(srv, 'u-mal');
+  const s = olive.store.createSpace('S', '#111111')!;
+  olive.store.createFolderWith({ title: 'X', lines: [], spaceIds: [s.id] }, 'Made');
+  await ed.sync.join(await olive.sync.share(s.id), 'Ed');
+  const unused = await olive.sync.invite(s.id);
+  await olive.sync.enableWhole();
+  await olive.sync.leave(s.id); // stop sharing: hers alone, kept on the server
+  assert.equal(srv.spaces.get(serverOf(olive.store, s.id)!)!.personal, true);
+  const fresh = await olive.sync.share(s.id);
+  assert.equal(srv.spaces.get(serverOf(olive.store, s.id)!)!.personal, false);
+  await assert.rejects(mal.sync.join(unused, 'Mal'), /invite not valid/);
+  assert.deepEqual(titles(mal.store), []);
+  await mal.sync.join(fresh, 'Mal');
+  assert.deepEqual(titles(mal.store), ['X']);
 });

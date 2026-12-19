@@ -91,7 +91,8 @@ function check<T>(r: { data: T; error: unknown }): T {
 export const remote: Remote = {
   me: () => me,
   async pull(cursor) {
-    return check(await supabase().rpc('pull', { since: cursor })) as Pulled;
+    // pull_whole: every Space you're in, your own too (pull leaves those out, for builds from before them).
+    return check(await supabase().rpc('pull_whole', { since: cursor })) as Pulled;
   },
   async upsert(table, rows: Row[]) {
     check(await supabase().from(table).upsert(rows, { onConflict: 'space_id,id' }));
@@ -108,6 +109,9 @@ export const remote: Remote = {
   },
   async updateSpace(id, fields) {
     check(await supabase().from('spaces').update(fields).eq('id', id));
+  },
+  async sharePersonal(id) {
+    check(await supabase().rpc('share_personal', { sid: id }));
   },
   async deleteSpace(id) {
     check(await supabase().from('spaces').delete().eq('id', id));

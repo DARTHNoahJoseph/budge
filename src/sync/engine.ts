@@ -88,6 +88,7 @@ const CONTENT: readonly PushTable[] = ['folders', 'blocks', 'schedules', 'occurr
 export interface Remote {
   /** The signed-in person's id, or null. */
   me(): string | null;
+  /** Everything that changed in every Space you're in since the cursor, your own included (pull_whole). */
   pull(cursor: string): Promise<Pulled>;
   /** Insert rows, or overwrite them whole (each carries its server space_id). */
   upsert(table: ContentTable, rows: Row[]): Promise<void>;
@@ -97,8 +98,13 @@ export interface Remote {
   tombstone(table: ContentTable, spaceId: string, ids: string[]): Promise<void>;
   /** `client_ref`: the phone's tag for finding it after a lost answer. `unsorted` is refused (23505) if there's one. */
   createSpace(fields: { name: string; color: string; symbol: string | null; client_ref?: string; personal?: boolean; unsorted?: boolean }): Promise<string>;
-  /** Name, color, symbol; or `personal` (whole-Budge sync; only the owner, and never with anyone else in it). */
-  updateSpace(id: string, fields: Row | { personal: boolean }): Promise<void>;
+  /** Name, color, symbol; or `personal: true` (whole-Budge sync; only the owner, and never with anyone else in it). */
+  updateSpace(id: string, fields: Row | { personal: true }): Promise<void>;
+  /**
+   * Owner only: one of your own Spaces kept on the server stops being personal, to be shared — what was deleted in it
+   * is blanked first, so whoever joins gets none of it (share_personal).
+   */
+  sharePersonal(id: string): Promise<void>;
   /** Owner only: stop sharing (everyone else's copy goes). */
   deleteSpace(id: string): Promise<void>;
   /** Owner only: everyone else leaves this Space (their placements in it go too). */
@@ -677,9 +683,10 @@ export function createSync(
     }
     const own = state().spaces[spaceId];
     if (own?.personal && on()) {
-      // Already on the server as yours alone: it's shared in place, and ideas that live in another of your own Spaces
-      // move to this one (a Space others see comes first).
-      await remote.updateSpace(own.server, { personal: false });
+      // Already on the server as yours alone: it's shared in place (what you deleted in it is blanked there first, so
+      // whoever joins gets none of it), and ideas that live in another of your own Spaces move to this one (a Space
+      // others see comes first).
+      await remote.sharePersonal(own.server);
       reflag(spaceId, false);
       await sync.now();
     }
