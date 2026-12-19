@@ -1,14 +1,22 @@
 #!/bin/sh
 # Runs the server migrations and their tests on a throwaway local Postgres (16+), shaped like Supabase by stub.sql.
+# On a Mac: brew install postgresql@17.
 # Usage: sh supabase/tests/run.sh   (as root it runs Postgres as the postgres user)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+# Linux packages (/usr/lib/postgresql/N/bin) or Homebrew's postgresql@N on a Mac (Apple silicon, then Intel).
 bin=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | tail -1)
-dir=$(mktemp -d)
+[ -n "$bin" ] || bin=$(ls -d /opt/homebrew/opt/postgresql@*/bin /usr/local/opt/postgresql@*/bin 2>/dev/null | sort -t@ -k2 -n | tail -1)
+[ -x "$bin/initdb" ] || { echo "No Postgres found (looked in /usr/lib/postgresql/*/bin and Homebrew's postgresql@*)"; exit 1; }
+# A Mac's Postgres won't start without a locale ("postmaster became multithreaded during startup").
+[ -n "${LC_ALL:-}" ] || export LC_ALL=C
+# The commands below split on spaces, and a socket path must be short: a TMPDIR with a space (the SSD launcher's)
+# falls back to /tmp for this throwaway database, which is deleted on exit.
+case "${TMPDIR:-}" in *' '*) dir=$(mktemp -d /tmp/budge-pg.XXXXXX) ;; *) dir=$(mktemp -d) ;; esac
 as() { if [ "$(id -u)" = 0 ]; then su postgres -s /bin/sh -c "$*"; else sh -c "$*"; fi; }
 [ "$(id -u)" = 0 ] && chown postgres "$dir"
-as "$bin/initdb -D $dir/db -A trust -U postgres >/dev/null"
-as "$bin/pg_ctl -D $dir/db -o '-k $dir -p 54329 -c listen_addresses=' -l $dir/log start -w >/dev/null"
+as "$bin/initdb -D $dir/db -A trust -U postgres -E UTF8 >/dev/null"
+as "$bin/pg_ctl -D $dir/db -o '-k $dir -p 54329 -c listen_addresses=' -l $dir/log start -w >/dev/null" || { cat "$dir/log"; exit 1; }
 trap 'as "$bin/pg_ctl -D $dir/db stop -m fast >/dev/null"; rm -rf "$dir"' EXIT
 psql() { "$bin/psql" -h "$dir" -p 54329 -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
 psql -f "$here/stub.sql"
