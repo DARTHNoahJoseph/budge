@@ -123,9 +123,9 @@ export function incoming(
   wholeOff: boolean;
   /**
    * Ideas whose row this pull really took out of a Space here (a tombstone applied, not one skipped for work still
-   * waiting, nor revived; or the Space it lived in gone from the pull) that stay on this phone in other Spaces, and
-   * didn't arrive in another Space this phone syncs: left behind (moved somewhere this phone can't see, taken out, or
-   * its Space deleted or left). The phone Space each left.
+   * waiting, nor revived; or the Space it lived in gone from the pull, kept there for unsent work too) that stay on
+   * this phone (in other Spaces, or that one, private now), and didn't arrive in another Space this phone syncs: left
+   * behind (moved somewhere this phone can't see, taken out, or its Space deleted or left). The phone Space each left.
    */
   departed: { folder: string; space: string }[];
 } {
@@ -189,6 +189,8 @@ export function incoming(
   // An idea taken out of a Space here: its link goes now; whether the idea goes too is decided once every link this
   // pull makes or takes is known (below). `home`: its row lived there (its tombstone, or its home Space gone).
   const dropped: { folder: string; space: string; home: boolean }[] = [];
+  // Ideas kept with unsent work in a Space gone from the pull that was their home: they leave it too (R28).
+  const stranded: { folder: string; space: string }[] = [];
   const dropFolder = (folderId: string, spaceId: string, home = true) => {
     if (spaceId !== UNSORTED) set('folder_spaces', link(folderId, spaceId), null);
     if (!arriving.has(folderId)) dropped.push({ folder: folderId, space: spaceId, home }); // else it lives on, moved
@@ -207,8 +209,12 @@ export function incoming(
     if (s.owner) continue; // you shared it: it stays on your phone, private again
     let kept = false;
     for (const f of phone.foldersIn(id)) {
-      if (!leaving.has(id) && hasWaiting(f)) kept = true; // unsent work stays, in the Space (private now)
-      else dropFolder(f, id, knownHomes.get(f) === s.server);
+      // Its home, as far as this phone knows (unknown: as if here, as before).
+      const home = (knownHomes.get(f) ?? s.server) === s.server;
+      if (!leaving.has(id) && hasWaiting(f)) {
+        kept = true; // unsent work stays, in the Space (private now)
+        if (home && !arriving.has(f)) stranded.push({ folder: f, space: id });
+      } else dropFolder(f, id, home);
     }
     if (!kept) set('spaces', id, null);
   }
@@ -255,8 +261,9 @@ export function incoming(
   }
 
   // Each idea taken out of a Space goes from the phone, lines and all, unless it's still in one of its Spaces here — with
-  // it on, by its links after this pull (R26: your own delete takes its placements with it, in the same push, so an idea
-  // in two of your Spaces goes; someone else's delete leaves the Spaces you added it to); off, by its links before.
+  // it on, only from its home (R29: one held elsewhere, in unsorted say, stays), and by its links after this pull (R26:
+  // your own delete takes its placements with it, in the same push, so an idea in two of your Spaces goes; someone
+  // else's delete leaves the Spaces you added it to); off, by its links before.
   const linked = new Map<string, Set<string>>(); // folder → its Spaces after this pull (those of a dropped idea)
   for (const d of dropped) linked.set(d.folder, new Set(phone.spacesOf(d.folder)));
   for (const c of changes.values()) {
@@ -266,7 +273,7 @@ export function incoming(
     else linked.get(f)?.delete(sp);
   }
   for (const d of dropped) {
-    if (removed.has(d.folder)) continue;
+    if (removed.has(d.folder) || (on && !d.home)) continue;
     if (on ? linked.get(d.folder)!.size > 0 : phone.spacesOf(d.folder).some((s) => s !== d.space)) continue;
     removed.add(d.folder);
     set('folders', d.folder, null);
@@ -318,7 +325,7 @@ export function incoming(
   }
 
   // Left behind: the idea's row left a Space here (its tombstone applied, or its home Space gone), and it stays.
-  const departed = dropped.filter((d) => d.home && !removed.has(d.folder)).map(({ folder, space }) => ({ folder, space }));
+  const departed = [...dropped.filter((d) => d.home && !removed.has(d.folder)).map(({ folder, space }) => ({ folder, space })), ...stranded];
 
   const wholeOff = replaced || (!!had && !next.spaces[UNSORTED]);
   if (wholeOff) for (const [id, e] of Object.entries(next.spaces)) if (e.personal) delete next.spaces[id];

@@ -385,3 +385,31 @@ test('R27: a Space gone that was an idea’s home is a departure; one it was onl
   const out = keys(r.changes).sort();
   assert.ok(out.includes('-folders:only') && !out.includes('-folders:theirs') && !out.includes('-folders:mine'), out.join());
 });
+
+test('R28: an idea kept for unsent work in a Space gone from the pull that was its home is a departure', () => {
+  const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, s3: { server: 'S3', owner: true }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
+  const ph = phone({ spaces: [{ id: 'a' }, { id: 's3' }], folders: [{ id: 'x' }, { id: 'y' }], blocks: [{ id: 'bx', folder_id: 'x' }, { id: 'by', folder_id: 'y' }] }, { x: ['a', 's3'], y: ['a', 's3'] });
+  const waiting = new Map([['blocks\u0001bx', new Set(['body'])], ['blocks\u0001by', new Set(['body'])]]);
+  const pull = pulled({ spaces: [sSpace('S3', ME), { ...sSpace('U', ME), unsorted: 1, personal: 1 }] });
+  const r = incoming(pull, ph, state, ME, waiting, 0, new Set(), true, new Map([['x', 'A'], ['y', 'S3']]));
+  assert.deepEqual(r.departed, [{ folder: 'x', space: 'a' }], 'not y, which lives in S3');
+  assert.deepEqual(keys(r.changes).filter((k) => !k.startsWith('+spaces')), [], 'kept, in the Space, as before');
+});
+
+test('R29: with it on, an idea is removed only from its home — one held elsewhere stays when a Space it was shown in goes; off as before', () => {
+  const state: SyncState = { cursor: '5', spaces: { s4: { server: 'S4', owner: false }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
+  const ph = phone({ spaces: [{ id: 's4' }], folders: [{ id: 'held' }, { id: 'theirs' }] }, { held: ['s4'], theirs: ['s4'] });
+  const homes = new Map([['held', 'U'], ['theirs', 'S4']]);
+  const r = incoming(pulled({ spaces: [{ ...sSpace('U', ME), unsorted: 1, personal: 1 }] }), ph, state, ME, new Map(), 0, new Set(), true, homes);
+  const out = keys(r.changes).sort();
+  assert.ok(!out.includes('-folders:held') && out.includes('-folders:theirs'), out.join());
+  assert.deepEqual(r.departed, []);
+  // Home not on record: as if it lived there (as before) — what was only in that Space goes.
+  const unknown = incoming(pulled({ spaces: [{ ...sSpace('U', ME), unsorted: 1, personal: 1 }] }), ph, state, ME, new Map(), 0, new Set(), true);
+  assert.ok(keys(unknown.changes).includes('-folders:held') && keys(unknown.changes).includes('-folders:theirs'));
+  // Off: what was only in that Space goes, wherever this phone thought it lived.
+  const offState: SyncState = { cursor: '5', spaces: { s4: { server: 'S4', owner: false } } };
+  const off = incoming(pulled({}), ph, offState, ME, new Map(), 0, new Set(), false, homes);
+  const offOut = keys(off.changes);
+  assert.ok(offOut.includes('-folders:held') && offOut.includes('-folders:theirs'), offOut.join());
+});
