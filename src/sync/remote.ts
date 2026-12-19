@@ -112,6 +112,21 @@ export const remote: Remote = {
   async deleteSpace(id) {
     check(await supabase().from('spaces').delete().eq('id', id));
   },
+  async removeOthers(spaceId) {
+    if (!me) throw new Error('not signed in');
+    // Row-level security lets the owner delete others' member rows; their placements there go with them (a trigger).
+    check(await supabase().from('members').delete().eq('space_id', spaceId).neq('user_id', me));
+  },
+  async place(rows) {
+    // Owner is the signed-in person (the column's default); an existing one comes back from a tombstone.
+    check(await supabase().from('placements').upsert(rows.map((r) => ({ ...r, deleted_at: null })), { onConflict: 'owner_id,space_id,folder_id' }));
+  },
+  async unplace(spaceId, folderIds) {
+    check(await supabase().from('placements').update({ deleted_at: new Date().toISOString() }).eq('space_id', spaceId).in('folder_id', folderIds));
+  },
+  async disableWhole() {
+    check(await supabase().rpc('disable_whole'));
+  },
   async invite(spaceId) {
     return (check(await supabase().from('invites').insert({ space_id: spaceId }).select('code').single()) as { code: string }).code;
   },

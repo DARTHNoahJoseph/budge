@@ -1,24 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openNodeSql } from '../data/sqlNode';
 import { createStore, type Store } from '../data/store';
-import type { SharedMap } from '../logic/sync/outgoing';
+import { UNSORTED, type SharedMap } from '../logic/sync/outgoing';
 import type { Row } from '../data/rows';
+import type { Sql } from '../data/sql';
 import type { Pulled } from '../logic/sync/incoming';
-import { createSync, readMembers, syncHook, type Remote, type Sync } from './engine';
+import { createSync, HOMES_KEY, readMembers, syncHook, wholeOn, WHOLE_KEY, type Remote, type Sync } from './engine';
 
 /**
  * An in-memory stand-in for the server: membership-checked, txid-stamped, tombstones, invites. Like PostgREST's
  * upsert, an overwrite changes only the fields it's given; a patch changes only its fields of an existing row.
+ *
+ * Whole-Budge sync (supabase/migrations/20261219000001_whole_budge.sql): personal Spaces can't be invited to or joined;
+ * one unsorted Space per person (a second is refused, 23505); only the owner changes `personal`, never to true while
+ * anyone else is in it; placements are the owner's own; leaving or being removed takes that person's placements;
+ * disable_whole() deletes all your placements and personal Spaces at once.
  */
 class FakeServer {
   txid = 1;
-  spaces = new Map<string, Row>();
+  /** As the server sends them (personal and unsorted are booleans). */
+  spaces = new Map<string, Record<string, unknown>>();
   members: { space_id: string; user_id: string; role: string; display_name: string; joined: number }[] = [];
   rows: Record<string, Map<string, Row>> = { folders: new Map(), blocks: new Map(), schedules: new Map(), occurrences: new Map() };
   invites = new Map<string, { space: string; used: boolean }>();
+  /** owner|space|folder → the placement. */
+  placements = new Map<string, Row>();
   n = 0;
   down = false;
+  /** createSpace makes the Space, then throws to the caller (a lost answer) — once, for the first one this matches. */
+  lose: ((f: Parameters<Remote['createSpace']>[0]) => boolean) | null = null;
+
+  /** A Space goes, with everything in it (the database's cascades). */
+  drop(id: string) {
+    this.spaces.delete(id);
+    this.members = this.members.filter((m) => m.space_id !== id);
+    for (const t of Object.values(this.rows)) for (const [k, r] of t) if (r.space_id === id) t.delete(k);
+    for (const [k, p] of this.placements) if (p.space_id === id) this.placements.delete(k);
+  }
+  /** A member row goes (leave, or the owner removes them): their placements there go with it. */
+  unmember(space: string, user: string) {
+    this.members = this.members.filter((m) => !(m.space_id === space && m.user_id === user));
+    for (const [k, p] of this.placements) if (p.space_id === space && p.owner_id === user) this.placements.delete(k);
+  }
+  own(me: string) {
+    return [...this.spaces.values()].filter((s) => s.owner_id === me);
+  }
 
   remote(me: string): Remote {
     const srv = this;
@@ -26,6 +56,7 @@ class FakeServer {
     const guard = () => {
       if (srv.down) throw new Error('offline');
     };
+    const refuse = (code: string, msg = code) => Object.assign(new Error(msg), { code });
     return {
       me: () => me,
       async pull(cursor) {
@@ -37,9 +68,10 @@ class FakeServer {
         const content = (t: string) => [...srv.rows[t].values()].filter((r) => ids.has(String(r.space_id)) && (Number(r.txid) >= lo || fresh.has(String(r.space_id))));
         const out: Pulled = {
           cursor: String(srv.txid),
-          spaces: [...srv.spaces.values()].filter((s) => ids.has(String(s.id))),
+          spaces: [...srv.spaces.values()].filter((s) => ids.has(String(s.id))) as Row[],
           members: srv.members.filter((m) => ids.has(m.space_id)).map((m) => ({ space_id: m.space_id, user_id: m.user_id, role: m.role, display_name: m.display_name })),
           folders: content('folders'), blocks: content('blocks'), schedules: content('schedules'), occurrences: content('occurrences'),
+          placements: [...srv.placements.values()].filter((p) => p.owner_id === me && ids.has(String(p.space_id)) && (Number(p.txid) >= lo || fresh.has(String(p.space_id)))),
         };
         return JSON.parse(JSON.stringify(out));
       },
@@ -69,23 +101,61 @@ class FakeServer {
       },
       async createSpace(f) {
         guard();
+        if (f.unsorted && !f.personal) throw refuse('23514');
+        if (f.unsorted && srv.own(me).some((s) => s.unsorted)) throw refuse('23505', 'spaces_one_unsorted');
         const id = `srv${++srv.n}`;
-        srv.spaces.set(id, { id, ...f, owner_id: me });
+        srv.spaces.set(id, { id, ...f, personal: !!f.personal, unsorted: !!f.unsorted, owner_id: me });
         srv.members.push({ space_id: id, user_id: me, role: 'owner', display_name: '', joined: srv.txid++ });
+        if (srv.lose?.(f)) {
+          srv.lose = null;
+          throw new Error('timeout');
+        }
         return id;
       },
       async updateSpace(id, f) {
         guard();
-        if (member(id)) srv.spaces.set(id, { ...srv.spaces.get(id)!, ...f });
-        else throw Object.assign(new Error('rls'), { code: '42501' });
+        if (!member(id)) throw Object.assign(new Error('rls'), { code: '42501' });
+        const was = srv.spaces.get(id)!;
+        if ('unsorted' in f && !!f.unsorted !== !!was.unsorted) throw refuse('42501', 'unsorted cannot change');
+        if ('personal' in f && !!f.personal !== !!was.personal) {
+          if (was.owner_id !== me) throw refuse('42501', 'only the owner can change personal');
+          if (f.personal && srv.members.filter((m) => m.space_id === id).length > 1) throw refuse('42501', 'space has other members');
+        }
+        srv.spaces.set(id, { ...was, ...f });
       },
       async deleteSpace(id) {
         guard();
-        srv.spaces.delete(id);
-        srv.members = srv.members.filter((m) => m.space_id !== id);
-        for (const t of Object.values(srv.rows)) for (const [k, r] of t) if (r.space_id === id) t.delete(k);
+        srv.drop(id);
+      },
+      async place(rows) {
+        guard();
+        for (const r of rows) {
+          if (!member(r.space_id)) throw refuse('42501');
+          const k = `${me}|${r.space_id}|${r.folder_id}`;
+          srv.placements.set(k, { owner_id: me, space_id: r.space_id, folder_id: r.folder_id, deleted_at: null, txid: srv.txid++ });
+        }
+      },
+      async unplace(space, folderIds) {
+        guard();
+        for (const f of folderIds) {
+          const k = `${me}|${space}|${f}`;
+          const p = srv.placements.get(k);
+          if (p && member(space)) srv.placements.set(k, { ...p, deleted_at: 'now', txid: srv.txid++ });
+        }
+      },
+      async disableWhole() {
+        guard();
+        // One transaction: all your placements, then every personal Space you own (unsorted included).
+        for (const [k, p] of srv.placements) if (p.owner_id === me) srv.placements.delete(k);
+        for (const s of srv.own(me)) if (s.personal) srv.drop(String(s.id));
+      },
+      async removeOthers(space) {
+        guard();
+        if (!srv.members.some((m) => m.space_id === space && m.user_id === me && m.role === 'owner')) return; // RLS: nothing to delete
+        for (const m of srv.members.filter((x) => x.space_id === space && x.user_id !== me)) srv.unmember(space, m.user_id);
       },
       async invite(space) {
+        if (srv.spaces.get(space)?.personal) throw refuse('42501');
         const code = `code${++srv.n}`;
         srv.invites.set(code, { space, used: false });
         return code;
@@ -93,22 +163,31 @@ class FakeServer {
       async join(code, name) {
         guard();
         const inv = srv.invites.get(code);
-        if (!inv || inv.used) throw Object.assign(new Error('invite not valid'), { code: 'P0001' });
+        if (!inv || inv.used || srv.spaces.get(inv.space)?.personal) throw Object.assign(new Error('invite not valid'), { code: 'P0001' });
         inv.used = true;
         srv.members.push({ space_id: inv.space, user_id: me, role: 'editor', display_name: name, joined: srv.txid++ });
         return inv.space;
       },
       async leave(space) {
-        srv.members = srv.members.filter((m) => !(m.space_id === space && m.user_id === me));
+        srv.unmember(space, me);
       },
     };
   }
 }
 
-function phone(server: FakeServer, me: string, remote: Remote = server.remote(me)): { store: Store; sync: Sync } {
+function phone(
+  server: FakeServer,
+  me: string,
+  remote: Remote = server.remote(me),
+  opts: { backup?: () => void; sql?: Sql } = {},
+): { store: Store; sync: Sync } {
   let shared: SharedMap = new Map();
-  const store = createStore(openNodeSql(':memory:'), { outgoing: syncHook(() => shared) });
-  const sync = createSync(store, remote, (m) => (shared = m));
+  let personal: ReadonlySet<string> = new Set();
+  const store = createStore(opts.sql ?? openNodeSql(':memory:'), { outgoing: syncHook(() => shared, () => personal) });
+  const sync = createSync(store, remote, (m, p) => {
+    shared = m;
+    personal = p;
+  }, { backup: opts.backup });
   return { store, sync };
 }
 const titles = (s: Store) => Object.values(s.getState().folders).map((f) => f.title).sort();
@@ -721,4 +800,425 @@ test('a retired Undo step is known as retired (the toast says why it can’t und
   await ed.sync.now();
   await olive.sync.now();
   assert.equal(olive.store.undoRetired(mark), true);
+});
+
+// ── Whole-Budge sync (AI station part 1): turn on, keep up, turn off ─────────────────────────────────────────────
+
+const syncState = (s: Store) => JSON.parse(s.getState().kv['sync.v1'] ?? '{"spaces":{}}') as { spaces: Record<string, { server: string; personal?: true }>; sharing?: { space: string } };
+const spaceNamed = (s: Store, name: string) => Object.values(s.getState().spaces).find((x) => x.name === name)!;
+const serverOf = (s: Store, phoneId: string) => syncState(s).spaces[phoneId]?.server;
+const livePlacements = (srv: FakeServer, folder: string) => [...srv.placements.values()].filter((p) => p.folder_id === folder && p.deleted_at === null).map((p) => String(p.space_id)).sort();
+/** One live copy of each idea on the server. (A move leaves its lines' old copies behind, as with shared Spaces.) */
+const everyLiveOnce = (srv: FakeServer) => {
+  const ids = [...srv.rows.folders.values()].filter((r) => r.deleted_at === null).map((r) => String(r.id));
+  assert.equal(new Set(ids).size, ids.length, 'one live copy of each idea');
+};
+
+/** Phone A: Spaces Work and Home, an idea in both, one only in Home, one in none (with a time and a check-in). */
+function wholeSetup(srv: FakeServer, opts: Parameters<typeof phone>[3] = {}, remote?: Remote) {
+  const a = phone(srv, 'u-a', remote ?? srv.remote('u-a'), opts);
+  const work = a.store.createSpace('Work', '#111111')!;
+  const home = a.store.createSpace('Home', '#222222')!;
+  const both = a.store.createFolderWith({ title: 'Both', lines: [{ kind: 'text', body: 'in both' }], spaceIds: [work.id, home.id] }, 'Made')!;
+  const homeOnly = a.store.createFolderWith({ title: 'Home only', lines: [{ kind: 'check', body: 'mop' }], spaceIds: [home.id] }, 'Made')!;
+  const loose = a.store.createFolderWith({ title: 'Loose', lines: [{ kind: 'text', body: 'in none' }], spaceIds: [] }, 'Made')!;
+  a.store.setSchedule(loose.id, { recur: 'weekly', days: [1], date: null, startMinute: 600, durationMinutes: 60 });
+  const sid = Object.keys(a.store.getState().schedules)[0];
+  const blk = { id: `${sid}@2026-12-14`, goalId: loose.id, scheduleId: sid, date: '2026-12-14', startMinute: 600, durationMinutes: 60, origin: 'user', status: 'pending', completedAt: null };
+  assert.ok(a.store.checkIn(blk as never, 'done'));
+  return { a, work, home, both, homeOnly, loose, sid };
+}
+
+test('whole: turning on sends everything — 2 personal Spaces, 1 unsorted, every row, a placement per link; a backup first', async () => {
+  const srv = new FakeServer();
+  let backups = 0;
+  let a!: { store: Store; sync: Sync };
+  const w = wholeSetup(srv, {
+    backup: () => {
+      backups++;
+      assert.equal(wholeOn(a.store.getState().kv), false, 'before it turns on');
+      assert.deepEqual(a.store.pendingPushes(10), [], 'before the first write is queued');
+      assert.equal(srv.spaces.size, 0);
+    },
+  });
+  a = w.a;
+  assert.deepEqual(a.store.pendingPushes(10), [], 'off: nothing queued');
+  await a.sync.enableWhole();
+  await a.sync.now();
+  assert.equal(backups, 1);
+  assert.equal(wholeOn(a.store.getState().kv), true);
+  const mine = srv.own('u-a');
+  assert.equal(mine.length, 3);
+  assert.deepEqual(mine.filter((s) => s.personal && !s.unsorted).map((s) => s.name).sort(), ['Home', 'Work']);
+  assert.equal(mine.filter((s) => s.unsorted && s.personal).length, 1);
+  const unsorted = String(mine.find((s) => s.unsorted)!.id);
+  assert.deepEqual(live(srv, w.loose.id), [unsorted], 'the idea in no Space lives in unsorted');
+  assert.deepEqual(live(srv, w.homeOnly.id), [serverOf(a.store, w.home.id)]);
+  assert.equal(live(srv, w.both.id).length, 1);
+  assert.equal(liveRows(srv, 'blocks', Object.values(a.store.getState().blocks).find((b) => b.body === 'in none')!.id).length, 1);
+  assert.equal([...srv.rows.blocks.values()].filter((r) => r.deleted_at === null).length, 3);
+  assert.deepEqual(liveRows(srv, 'schedules', w.sid).map((r) => r.space_id), [unsorted]);
+  assert.equal([...srv.rows.occurrences.values()].filter((r) => r.deleted_at === null).length, 1);
+  assert.deepEqual(livePlacements(srv, w.both.id), [serverOf(a.store, w.home.id), serverOf(a.store, w.work.id)].sort());
+  assert.deepEqual(livePlacements(srv, w.loose.id), []);
+  assert.deepEqual(a.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
+});
+
+test('whole: a fresh phone gets it all back (also one that synced with it off first); still 3 Spaces', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const b = phone(srv, 'u-a');
+  await b.sync.now(); // off on B: personal Spaces are ignored, as if not there
+  assert.deepEqual(Object.keys(b.store.getState().spaces), []);
+  assert.deepEqual(titles(b.store), []);
+  await b.sync.enableWhole();
+  await b.sync.now();
+  const st = b.store.getState();
+  assert.deepEqual(Object.values(st.spaces).map((s) => s.name).sort(), ['Home', 'Work']);
+  assert.deepEqual(titles(b.store), ['Both', 'Home only', 'Loose']);
+  assert.deepEqual([...st.folderSpaces[w.both.id]].sort(), [spaceNamed(b.store, 'Home').id, spaceNamed(b.store, 'Work').id].sort());
+  assert.deepEqual(st.folderSpaces[w.homeOnly.id], [spaceNamed(b.store, 'Home').id]);
+  assert.equal((st.folderSpaces[w.loose.id] ?? []).length, 0, 'the unsorted idea is in no Space');
+  assert.deepEqual(Object.values(st.schedules).map((s) => [s.id, s.folderId, s.startMinute]), [[w.sid, w.loose.id, 600]]);
+  assert.equal(Object.values(st.occurrences).length, 1);
+  assert.deepEqual(Object.values(st.blocks).map((x) => x.body).sort(), ['in both', 'in none', 'mop']);
+  assert.equal(srv.own('u-a').length, 3);
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
+});
+
+test('whole: keeping up — a new Space and links reach the other phone; deleting a Space deletes its server copy, no idea lost', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  const { a } = w;
+  await a.sync.enableWhole();
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+
+  const trip = a.store.createSpace('Trip', '#333333')!;
+  const packing = a.store.createFolderWith({ title: 'Packing', lines: [], spaceIds: [trip.id] }, 'Made')!;
+  a.store.addToSpace([w.loose.id], w.work.id);
+  await a.sync.now();
+  await b.sync.now();
+  assert.equal(srv.own('u-a').length, 4);
+  assert.deepEqual(b.store.getState().folderSpaces[packing.id], [spaceNamed(b.store, 'Trip').id]);
+  assert.deepEqual(b.store.getState().folderSpaces[w.loose.id], [spaceNamed(b.store, 'Work').id]);
+
+  a.store.setFolderSpaces(w.loose.id, []); // a placement tombstone
+  await a.sync.now();
+  await b.sync.now();
+  assert.equal((b.store.getState().folderSpaces[w.loose.id] ?? []).length, 0);
+
+  const homeServer = serverOf(a.store, w.home.id)!;
+  a.store.deleteSpace(w.home.id);
+  await a.sync.now();
+  assert.equal(srv.spaces.has(homeServer), false, 'its server copy is gone');
+  assert.equal(syncState(a.store).spaces[w.home.id], undefined);
+  const unsorted = serverOf(a.store, UNSORTED)!;
+  assert.deepEqual(live(srv, w.homeOnly.id), [unsorted]);
+  assert.deepEqual(live(srv, w.both.id), [serverOf(a.store, w.work.id)]);
+  await b.sync.now();
+  assert.equal(Object.values(b.store.getState().spaces).some((s) => s.name === 'Home'), false);
+  assert.deepEqual(titles(b.store), ['Both', 'Home only', 'Loose', 'Packing']);
+  assert.deepEqual(b.store.getState().folderSpaces[w.both.id], [spaceNamed(b.store, 'Work').id]);
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
+});
+
+test('whole: an idea in a Space shared with others and a personal one stays in the shared one for them (Review Focus 2)', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const s = olive.store.createSpace('S', '#111111')!;
+  const work = olive.store.createSpace('Work', '#222222')!;
+  srv.n = 50; // S's server id sorts after the personal ones'
+  const edS = await ed.sync.join(await olive.sync.share(s.id), 'Ed');
+  srv.n = 0;
+  const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'x' }], spaceIds: [s.id, work.id] }, 'Made')!;
+  await olive.sync.now();
+  await olive.sync.enableWhole();
+  await olive.sync.now();
+  await ed.sync.now();
+  assert.deepEqual(live(srv, x.id), [serverOf(olive.store, s.id)]);
+  assert.deepEqual(ed.store.getState().folderSpaces[x.id], [edS]);
+  assert.deepEqual(titles(ed.store), ['X']);
+  assert.deepEqual(livePlacements(srv, x.id), [serverOf(olive.store, s.id), serverOf(olive.store, work.id)].sort());
+  everyLiveOnce(srv);
+});
+
+test('whole: a lost answer for a personal Space is found by its tag — one copy of each Space', async () => {
+  const srv = new FakeServer();
+  srv.lose = (f) => !!f.personal && !f.unsorted;
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole(); // Work is made, but the phone never hears
+  await w.a.sync.now();
+  const mine = srv.own('u-a');
+  assert.deepEqual(mine.map((s) => s.name).sort(), ['Home', 'Unsorted', 'Work']);
+  assert.equal(serverOf(w.a.store, w.work.id), String(mine.find((s) => s.name === 'Work')!.id));
+  assert.equal(live(srv, w.both.id).length, 1);
+  assert.deepEqual(livePlacements(srv, w.both.id).length, 2);
+  assert.deepEqual(live(srv, w.loose.id), [serverOf(w.a.store, UNSORTED)]);
+  assert.deepEqual(w.a.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
+});
+
+test('whole: unsorted — a lost answer is adopted, and a duplicate (23505) is pulled and adopted; never by the share tag (Review Focus 3)', async () => {
+  for (const how of ['lost', 'duplicate'] as const) {
+    const srv = new FakeServer();
+    const r = srv.remote('u-a');
+    const make = r.createSpace;
+    const tags: (string | undefined)[] = [];
+    let a!: { store: Store; sync: Sync };
+    r.createSpace = async (f) => {
+      if (f.unsorted) {
+        tags.push(syncState(a.store).sharing?.space);
+        // Another phone of the same person turns it on just now.
+        if (how === 'duplicate' && !srv.own('u-a').some((s) => s.unsorted)) await srv.remote('u-a').createSpace({ name: 'Unsorted', color: '', symbol: null, personal: true, unsorted: true });
+      }
+      return make(f);
+    };
+    if (how === 'lost') srv.lose = (f) => !!f.unsorted;
+    a = wholeSetup(srv, {}, r).a;
+    await a.sync.enableWhole();
+    await a.sync.now();
+    const un = srv.own('u-a').filter((s) => s.unsorted);
+    assert.equal(un.length, 1, how);
+    assert.equal(serverOf(a.store, UNSORTED), String(un[0].id), how);
+    assert.ok(tags.every((t) => t !== UNSORTED), `${how}: the share tag is never the unsorted Space's`);
+    assert.equal(livePlacements(srv, Object.values(a.store.getState().folders).find((f) => f.title === 'Both')!.id).length, 2);
+    assert.deepEqual(live(srv, Object.values(a.store.getState().folders).find((f) => f.title === 'Loose')!.id), [String(un[0].id)], how);
+    assert.equal(srv.own('u-a').length, 3, how);
+    assert.deepEqual(a.store.pendingPushes(10), [], how);
+    everyLiveOnce(srv);
+  }
+});
+
+test('whole: killed halfway through turning on — the next sync finishes it, with no duplicates (Review Focus 5)', async () => {
+  for (const made of [false, true]) {
+    const dir = mkdtempSync(join(tmpdir(), 'budge-whole-'));
+    try {
+      const file = join(dir, 'budge2.db');
+      const srv = new FakeServer();
+      const r = srv.remote('u-a');
+      const make = r.createSpace;
+      let reached!: () => void;
+      const there = new Promise<void>((res) => (reached = res));
+      r.createSpace = async (f) => {
+        if (f.name !== 'Home') return make(f);
+        if (made) await make(f); // the server made it; the app died before the answer
+        reached();
+        return new Promise<string>(() => {}); // never answers: the app is killed here
+      };
+      const w = wholeSetup(srv, { sql: openNodeSql(file) }, r);
+      void w.a.sync.enableWhole();
+      await there;
+      // The app starts again on the same database.
+      const again = phone(srv, 'u-a', srv.remote('u-a'), { sql: openNodeSql(file) });
+      assert.equal(wholeOn(again.store.getState().kv), true);
+      assert.ok(serverOf(again.store, w.work.id), 'Work was mapped');
+      assert.equal(serverOf(again.store, w.home.id), undefined, 'Home was not');
+      await again.sync.now();
+      const mine = srv.own('u-a');
+      assert.deepEqual(mine.map((s) => s.name).sort(), ['Home', 'Unsorted', 'Work'], made ? 'made' : 'not made');
+      assert.equal(serverOf(again.store, w.home.id), String(mine.find((s) => s.name === 'Home')!.id));
+      assert.deepEqual(live(srv, w.homeOnly.id), [serverOf(again.store, w.home.id)]);
+      assert.deepEqual(live(srv, w.loose.id), [serverOf(again.store, UNSORTED)]);
+      assert.equal(live(srv, w.both.id).length, 1);
+      assert.equal(livePlacements(srv, w.both.id).length, 2);
+      assert.equal(livePlacements(srv, w.homeOnly.id).length, 1);
+      assert.deepEqual(again.store.pendingPushes(10), []);
+      everyLiveOnce(srv);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('whole: turning off deletes the server copy in one step; everything stays on the phone; later edits send nothing', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  const { a } = w;
+  await a.sync.enableWhole();
+  srv.down = true;
+  await assert.rejects(a.sync.disableWhole());
+  assert.equal(wholeOn(a.store.getState().kv), true, 'a failure leaves it on, to try again');
+  assert.equal(srv.own('u-a').length, 3);
+  srv.down = false;
+  await a.sync.disableWhole();
+  assert.equal(srv.own('u-a').length, 0);
+  assert.equal(srv.spaces.size, 0);
+  for (const t of Object.values(srv.rows)) assert.equal(t.size, 0);
+  assert.equal([...srv.placements.values()].filter((p) => p.owner_id === 'u-a').length, 0);
+  assert.equal(wholeOn(a.store.getState().kv), false);
+  assert.deepEqual(syncState(a.store).spaces, {});
+  assert.deepEqual(Object.values(a.store.getState().spaces).map((s) => s.name).sort(), ['Home', 'Work']);
+  assert.deepEqual(titles(a.store), ['Both', 'Home only', 'Loose']);
+  assert.equal(Object.values(a.store.getState().occurrences).length, 1);
+  assert.equal(Object.values(a.store.getState().schedules).length, 1);
+  a.store.updateFolder(w.both.id, { title: 'Both, renamed' });
+  a.store.createSpace('Later', '#444444');
+  assert.deepEqual(a.store.pendingPushes(10), []);
+  await a.sync.now();
+  assert.equal(srv.spaces.size, 0);
+});
+
+test('whole: turned off on one phone — the other keeps everything and turns off itself (Review Focus 4)', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+  b.store.updateFolder(w.loose.id, { title: 'Loose, edited on B' }); // waiting when it turns off
+  await w.a.sync.disableWhole();
+  assert.equal(await b.sync.now(), true);
+  assert.equal(wholeOn(b.store.getState().kv), false);
+  assert.deepEqual(Object.values(b.store.getState().spaces).map((s) => s.name).sort(), ['Home', 'Work']);
+  assert.deepEqual(titles(b.store), ['Both', 'Home only', 'Loose, edited on B']);
+  assert.deepEqual(syncState(b.store).spaces, {});
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  b.store.updateFolder(w.both.id, { title: 'B again' });
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  await b.sync.now();
+  assert.equal(srv.spaces.size, 0);
+});
+
+test('whole: turning on needs someone signed in', async () => {
+  const srv = new FakeServer();
+  const r = srv.remote('u-a');
+  r.me = () => null;
+  const a = phone(srv, 'u-a', r);
+  await assert.rejects(a.sync.enableWhole(), /not signed in/);
+  assert.equal(wholeOn(a.store.getState().kv), false);
+});
+
+test('whole: sharing one of your own Spaces flips its server copy — no second Space; its ideas come home to it', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  const { a } = w;
+  await a.sync.enableWhole();
+  const homeServer = serverOf(a.store, w.home.id);
+  assert.equal(live(srv, w.both.id)[0], serverOf(a.store, w.work.id), 'Both lived in Work (lower server id)');
+  const code = await a.sync.share(w.home.id);
+  assert.equal(serverOf(a.store, w.home.id), homeServer, 'the same server Space');
+  assert.equal(syncState(a.store).spaces[w.home.id].personal, undefined);
+  assert.equal(srv.spaces.get(homeServer!)!.personal, false);
+  assert.equal(srv.own('u-a').length, 3);
+  assert.deepEqual(live(srv, w.both.id), [homeServer], 'an idea in a shared and a personal Space lives in the shared one');
+  const ed = phone(srv, 'u-ed');
+  await ed.sync.join(code, 'Ed');
+  assert.deepEqual(titles(ed.store), ['Both', 'Home only']);
+  everyLiveOnce(srv);
+});
+
+test('whole: sharing a Space not yet on the server makes it once, then shares it', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const trip = w.a.store.createSpace('Trip', '#333333')!;
+  const code = await w.a.sync.share(trip.id);
+  assert.equal(srv.own('u-a').length, 4);
+  assert.equal(srv.spaces.get(serverOf(w.a.store, trip.id)!)!.personal, false);
+  assert.ok(code);
+});
+
+test('whole: invites and joins are refused for a personal Space', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const r = srv.remote('u-a');
+  await assert.rejects(r.invite(serverOf(w.a.store, w.work.id)!));
+  srv.invites.set('made-by-the-database', { space: serverOf(w.a.store, w.work.id)!, used: false });
+  const ed = phone(srv, 'u-ed');
+  await assert.rejects(ed.sync.join('made-by-the-database', 'Ed'));
+  assert.deepEqual(Object.keys(ed.store.getState().spaces), []);
+});
+
+test('whole: the owner stops sharing — the others go, the server copy stays as hers (off: today’s behaviour)', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const s = olive.store.createSpace('S', '#111111')!;
+  const x = olive.store.createFolderWith({ title: 'X', lines: [], spaceIds: [s.id] }, 'Made')!;
+  const edS = await ed.sync.join(await olive.sync.share(s.id), 'Ed');
+  await olive.sync.enableWhole();
+  await ed.sync.now();
+  const sServer = serverOf(olive.store, s.id)!;
+  await olive.sync.leave(s.id);
+  assert.equal(srv.spaces.get(sServer)!.personal, true);
+  assert.deepEqual(srv.members.filter((m) => m.space_id === sServer).map((m) => m.user_id), ['u-olive']);
+  assert.equal(syncState(olive.store).spaces[s.id].personal, true);
+  assert.deepEqual(live(srv, x.id), [sServer], 'still on the server, in its own Space');
+  assert.equal(olive.store.getState().spaces[s.id].name, 'S');
+  await ed.sync.now();
+  assert.equal(ed.store.getState().spaces[edS], undefined);
+  assert.deepEqual(titles(ed.store), []);
+  // A later edit still syncs (it's one of hers now).
+  olive.store.updateFolder(x.id, { title: 'X2' });
+  await olive.sync.now();
+  assert.deepEqual(liveRows(srv, 'folders', x.id).map((r) => r.title), ['X2']);
+});
+
+test('whole: writes queued for a Space deleted on another phone don’t loop — an edit goes to where the idea lives now', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+  b.store.updateFolder(w.homeOnly.id, { title: 'Home only, edited on B' }); // queued for Home
+  w.a.store.deleteSpace(w.home.id);
+  await w.a.sync.now();
+  assert.equal(await b.sync.now(), true);
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  assert.equal(await b.sync.now(), true);
+  assert.equal(b.store.getState().folders[w.homeOnly.id].title, 'Home only, edited on B');
+  assert.deepEqual(liveRows(srv, 'folders', w.homeOnly.id).map((r) => [r.space_id, r.title]), [[serverOf(b.store, UNSORTED), 'Home only, edited on B']]);
+  await w.a.sync.now();
+  assert.equal(w.a.store.getState().folders[w.homeOnly.id].title, 'Home only, edited on B');
+});
+
+test('whole: a change the server never got goes whole to the shared home, not a personal one (personal passed through)', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const s = olive.store.createSpace('S', '#111111')!;
+  const work = olive.store.createSpace('Work', '#222222')!;
+  srv.n = 50;
+  await olive.sync.share(s.id); // srv51
+  srv.n = 0; // the personal ones get lower server ids
+  const x = olive.store.createFolderWith({ title: 'X', lines: [], spaceIds: [s.id, work.id] }, 'Made')!;
+  await olive.sync.enableWhole();
+  const sServer = serverOf(olive.store, s.id)!;
+  assert.deepEqual(live(srv, x.id), [sServer]);
+  srv.rows.folders.delete(`${sServer}|${x.id}`); // the server lost it
+  olive.store.applyRemote([], { [HOMES_KEY]: '{}' }); // and the phone has no home on record
+  olive.store.updateFolder(x.id, { title: 'X2' });
+  await olive.sync.now();
+  assert.deepEqual(liveRows(srv, 'folders', x.id).map((r) => [r.space_id, r.title]), [[sServer, 'X2']]);
+});
+
+test('whole: the switch is its own key, on or off', () => {
+  assert.equal(WHOLE_KEY, 'sync.whole');
+  assert.equal(wholeOn({}), false);
+  assert.equal(wholeOn({ [WHOLE_KEY]: 'on' }), true);
+  assert.equal(wholeOn({ [WHOLE_KEY]: 'off' }), false);
+});
+
+test('whole: leaving a Space someone else shared — an idea of theirs I also keep in my own Space stays in my server copy', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const s = olive.store.createSpace('S', '#111111')!;
+  const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'olive’s line' }], spaceIds: [s.id] }, 'Made')!;
+  const edS = await ed.sync.join(await olive.sync.share(s.id), 'Ed');
+  const mine = ed.store.createSpace('Ed work', '#222222')!;
+  ed.store.addToSpace([x.id], mine.id);
+  await ed.sync.enableWhole();
+  await ed.sync.leave(edS);
+  assert.deepEqual(ed.store.getState().folderSpaces[x.id], [mine.id], 'still in his own Space');
+  assert.ok(live(srv, x.id).includes(serverOf(ed.store, mine.id)), 'and in his server copy');
+  const edPad = phone(srv, 'u-ed');
+  await edPad.sync.enableWhole();
+  assert.deepEqual(titles(edPad.store), ['X']);
+  assert.deepEqual(Object.values(edPad.store.getState().blocks).map((b) => b.body), ['olive’s line']);
 });

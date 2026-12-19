@@ -10,10 +10,19 @@
  * keep the phone's version; they're sent right after and win on the server.
  *
  * The network is behind `Remote` so this can be tested without one (src/sync/remote.ts is Supabase's).
+ *
+ * Whole-Budge sync (opt-in, `WHOLE_KEY`): every Space of this person's goes up as an owner-only "personal" server
+ * Space, and ideas in no Space go to one hidden unsorted Space (`UNSORTED`). Turning it on backs the phone up first,
+ * then each sync makes on the server whatever's missing (`ensureWhole`) and queues its ideas, and deletes the server
+ * copy of a Space deleted here. Turning it off is one server call that deletes the server copy; nothing on the phone is
+ * deleted, ever. With it off, nothing here differs from before.
  */
 import type { Row, Table } from '../data/rows';
 import type { Pending, Store } from '../data/store';
-import { homeSpace, homesAfter, outgoing, rehome, serverRow, type Homes, type Push, type SharedMap, type SyncTable, type View } from '../logic/sync/outgoing';
+import {
+  homeSpace, homesAfter, outgoing, placementsFor, rehome, serverRow, UNSORTED,
+  type Homes, type Push, type PushTable, type SharedMap, type SyncTable, type View,
+} from '../logic/sync/outgoing';
 import { EMPTY_SYNC, incoming, waitingFrom, type Member, type Pulled, type SyncState } from '../logic/sync/incoming';
 
 export const SYNC_KEY = 'sync.v1';
@@ -22,6 +31,26 @@ export const MEMBERS_KEY = 'sync.members';
 export const ME_KEY = 'sync.me';
 /** Where each shared folder lives on the server (folder id → phone Space id): its home stays put (outgoing.ts). */
 export const HOMES_KEY = 'sync.homes';
+/** Whole-Budge sync: 'on', or anything else (off). */
+export const WHOLE_KEY = 'sync.whole';
+/**
+ * Spaces (phone ids, `UNSORTED` too) being made on the server for whole-Budge sync whose ideas aren't queued to go up
+ * yet. Written before each is made, cleared in the write that queues them: an app killed in between finishes next time.
+ */
+export const WHOLE_TODO_KEY = 'sync.whole.todo';
+
+export function wholeOn(kv: Record<string, string>): boolean {
+  return kv[WHOLE_KEY] === 'on';
+}
+
+function readTodo(kv: Record<string, string>): string[] {
+  try {
+    const t = JSON.parse(kv[WHOLE_TODO_KEY] ?? '[]') as unknown;
+    return Array.isArray(t) ? t.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 export function readHomes(kv: Record<string, string>): Map<string, string> {
   try {
@@ -33,19 +62,23 @@ export function readHomes(kv: Record<string, string>): Map<string, string> {
 }
 const homesKv = (h: Homes) => ({ [HOMES_KEY]: JSON.stringify(Object.fromEntries(h)) });
 
-/** The store's outgoing hook: what each action sends, and where its folders now live — saved with the action. */
-export function syncHook(shared: () => SharedMap) {
+/**
+ * The store's outgoing hook: what each action sends, and where its folders now live — saved with the action.
+ * `personal`: which of the synced Spaces are this person's own (whole-Budge sync), not shared with anyone.
+ */
+export function syncHook(shared: () => SharedMap, personal: () => ReadonlySet<string> = () => new Set()) {
   return (changed: { table: Table; key: string }[], before: View, after: View, kv: Record<string, string>) => {
     const map = shared();
     if (!map.size) return { pushes: [] };
     const homes = readHomes(kv);
-    const pushes = outgoing(changed, before, after, map, homes);
+    const pushes = outgoing(changed, before, after, map, homes, personal());
     if (!pushes.some((p) => p.table === 'folders' && p.kind !== 'patch')) return { pushes };
     return { pushes, kv: homesKv(homesAfter(homes, pushes)) };
   };
 }
 
 type ContentTable = Exclude<SyncTable, 'spaces'>;
+const CONTENT: readonly PushTable[] = ['folders', 'blocks', 'schedules', 'occurrences'];
 
 export interface Remote {
   /** The signed-in person's id, or null. */
@@ -57,10 +90,20 @@ export interface Remote {
   patch(table: ContentTable, spaceId: string, id: string, fields: Row): Promise<number>;
   /** Mark rows deleted. */
   tombstone(table: ContentTable, spaceId: string, ids: string[]): Promise<void>;
-  createSpace(fields: { name: string; color: string; symbol: string | null; client_ref: string }): Promise<string>;
-  updateSpace(id: string, fields: Row): Promise<void>;
+  /** `client_ref`: the phone's tag for finding it after a lost answer. `unsorted` is refused (23505) if there's one. */
+  createSpace(fields: { name: string; color: string; symbol: string | null; client_ref?: string; personal?: boolean; unsorted?: boolean }): Promise<string>;
+  /** Name, color, symbol; or `personal` (whole-Budge sync; only the owner, and never with anyone else in it). */
+  updateSpace(id: string, fields: Row | { personal: boolean }): Promise<void>;
   /** Owner only: stop sharing (everyone else's copy goes). */
   deleteSpace(id: string): Promise<void>;
+  /** Owner only: everyone else leaves this Space (their placements in it go too). */
+  removeOthers(spaceId: string): Promise<void>;
+  /** This person's placements: an idea shown in a Space (made, or back after a tombstone). */
+  place(rows: { space_id: string; folder_id: string }[]): Promise<void>;
+  /** Mark these ideas' placements in this Space deleted. */
+  unplace(spaceId: string, folderIds: string[]): Promise<void>;
+  /** Deletes this person's server copy in one step: every placement and every personal Space (unsorted too). */
+  disableWhole(): Promise<void>;
   invite(spaceId: string): Promise<string>;
   join(code: string, name: string): Promise<string>;
   leave(spaceId: string): Promise<void>;
@@ -72,8 +115,8 @@ export function isPermanent(e: unknown): boolean {
   return /^(23|22|42)/.test(code); // integrity, data, permission / RLS
 }
 
-// Parents before children: a line needs its folder there first; an occurrence, its schedule.
-const ORDER: SyncTable[] = ['spaces', 'folders', 'schedules', 'blocks', 'occurrences'];
+// Parents before children: a line needs its folder there first; an occurrence, its schedule. Placements after folders.
+const ORDER: PushTable[] = ['spaces', 'folders', 'placements', 'schedules', 'blocks', 'occurrences'];
 
 export function readState(kv: Record<string, string>): SyncState {
   try {
@@ -93,9 +136,17 @@ export function readMembers(kv: Record<string, string>): Member[] {
   }
 }
 
-/** Phone Space id → server id, for the Spaces that sync (the store's outgoing hook reads this). */
-export function sharedMap(state: SyncState): Map<string, string> {
-  return new Map(Object.entries(state.spaces).map(([id, s]) => [id, s.server]));
+/**
+ * Phone Space id → server id, for the Spaces that sync (the store's outgoing hook reads this). `whole` false: whole-Budge
+ * sync is off here, so personal Spaces (left over, if any) don't.
+ */
+export function sharedMap(state: SyncState, whole = true): Map<string, string> {
+  return new Map(Object.entries(state.spaces).filter(([, s]) => whole || !s.personal).map(([id, s]) => [id, s.server]));
+}
+
+/** The synced Spaces that are this person's own (whole-Budge sync), `UNSORTED` included. */
+export function personalOf(state: SyncState): Set<string> {
+  return new Set(Object.entries(state.spaces).filter(([, s]) => s.personal).map(([id]) => id));
 }
 
 /**
@@ -121,13 +172,13 @@ function allFolders(view: View & { foldersIn(spaceId: string): readonly string[]
 }
 
 /** Rows deleted there that this phone still had edits for: sent whole again (a folder with everything in it). */
-function revived(view: View, rows: { table: SyncTable; id: string }[], shared: SharedMap, homes: Homes): Push[] {
+function revived(view: View, rows: { table: SyncTable; id: string }[], shared: SharedMap, homes: Homes, personal: ReadonlySet<string>): Push[] {
   const out: Push[] = [];
   for (const { table, id } of rows) {
     const row = view.get(table, id);
     if (!row) continue;
     const f = String(table === 'folders' ? row.id : row.folder_id);
-    const home = homeSpace(view.spacesOf(f), shared, homes.get(f));
+    const home = homeSpace(view.spacesOf(f), shared, homes.get(f), personal);
     if (home === null) continue;
     out.push({ kind: 'whole', table, id, spaceId: home, row: serverRow(table, row, view) });
     if (table === 'folders') for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
@@ -153,15 +204,33 @@ export interface Sync {
   join(code: string, name: string): Promise<string>;
   /** Leaves a Space someone else shared (it goes from this phone), or, for the owner, stops sharing it (it stays). */
   leave(spaceId: string): Promise<void>;
+  /**
+   * Whole-Budge sync on: a backup on the phone first, then everything here goes up with the following syncs (it
+   * doesn't wait for them to finish). Throws 'not signed in' without an account.
+   */
+  enableWhole(): Promise<void>;
+  /** Whole-Budge sync off: deletes the server copy (one call; throws if it fails, still on). Nothing here is deleted. */
+  disableWhole(): Promise<void>;
 }
 
-export function createSync(store: Store, remote: Remote, onShared: (shared: SharedMap) => void): Sync {
+export function createSync(
+  store: Store,
+  remote: Remote,
+  onShared: (shared: SharedMap, personal: ReadonlySet<string>) => void,
+  opts: { backup?: () => void } = {},
+): Sync {
   let running: Promise<boolean> | null = null;
   let queued: Promise<boolean> | null = null;
   const sharing = new Map<string, Promise<string>>();
   const leaving = new Set<string>();
+  /** Turning off: nothing new is made on the server meanwhile. */
+  let stopping = false;
   const state = () => readState(store.getState().kv);
-  onShared(sharedMap(state()));
+  const on = () => wholeOn(store.getState().kv);
+  /** The Spaces that sync now (personal ones only while whole-Budge sync is on). */
+  const synced = (s: SyncState) => sharedMap(s, on());
+  const tell = (s: SyncState) => onShared(synced(s), personalOf(s));
+  tell(state());
 
   // A write the server refuses for good is dropped (the phone keeps its own copy); anything else is retried later.
   async function attempt(send: () => Promise<void>): Promise<void> {
@@ -182,25 +251,58 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
     }
   }
 
+  async function sendPlacements(rows: { space_id: string; folder_id: string }[]): Promise<void> {
+    if (!rows.length) return;
+    try {
+      await remote.place(rows);
+    } catch (e) {
+      if (!isPermanent(e)) throw e;
+      if (rows.length > 1) for (const r of rows) await sendPlacements([r]); // one refused can't hold up the rest
+    }
+  }
+
+  /** Rows sent whole to the Space each lives in now (skipping any whose Space no longer syncs). */
+  async function sendWhole(pushes: Push[]): Promise<void> {
+    const spaces = state().spaces;
+    for (const w of pushes) {
+      if (!spaces[w.spaceId]) continue;
+      await sendRows(w.table as ContentTable, [{ ...w.row!, space_id: spaces[w.spaceId].server, deleted_at: null }]);
+    }
+  }
+
   async function push(): Promise<void> {
     for (;;) {
       const batch = store.pendingPushes(200);
       if (!batch.length) return;
-      const spaces = state().spaces;
-      const byTable = new Map<SyncTable, Push[]>();
+      const st = state();
+      const whole = on();
+      const spaces = Object.fromEntries(Object.entries(st.spaces).filter(([, s]) => whole || !s.personal));
+      const byTable = new Map<PushTable, Push[]>();
+      // Changes to ideas whose Space was deleted on another phone of yours (whole-Budge sync): sent where they live now.
+      const strays = new Map<string, { table: SyncTable; id: string }>();
       for (const p of fold(batch).values()) {
-        if (!spaces[p.spaceId]) continue; // no longer shared: nothing to send
-        if (p.table === 'placements') continue; // placements are sent by a later task
+        if (!spaces[p.spaceId]) {
+          // No longer synced: nothing to send there.
+          if (whole && p.kind !== 'tombstone' && CONTENT.includes(p.table)) strays.set(`${p.table}\u0001${p.id}`, { table: p.table as SyncTable, id: p.id });
+          continue;
+        }
         byTable.set(p.table, [...(byTable.get(p.table) ?? []), p]);
       }
+      const server = (p: Push) => spaces[p.spaceId].server;
       for (const table of ORDER) {
         const items = byTable.get(table) ?? [];
         if (table === 'spaces') {
           for (const p of items) if (p.row) await attempt(() => remote.updateSpace(spaces[p.spaceId].server, p.row!));
           continue;
         }
+        if (table === 'placements') {
+          await sendPlacements(items.filter((p) => p.kind === 'whole').map((p) => ({ space_id: server(p), folder_id: p.id })));
+          const off = new Map<string, string[]>();
+          for (const p of items) if (p.kind === 'tombstone') off.set(server(p), [...(off.get(server(p)) ?? []), p.id]);
+          for (const [space, ids] of off) await attempt(() => remote.unplace(space, ids));
+          continue;
+        }
         const t = table as ContentTable;
-        const server = (p: Push) => spaces[p.spaceId].server;
         // A whole row is also back from the dead if it was deleted there (an Undo, or a folder back in the Space).
         await sendRows(t, items.filter((p) => p.kind === 'whole').map((p) => ({ ...p.row!, space_id: server(p), deleted_at: null })));
         for (const p of items) {
@@ -212,33 +314,59 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
             const now = view.get(t, p.id);
             const f = now && String(t === 'folders' ? now.id : now.folder_id);
             const homes = readHomes(store.getState().kv);
-            if (!now || !f || homeSpace(view.spacesOf(f), sharedMap(state()), homes.get(f)) === null) return;
+            const s = state();
+            if (!now || !f || homeSpace(view.spacesOf(f), synced(s), homes.get(f), personalOf(s)) === null) return;
             // Sent whole to where it lives now (which may not be where the change was queued); a folder brings its lines.
-            for (const w of revived(view, [{ table: t, id: p.id }], sharedMap(state()), homes)) {
-              await sendRows(w.table as ContentTable, [{ ...w.row!, space_id: spaces[w.spaceId].server, deleted_at: null }]);
-            }
+            await sendWhole(revived(view, [{ table: t, id: p.id }], synced(s), homes, personalOf(s)));
           });
         }
         const gone = new Map<string, string[]>();
         for (const p of items) if (p.kind === 'tombstone') gone.set(server(p), [...(gone.get(server(p)) ?? []), p.id]);
         for (const [space, ids] of gone) await attempt(() => remote.tombstone(t, space, ids));
       }
+      if (strays.size) {
+        const s = state();
+        await sendWhole(revived(store.syncView(), [...strays.values()], synced(s), readHomes(store.getState().kv), personalOf(s)));
+      }
       store.donePushes(batch[batch.length - 1].seq);
     }
   }
 
-  async function pull(): Promise<void> {
+  /** `full`: from the very start (everything this person can see), not just what changed since the last pull. */
+  async function pull(full = false): Promise<void> {
     const me = remote.me();
     if (!me) return;
     const gen = store.generation();
     const before = state();
-    const pulled = await remote.pull(before.cursor);
+    const whole = on();
+    let pulled = await remote.pull(full ? '0' : before.cursor);
+    // Turned on or off (or started over) while this was on its way: the next pull is the one that counts.
+    if (on() !== whole || state().cursor !== before.cursor) return;
     const waiting = waitingFrom(store.pendingPushes(100000));
     const positions = Object.values(store.getState().spaces).map((s) => s.position);
     const view = store.syncView();
     const was = state();
     const homes = readHomes(store.getState().kv);
-    const r = incoming(pulled, view, was, me, waiting, (positions.length ? Math.max(...positions) : 0) + 1, leaving);
+    // Your own Spaces deleted on this phone whose server copy is still to go (deleteGone): left out of the pull, or it
+    // would bring them back; they stay linked until their server copy is deleted.
+    const going = whole ? Object.entries(was.spaces).filter(([id, e]) => e.personal && id !== UNSORTED && !store.getState().spaces[id]) : [];
+    if (going.length) {
+      const gone = new Set(going.map(([, e]) => e.server));
+      const keep = (row: Row) => !gone.has(String(row.space_id));
+      pulled = {
+        ...pulled,
+        spaces: pulled.spaces.filter((sp) => !gone.has(String(sp.id))),
+        members: pulled.members.filter(keep),
+        folders: pulled.folders.filter(keep),
+        blocks: pulled.blocks.filter(keep),
+        schedules: pulled.schedules.filter(keep),
+        occurrences: pulled.occurrences.filter(keep),
+        ...(pulled.placements ? { placements: pulled.placements.filter(keep) } : {}),
+      };
+    }
+    const r = incoming(pulled, view, was, me, waiting, (positions.length ? Math.max(...positions) : 0) + 1, leaving, whole);
+    if (!r.wholeOff) for (const [id, e] of going) r.state.spaces[id] = e;
+    const after = sharedMap(r.state, whole && !r.wholeOff);
     // Folders the pull brings live where the server has them; ones it takes away live nowhere.
     const nextHomes = new Map(homes);
     for (const c of r.changes) {
@@ -249,34 +377,181 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
     }
     // Writes this pull calls for, saved with it: folders whose home moved because the shared Spaces changed (those
     // this pull itself brings or takes are its own), and rows deleted there that this phone still had edits for.
-    const touched = new Set(r.changes.filter((c) => c.table === 'folders' || c.table === 'folder_spaces').map((c) => c.key.split('\u0000')[0]));
-    const pushes = rehome(view, allFolders(view, was, r.state).filter((f) => !touched.has(f)), sharedMap(was), sharedMap(r.state), homes);
-    pushes.push(...revived(view, r.revive, sharedMap(r.state), nextHomes));
-    const kv = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(nextHomes, pushes)) };
+    // With whole-Budge sync on, only a link this pull adds counts: one it takes away (a Space left, or deleted
+    // elsewhere) leaves an idea still in another of your Spaces needing a new home on the server, or your server copy
+    // would lose it (and placements echo links the phone already has).
+    const adds = (c: { key: string; row: Row | null }) => {
+      const [f, sp] = c.key.split('\u0000');
+      return !!c.row && !view.spacesOf(f).includes(sp);
+    };
+    const touched = new Set(
+      r.changes.filter((c) => c.table === 'folders' || (c.table === 'folder_spaces' && (!whole || adds(c)))).map((c) => c.key.split('\u0000')[0]),
+    );
+    // (A Space's personal flag can change with the same server id: rehome compares the flags before and after.)
+    const folders = allFolders(view, was, r.state).filter((f) => !touched.has(f));
+    const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was));
+    pushes.push(...revived(view, r.revive, after, nextHomes, personalOf(r.state)));
+    const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(nextHomes, pushes)) };
+    // Turned off on another phone of yours: off here too, keeping everything (incoming.ts).
+    if (r.wholeOff) Object.assign(kv, { [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]' });
     if (store.applyRemote(r.changes, kv, gen, pushes)) {
       for (const id of leaving) if (!r.state.spaces[id]) leaving.delete(id);
-      onShared(sharedMap(r.state));
+      tell(r.state);
+    }
+  }
+
+  /** One write: this Space's link (and nothing waiting to be made any more). */
+  function link(id: string, entry: SyncState['spaces'][string]): void {
+    const was = state();
+    const next: SyncState = { ...was, spaces: { ...was.spaces, [id]: entry } };
+    if (next.sharing?.space === id) delete next.sharing;
+    if (!store.queuePushes([], { [SYNC_KEY]: JSON.stringify(next) })) throw new Error('Couldn’t save');
+    tell(next);
+  }
+
+  function addTodo(id: string): Record<string, string> {
+    const t = readTodo(store.getState().kv);
+    return { [WHOLE_TODO_KEY]: JSON.stringify(t.includes(id) ? t : [...t, id]) };
+  }
+
+  /** The hidden Space for ideas in no Space. Never by the share tag: one per person, so a duplicate means it's there. */
+  async function makeUnsorted(): Promise<void> {
+    if (!store.queuePushes([], addTodo(UNSORTED))) throw new Error('Couldn’t save');
+    let server: string;
+    try {
+      server = await remote.createSpace({ name: 'Unsorted', color: '', symbol: null, personal: true, unsorted: true });
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code !== '23505') throw e;
+      // Already made (another phone of yours, or an answer that was lost): fetch everything, which adopts it.
+      await pull(true);
+      if (!state().spaces[UNSORTED]) throw e;
+      return;
+    }
+    link(UNSORTED, { server, owner: true, personal: true });
+  }
+
+  /** One of this phone's Spaces, as a personal server Space; a lost answer is found by its tag (incoming.ts). */
+  async function makePersonal(id: string): Promise<void> {
+    const ref = newRef();
+    if (!store.queuePushes([], { [SYNC_KEY]: JSON.stringify({ ...state(), sharing: { space: id, ref } }), ...addTodo(id) })) throw new Error('Couldn’t save');
+    const sp = store.getState().spaces[id];
+    const server = await remote.createSpace({ name: sp.name, color: sp.color, symbol: sp.symbol, client_ref: ref, personal: true });
+    link(id, { server, owner: true, personal: true });
+  }
+
+  /**
+   * Queues the ideas of the Spaces just made (or found) on the server — every one whose home is now there, whole, and
+   * a placement for each link — in one write that also clears them from the to-do list.
+   */
+  function queueMade(): void {
+    const kv = store.getState().kv;
+    const todo = readTodo(kv);
+    const now = state();
+    const ready = todo.filter((id) => now.spaces[id]);
+    if (!on() || !ready.length) return;
+    // Still to make: the ones not linked yet (unless their Space is gone from the phone meanwhile).
+    const rest = todo.filter((id) => !now.spaces[id] && (id === UNSORTED || store.getState().spaces[id]));
+    const was: SyncState = { ...now, spaces: Object.fromEntries(Object.entries(now.spaces).filter(([id]) => !ready.includes(id))) };
+    const view = store.syncView();
+    const homes = readHomes(kv);
+    // An idea in a Space not made yet goes up when that Space is (not to unsorted meanwhile, then moved).
+    const folders = Object.keys(store.getState().folders).filter((f) => view.spacesOf(f).every((sp) => now.spaces[sp]));
+    // Turning on (unsorted made): every Space already syncing gets its placements too — the shared ones included.
+    const placed = ready.includes(UNSORTED) ? Object.keys(now.spaces) : ready;
+    const pushes = [
+      ...rehome(view, folders, sharedMap(was), sharedMap(now), homes, personalOf(now), personalOf(was)),
+      ...placementsFor(view, placed.filter((id) => id !== UNSORTED)),
+    ];
+    if (!store.queuePushes(pushes, { [WHOLE_TODO_KEY]: JSON.stringify(rest), ...homesKv(homesAfter(homes, pushes)) })) throw new Error('Couldn’t save');
+  }
+
+  /** While whole-Budge sync is on: whatever's missing on the server is made, one at a time, and its ideas queued. */
+  async function ensureWhole(): Promise<void> {
+    try {
+      if (!state().spaces[UNSORTED]) await makeUnsorted();
+      const mine = Object.values(store.getState().spaces).sort((a, b) => a.position - b.position);
+      for (const sp of mine) {
+        if (!on() || stopping) return;
+        if (state().spaces[sp.id] || !store.getState().spaces[sp.id]) continue;
+        await makePersonal(sp.id);
+      }
+    } finally {
+      queueMade(); // what was made goes up, even if a later one failed
+    }
+  }
+
+  /** The server copy of a Space deleted on this phone goes (its ideas were sent to their next home first). */
+  async function deleteGone(): Promise<void> {
+    for (const [id, e] of Object.entries(state().spaces)) {
+      if (!e.personal || id === UNSORTED || store.getState().spaces[id]) continue;
+      if (!on() || stopping) return;
+      await remote.deleteSpace(e.server);
+      const was = state();
+      const next: SyncState = { ...was, spaces: Object.fromEntries(Object.entries(was.spaces).filter(([k]) => k !== id)) };
+      if (!store.queuePushes([], { [SYNC_KEY]: JSON.stringify(next) })) throw new Error('Couldn’t save');
+      tell(next);
     }
   }
 
   async function once(): Promise<boolean> {
     if (!remote.me() || store.isReadOnly()) return false;
+    const whole = on();
     let ok = true;
     try {
       await pull();
     } catch {
       ok = false;
     }
+    // Only after a pull (it finds what's already there), and only if it was on before that pull began.
+    if (ok && whole && on() && !stopping) {
+      try {
+        await ensureWhole();
+      } catch {
+        ok = false;
+      }
+    }
     try {
       await push();
     } catch {
       ok = false;
     }
+    if (ok && whole && on() && !stopping) {
+      try {
+        await deleteGone();
+      } catch {
+        ok = false;
+      }
+    }
     return ok;
+  }
+
+  /** A synced Space becomes personal or stops being: its ideas' homes are worked out again (one write). */
+  function reflag(spaceId: string, personal: boolean): void {
+    const was = state();
+    const { personal: _drop, ...entry } = was.spaces[spaceId];
+    const next: SyncState = { ...was, spaces: { ...was.spaces, [spaceId]: personal ? { ...entry, personal: true } : entry } };
+    const view = store.syncView();
+    const homes = readHomes(store.getState().kv);
+    const pushes = rehome(view, allFolders(view, was, next), synced(was), synced(next), homes, personalOf(next), personalOf(was));
+    if (!store.queuePushes(pushes, { [SYNC_KEY]: JSON.stringify(next), ...homesKv(homesAfter(homes, pushes)) })) throw new Error('Couldn’t save');
+    tell(next);
   }
 
   async function share(spaceId: string): Promise<string> {
     if (!store.getState().spaces[spaceId]) throw new Error('No such Space');
+    if (on() && !state().spaces[spaceId]) {
+      // Whole-Budge sync makes it on the server as one of your own first — then it's shared, never a second copy.
+      await sync.now();
+      if (!state().spaces[spaceId]) throw new Error('Couldn’t reach the server');
+    }
+    const own = state().spaces[spaceId];
+    if (own?.personal) {
+      // Already on the server as yours alone: it's shared in place, and ideas that live in another of your own Spaces
+      // move to this one (a Space others see comes first).
+      await remote.updateSpace(own.server, { personal: false });
+      reflag(spaceId, false);
+      await sync.now();
+    }
     if (!state().spaces[spaceId]) {
       // If an earlier try made the Space on the server but its answer was lost, the next pull finds it by its tag
       // (incoming.ts) — so look before making another.
@@ -292,9 +567,9 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
         // the same write as the link itself.
         const view = store.syncView();
         const homes = readHomes(store.getState().kv);
-        const pushes = rehome(view, allFolders(view, was, next), sharedMap(was), sharedMap(next), homes);
+        const pushes = rehome(view, allFolders(view, was, next), synced(was), synced(next), homes, personalOf(next));
         if (!store.queuePushes(pushes, { [SYNC_KEY]: JSON.stringify(next), ...homesKv(homesAfter(homes, pushes)) })) throw new Error('Couldn’t save');
-        onShared(sharedMap(next));
+        tell(next);
         await sync.now();
       }
     }
@@ -341,10 +616,48 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
     async leave(spaceId) {
       const s = state().spaces[spaceId];
       if (!s) return;
+      if (s.personal && on()) return; // yours alone already: nobody to leave
+      if (s.owner && on()) {
+        // Whole-Budge sync keeps its server copy, as yours alone: everyone else goes (their copies with them).
+        await remote.removeOthers(s.server);
+        await remote.updateSpace(s.server, { personal: true });
+        reflag(spaceId, true);
+        await sync.now();
+        return;
+      }
       if (s.owner) await remote.deleteSpace(s.server);
       else await remote.leave(s.server);
       leaving.add(spaceId); // your own choice: it goes, even with edits still waiting
       await sync.now();
+    },
+
+    async enableWhole() {
+      if (!remote.me()) throw new Error('not signed in');
+      if (!on()) {
+        opts.backup?.(); // a copy of everything here, before anything changes
+        // On, and the next pull starts over: personal Spaces and their rows skipped while it was off arrive.
+        const s = state();
+        if (!store.queuePushes([], { [WHOLE_KEY]: 'on', [WHOLE_TODO_KEY]: '[]', [SYNC_KEY]: JSON.stringify({ ...s, cursor: '0' }) })) throw new Error('Couldn’t save');
+        tell(s);
+      }
+      await sync.now();
+    },
+
+    async disableWhole() {
+      if (!remote.me()) throw new Error('not signed in');
+      stopping = true;
+      try {
+        // Let a sync that's making things on the server finish first, so nothing is made after the delete.
+        while (running) await running.catch(() => false);
+        await remote.disableWhole();
+        // One write: no longer linked, and off. Everything on the phone stays.
+        const was = state();
+        const next: SyncState = { ...was, spaces: Object.fromEntries(Object.entries(was.spaces).filter(([, e]) => !e.personal)) };
+        if (!store.queuePushes([], { [SYNC_KEY]: JSON.stringify(next), [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]' })) throw new Error('Couldn’t save');
+        tell(next);
+      } finally {
+        stopping = false;
+      }
     },
   };
   return sync;

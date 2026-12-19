@@ -6,6 +6,7 @@ import { memoSelect } from './memo';
 import type { SharedMap } from '../logic/sync/outgoing';
 import { createSync, syncHook, type Sync } from '../sync/engine';
 import { remote, restore } from '../sync/remote';
+import { writeBeforeWhole } from '../settings/files';
 import { toast } from '../ui/toastBus';
 import { S } from '../strings';
 
@@ -25,16 +26,33 @@ function open(): { store: Store; sync: Sync; anyShared: () => boolean; sharedSpa
   let readOnly = false;
   // No backup, no migration: an unsafe database opens read-only as it is.
   const db = safe ? sql : { ...sql, transaction: () => { throw new Error('read-only: no backup'); } };
-  // Shared Spaces: which of this phone's Spaces sync (the engine keeps it current; private ones never leave).
+  // Shared Spaces: which of this phone's Spaces sync (the engine keeps it current; private ones never leave), and which
+  // of those are this person's own (whole-Budge sync), not shared with anyone.
   let shared: SharedMap = new Map();
+  let personal: ReadonlySet<string> = new Set();
   const store = createStore(db, {
     onError: saveFailed,
     onReadOnly: () => (readOnly = true),
-    outgoing: syncHook(() => shared),
+    outgoing: syncHook(() => shared, () => personal),
   });
   if (readOnly || store.isReadOnly()) setTimeout(() => toast(S.readOnly), 1600);
-  const sync = createSync(store, remote, (ids) => (shared = ids));
-  return { store, sync, anyShared: () => shared.size > 0, sharedSpaceIds: () => new Set(shared.keys()) };
+  const sync = createSync(
+    store,
+    remote,
+    (ids, own) => {
+      shared = ids;
+      personal = own;
+    },
+    // Turning whole-Budge sync on: a copy of everything here first (Documents/backups, newest 3 kept).
+    { backup: () => writeBeforeWhole(store.exportAll()) },
+  );
+  return {
+    store,
+    sync,
+    anyShared: () => shared.size > 0,
+    // Shared with someone: your own Spaces kept on the server don't count.
+    sharedSpaceIds: () => new Set([...shared.keys()].filter((id) => !personal.has(id))),
+  };
 }
 
 const EVERY_MS = 60_000;

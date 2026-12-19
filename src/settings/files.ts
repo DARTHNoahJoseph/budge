@@ -1,6 +1,7 @@
 /**
  * Files Budge 2 writes outside its database: exports (cache, for the share sheet), copies made before an
- * import (Documents/backups — kept, newest 3), and the database's own pre-upgrade snapshots. "Delete
+ * import or before keeping a copy on the server (Documents/backups — kept, newest 3 of each), and the database's own
+ * pre-upgrade snapshots. "Delete
  * everything" removes all of them, so nothing of yours stays behind.
  */
 import { Directory, File, Paths } from 'expo-file-system';
@@ -25,25 +26,39 @@ export function writeExport(json: unknown): File {
   return f;
 }
 
-/** A copy of what's here, before an import replaces it. Newest 3 kept. */
-export function writeBeforeImport(json: unknown): void {
+function writeBefore(kind: 'import' | 'whole', json: unknown): void {
   const dir = backups();
   if (!dir.exists) dir.create({ intermediates: true });
-  const f = new File(dir, `before-import-${Date.now()}.json`);
+  const f = new File(dir, `before-${kind}-${Date.now()}.json`);
   f.create();
   f.write(JSON.stringify(json));
-  const all = listBeforeImport();
-  for (const old of all.slice(KEEP)) old.delete();
+  for (const old of listBefore(kind).slice(KEEP)) old.delete();
+}
+
+/** Newest first. */
+function listBefore(kind: 'import' | 'whole'): File[] {
+  const dir = backups();
+  if (!dir.exists) return [];
+  const name = new RegExp(`^before-${kind}-\\d+\\.json$`);
+  return dir
+    .list()
+    .filter((x): x is File => x instanceof File && name.test(x.name))
+    .sort((a, b) => b.name.localeCompare(a.name));
+}
+
+/** A copy of what's here, before an import replaces it. Newest 3 kept. */
+export function writeBeforeImport(json: unknown): void {
+  writeBefore('import', json);
 }
 
 /** Newest first. */
 export function listBeforeImport(): File[] {
-  const dir = backups();
-  if (!dir.exists) return [];
-  return dir
-    .list()
-    .filter((x): x is File => x instanceof File && /^before-import-\d+\.json$/.test(x.name))
-    .sort((a, b) => b.name.localeCompare(a.name));
+  return listBefore('import');
+}
+
+/** A copy of what's here, before keeping a copy on Budge's server is turned on. Newest 3 kept. */
+export function writeBeforeWhole(json: unknown): void {
+  writeBefore('whole', json);
 }
 
 export function deleteAllCopies(): void {

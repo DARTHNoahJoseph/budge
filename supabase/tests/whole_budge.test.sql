@@ -329,3 +329,27 @@ select t.is((select count(*) from off_pull, jsonb_array_elements(j->'spaces') s 
   'pull: no personal or unsorted Space');
 select t.is((select jsonb_array_length(j->'placements') from off_pull), 0, 'pull: no placements');
 reset role;
+
+-- ── What the phone's sync engine sends (src/sync/remote.ts), as the API would run it ───────────────────────────
+-- place(): an upsert on (owner_id, space_id, folder_id) that also brings a placement back from a tombstone.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into public.placements (space_id, folder_id, deleted_at) values ('wboffshare1', 'folder0offs', null)
+  on conflict (owner_id, space_id, folder_id) do update
+  set space_id = excluded.space_id, folder_id = excluded.folder_id, deleted_at = excluded.deleted_at;
+-- unplace(): a tombstone.
+update public.placements set deleted_at = now() where space_id = 'wboffshare1' and folder_id in ('folder0offs');
+select t.is((select count(*) from public.placements where folder_id = 'folder0offs' and deleted_at is not null), 1, 'unplace: a tombstone');
+insert into public.placements (space_id, folder_id, deleted_at) values ('wboffshare1', 'folder0offs', null)
+  on conflict (owner_id, space_id, folder_id) do update
+  set space_id = excluded.space_id, folder_id = excluded.folder_id, deleted_at = excluded.deleted_at;
+select t.is((select count(*) from public.placements where folder_id = 'folder0offs' and deleted_at is null), 1, 'place: back from a tombstone');
+-- Stopping sharing with whole-Budge on: the owner removes everyone else, then makes it personal (removeOthers, then
+-- updateSpace({ personal: true })).
+delete from public.members where space_id = 'wboffshare1' and user_id <> :olive;
+update public.spaces set personal = true where id = 'wboffshare1';
+reset role;
+select t.is((select count(*) from public.members where space_id = 'wboffshare1'), 1, 'stop sharing, kept: only Olive is left');
+select t.is((select count(*) from public.spaces where id = 'wboffshare1' and personal), 1, '…and it''s hers alone');
+select t.is((select count(*) from public.placements where owner_id = :ed and space_id = 'wboffshare1'), 0, '…Ed''s placements went with him');
+select t.is((select count(*) from public.folders where space_id = 'wboffshare1'), 2, '…and its ideas stay on the server');
