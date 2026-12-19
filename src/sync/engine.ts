@@ -419,6 +419,7 @@ export function createSync(
     const folders = allFolders(view, was, r.state).filter((f) => !touched.has(f));
     const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was));
     pushes.push(...revived(view, r.revive, after, nextHomes, personalOf(r.state)));
+    if (byRows) pushes.push(...leftBehind(pulled, r, view, after));
     const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(nextHomes, pushes)) };
     // Turned off on another phone of yours: off here too, keeping everything (incoming.ts). If your unsorted Space is
     // gone (not replaced by a new one), sweep once for anything this phone made in a race with that turn-off.
@@ -438,6 +439,48 @@ export function createSync(
       }
       if (!on()) store.queuePushes([], { [WHOLE_SWEEP_KEY]: '' });
     }
+  }
+
+  /**
+   * Whole-Budge sync: ideas whose row left a Space in this pull (moved or taken out by someone else) but which stay on
+   * this phone in other Spaces of yours — sent whole to where they live now, so your server copy keeps them, and your
+   * own placement in the Space they left is taken back (or a fresh phone would put them there again).
+   */
+  function leftBehind(pulled: Pulled, r: ReturnType<typeof incoming>, view: ReturnType<Store['syncView']>, after: SharedMap): Push[] {
+    const toPhone = new Map(Object.entries(r.state.spaces).map(([id, e]) => [e.server, id]));
+    const left = new Map<string, Set<string>>();
+    const alive = new Set<string>();
+    for (const row of pulled.folders) {
+      const sp = toPhone.get(String(row.space_id));
+      if (sp === undefined) continue;
+      const f = String(row.id);
+      if (row.deleted_at === null || row.deleted_at === undefined) alive.add(f);
+      else left.set(f, new Set([...(left.get(f) ?? []), sp]));
+    }
+    const links = new Map<string, { add: Set<string>; del: Set<string> }>();
+    const gone = new Set<string>();
+    for (const c of r.changes) {
+      if (c.table === 'folders' && !c.row) gone.add(c.key);
+      if (c.table !== 'folder_spaces') continue;
+      const [f, sp] = c.key.split('\u0000');
+      const l = links.get(f) ?? { add: new Set<string>(), del: new Set<string>() };
+      (c.row ? l.add : l.del).add(sp);
+      links.set(f, l);
+    }
+    const personal = personalOf(r.state);
+    const out: Push[] = [];
+    for (const [f, from] of left) {
+      const folder = view.get('folders', f);
+      if (alive.has(f) || gone.has(f) || !folder) continue; // it lives on in this pull, or it's gone from here
+      const l = links.get(f);
+      const spaces = [...view.spacesOf(f).filter((sp) => !l?.del.has(sp)), ...(l ? [...l.add] : [])].filter((sp) => !from.has(sp));
+      const home = homeSpace(spaces, after, undefined, personal);
+      if (home === null) continue;
+      out.push({ kind: 'whole', table: 'folders', id: f, spaceId: home, row: serverRow('folders', folder) });
+      for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
+      for (const sp of from) if (sp !== UNSORTED && r.state.spaces[sp]) out.push({ kind: 'tombstone', table: 'placements', id: f, spaceId: sp, row: null });
+    }
+    return out;
   }
 
   /** One write: this Space's link (and nothing waiting to be made any more). */
@@ -484,11 +527,11 @@ export function createSync(
    * a placement for each link — in one write that also clears them from the to-do list.
    */
   function queueMade(): void {
+    if (!on()) return;
     const kv = store.getState().kv;
     const todo = readTodo(kv);
     const now = state();
     const ready = todo.filter((id) => now.spaces[id]);
-    if (!on() || !ready.length) return;
     // Still to make: the ones not linked yet (unless their Space is gone from the phone meanwhile).
     const rest = todo.filter((id) => !now.spaces[id] && (id === UNSORTED || store.getState().spaces[id]));
     const was: SyncState = { ...now, spaces: Object.fromEntries(Object.entries(now.spaces).filter(([id]) => !ready.includes(id))) };
@@ -498,9 +541,9 @@ export function createSync(
     const folders = Object.keys(store.getState().folders).filter((f) => view.spacesOf(f).every((sp) => now.spaces[sp]));
     // Turning on (unsorted made): every Space already syncing gets its placements too — the shared ones included.
     const placed = ready.includes(UNSORTED) ? Object.keys(now.spaces) : ready;
-    const pushes = rehome(view, folders, sharedMap(was), sharedMap(now), homes, personalOf(now), personalOf(was));
-    // An idea never sent (no home on record) goes up whole where it lives now, even if its home "didn't move" (one in
-    // two Spaces, the first made on an earlier sync).
+    const pushes = ready.length ? rehome(view, folders, sharedMap(was), sharedMap(now), homes, personalOf(now), personalOf(was)) : [];
+    // Every sync: an idea never sent (no home on record) goes up whole where it lives now, even if its home "didn't
+    // move" (one in two Spaces, the first made on an earlier sync; or its Space failed to be made, then was deleted).
     const sent = homesAfter(homes, pushes);
     for (const f of folders) {
       if (sent.has(f)) continue;
@@ -510,7 +553,8 @@ export function createSync(
       pushes.push({ kind: 'whole', table: 'folders', id: f, spaceId: home, row: serverRow('folders', folder) });
       for (const ch of view.childrenOf(f)) pushes.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
     }
-    pushes.push(...placementsFor(view, placed.filter((id) => id !== UNSORTED)));
+    if (ready.length) pushes.push(...placementsFor(view, placed.filter((id) => id !== UNSORTED)));
+    if (!pushes.length && rest.length === todo.length) return; // nothing to write
     if (!store.queuePushes(pushes, { [WHOLE_TODO_KEY]: JSON.stringify(rest), ...homesKv(homesAfter(homes, pushes)) })) throw new Error('Couldn’t save');
   }
 

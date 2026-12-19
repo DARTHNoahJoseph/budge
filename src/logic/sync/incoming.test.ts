@@ -295,6 +295,24 @@ test('a line is taken only from its idea’s home: the live folder row in this p
   const tomb = pulled({ spaces, blocks: [sBlock('b1', 'f', 'B', { deleted_at: 'now' }), sBlock('b2', 'f', 'B', { body: 'stale' })] });
   const lines = (r: { changes: { table: string; key: string; row: Row | null }[] }) => keys(r.changes.filter((c) => c.table === 'blocks')).sort();
   assert.deepEqual(lines(incoming(tomb, ph, state, ME, new Map(), 0, new Set(), false, new Map([['f', 'A']]))), []);
-  // Home unknown: as before.
-  assert.deepEqual(lines(incoming(tomb, ph, state, ME, new Map(), 0)), ['+blocks:b2', '-blocks:b1']);
+  // Home unknown: as before (the idea is in that Space on this phone).
+  const inB = phone({ spaces: [{ id: 'a' }, { id: 'b' }], folders: [{ id: 'f' }], blocks: [{ id: 'b1', folder_id: 'f', body: 'x' }] }, { f: ['b'] });
+  assert.deepEqual(lines(incoming(tomb, inB, state, ME, new Map(), 0)), ['+blocks:b2', '-blocks:b1']);
+});
+
+test('a folder leaving a Space in this pull: its line tombstones there don’t decide — the folder does (kept, with its lines)', () => {
+  const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false } } };
+  const ph = phone({ spaces: [{ id: 'a' }, { id: 'mine' }], folders: [{ id: 'f' }], blocks: [{ id: 'b1', folder_id: 'f', body: 'x' }] }, { f: ['a', 'mine'] });
+  const pull = pulled({ spaces: [sSpace('A')], folders: [sFolder('f', 'A', { deleted_at: 'now' })], blocks: [sBlock('b1', 'f', 'A', { deleted_at: 'now' })] });
+  const r = incoming(pull, ph, state, ME, new Map(), 0, new Set(), false, new Map([['f', 'A']]));
+  const noSpaces = (cs: { table: string; key: string; row: Row | null }[]) => keys(cs.filter((c) => c.table !== 'spaces')).sort();
+  assert.deepEqual(noSpaces(r.changes), ['-folder_spaces:f/a']);
+  // Not kept anywhere else: the folder goes, and its lines with it.
+  const only = phone({ spaces: [{ id: 'a' }], folders: [{ id: 'f' }], blocks: [{ id: 'b1', folder_id: 'f', body: 'x' }] }, { f: ['a'] });
+  assert.deepEqual(noSpaces(incoming(pull, only, state, ME, new Map(), 0, new Set(), false, new Map([['f', 'A']])).changes), ['-blocks:b1', '-folder_spaces:f/a', '-folders:f']);
+  // Its line tombstones arriving in a later pull (the idea's row left first, and the phone no longer knows its home):
+  // the idea isn't in that Space here any more, so they're not taken either.
+  const later = pulled({ spaces: [sSpace('A')], blocks: [sBlock('b1', 'f', 'A', { deleted_at: 'now' })] });
+  const kept = phone({ spaces: [{ id: 'a' }, { id: 'mine' }], folders: [{ id: 'f' }], blocks: [{ id: 'b1', folder_id: 'f', body: 'x' }] }, { f: ['mine'] });
+  assert.deepEqual(noSpaces(incoming(later, kept, state, ME, new Map(), 0).changes), []);
 });

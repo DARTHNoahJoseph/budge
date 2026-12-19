@@ -18,7 +18,9 @@
  * unsorted comes back with another id (turned off and on again elsewhere).
  *
  * A line, schedule or point is taken only from its idea's home on the server (the idea's live row in the same pull,
- * else `knownHomes`): a move leaves the old home's copies behind, and they must never win.
+ * else `knownHomes`): a move leaves the old home's copies behind, and they must never win. Its tombstone, never from a
+ * Space the idea itself leaves in the same pull (then the idea decides), nor, with the home unknown, from a Space the
+ * idea isn't in on this phone.
  *
  * Pure: given the pull and the phone's rows, it returns the row changes to apply and the new sync state.
  */
@@ -221,8 +223,15 @@ export function incoming(
 
   // Where each idea lives on the server: its live row in this pull, else where this phone knows it lives. A line (or
   // its tombstone) in any other Space is an old copy left behind when the idea moved: never taken.
+  // A line's tombstone is taken only where this phone knows the idea lives, and never from a Space the idea itself
+  // leaves in this pull: then the idea decides (it goes with its lines, or stays here with them — dropFolder).
   const liveAt = new Map<string, string>();
-  for (const r of pull.folders) if ((r.deleted_at === null || r.deleted_at === undefined) && toPhone.has(String(r.space_id))) liveAt.set(String(r.id), String(r.space_id));
+  const leavesFrom = new Set<string>();
+  for (const r of pull.folders) {
+    if (!toPhone.has(String(r.space_id))) continue;
+    if (r.deleted_at === null || r.deleted_at === undefined) liveAt.set(String(r.id), String(r.space_id));
+    else leavesFrom.add(`${r.id}\u0001${r.space_id}`);
+  }
   for (const table of CHILDREN) {
     for (const r of pull[table]) {
       const id = String(r.id);
@@ -230,6 +239,12 @@ export function incoming(
       const folder = String(r.folder_id);
       const at = liveAt.get(folder) ?? knownHomes.get(folder);
       if (at !== undefined && at !== String(r.space_id)) continue;
+      if (dead(r)) {
+        if (leavesFrom.has(`${folder}\u0001${r.space_id}`)) continue;
+        // Home unknown: only if the idea is in that Space on this phone (it may have left it in an earlier pull).
+        const sp = toPhone.get(String(r.space_id));
+        if (at === undefined && sp !== UNSORTED && !phone.spacesOf(folder).includes(sp!)) continue;
+      }
       if (r.deleted_at !== null && r.deleted_at !== undefined) {
         if (!phone.get(table, id)) continue;
         if (revive.some((x) => x.table === 'folders' && x.id === folder)) continue; // comes back with its folder
