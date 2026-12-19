@@ -230,3 +230,25 @@ test('an idea whose own home holds against a shared Space: edits go there; put i
     'tombstone folders:f1@p', 'tombstone blocks:b1@p', 'whole folders:f1@q', 'whole blocks:b1@q',
   ]);
 });
+
+test('moving between unsorted and a Space carries the lines (and a time), both ways', () => {
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')], schedules: [{ id: 's1', folder_id: 'f1', recur: 'weekly' }] };
+  const into = outgoing([fs('f1', 'p')], view(rows, {}), view(rows, { f1: ['p'] }), on, new Map([['f1', UNSORTED]]), personal);
+  assert.deepEqual(kinds(into), [
+    `tombstone folders:f1@${UNSORTED}`, `tombstone blocks:b1@${UNSORTED}`, `tombstone schedules:s1@${UNSORTED}`,
+    'whole folders:f1@p', 'whole blocks:b1@p', 'whole schedules:s1@p', 'whole placements:f1@p',
+  ]);
+  const out = outgoing([fs('f1', 'p')], view(rows, { f1: ['p'] }), view(rows, {}), on, new Map([['f1', 'p']]), personal);
+  assert.deepEqual(kinds(out), [
+    'tombstone folders:f1@p', 'tombstone blocks:b1@p', 'tombstone schedules:s1@p',
+    `whole folders:f1@${UNSORTED}`, `whole blocks:b1@${UNSORTED}`, `whole schedules:s1@${UNSORTED}`, 'tombstone placements:f1@p',
+  ]);
+});
+
+test('leaving its shared home while staying in a personal Space: the idea and its lines move there, never to unsorted', () => {
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
+  const out = outgoing([fs('f1', 't')], view(rows, { f1: ['p', 't'] }), view(rows, { f1: ['p'] }), on, new Map([['f1', 't']]), personal);
+  assert.deepEqual(kinds(out), [
+    'tombstone folders:f1@t', 'tombstone blocks:b1@t', 'whole folders:f1@p', 'whole blocks:b1@p', 'tombstone placements:f1@t',
+  ]);
+});
