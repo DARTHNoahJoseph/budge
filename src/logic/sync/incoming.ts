@@ -14,7 +14,11 @@
  * in no Space, `UNSORTED` here, which has no Space row and no folder_spaces links on the phone. `placements` say which
  * other Spaces an idea is in (one link each; a tombstone unlinks, but never an idea's home in the same pull). A personal
  * Space gone from the pull is removed from the phone (its ideas stay, just in no Space) while unsorted is still there;
- * with unsorted gone too, it was turned off elsewhere (`wholeOff`): everything stays and the entries go.
+ * with unsorted gone too, it was turned off elsewhere (`wholeOff`): everything stays and the entries go. So it was if
+ * unsorted comes back with another id (turned off and on again elsewhere).
+ *
+ * A line, schedule or point is taken only from its idea's home on the server (the idea's live row in the same pull,
+ * else `knownHomes`): a move leaves the old home's copies behind, and they must never win.
  *
  * Pure: given the pull and the phone's rows, it returns the row changes to apply and the new sync state.
  */
@@ -102,6 +106,8 @@ export function incoming(
   leaving: ReadonlySet<string> = new Set(),
   /** Whole-Budge sync is on here. Off: personal and unsorted Spaces and placements are ignored, as if not pulled. */
   whole = false,
+  /** Folder id → the server id of the Space it lives in, as this phone knows it (lines are taken only from there). */
+  knownHomes: ReadonlyMap<string, string> = new Map(),
 ): { changes: Change[]; state: SyncState; members: Member[]; revive: { table: SyncTable; id: string }[]; wholeOff: boolean } {
   const revive: { table: SyncTable; id: string }[] = [];
   const changes = new Map<string, Change>();
@@ -122,12 +128,18 @@ export function incoming(
   const toPhone = new Map<string, string>();
   for (const [phoneId, s] of Object.entries(state.spaces)) toPhone.set(s.server, phoneId);
 
+  // Your unsorted Space with another id: it was turned off and on again elsewhere — off here, as if it were missing (a
+  // personal Space of yours not in the pull must never read as deleted, and the new ones aren't adopted).
+  const had = state.spaces[UNSORTED];
+  const replaced = whole && !!had && pull.spaces.some((s) => !!s.unsorted && String(s.id) !== had.server);
+  const on = whole && !replaced;
+
   // Spaces: the pull lists every Space you're in, whole.
   const next: SyncState = { cursor: pull.cursor, spaces: {}, ...(state.sharing ? { sharing: state.sharing } : {}) };
   let position = nextSpacePosition;
-  if (!whole) for (const [id, e] of Object.entries(state.spaces)) if (e.personal) next.spaces[id] = e; // leftovers: untouched
+  if (!on) for (const [id, e] of Object.entries(state.spaces)) if (e.personal) next.spaces[id] = e; // leftovers: untouched
   for (const s of pull.spaces) {
-    if (!whole && (!!s.personal || !!s.unsorted)) continue;
+    if (!on && (!!s.personal || !!s.unsorted)) continue;
     const server = String(s.id);
     let id = toPhone.get(server);
     const lost = next.sharing;
@@ -207,11 +219,17 @@ export function incoming(
     live.add(id);
   }
 
+  // Where each idea lives on the server: its live row in this pull, else where this phone knows it lives. A line (or
+  // its tombstone) in any other Space is an old copy left behind when the idea moved: never taken.
+  const liveAt = new Map<string, string>();
+  for (const r of pull.folders) if ((r.deleted_at === null || r.deleted_at === undefined) && toPhone.has(String(r.space_id))) liveAt.set(String(r.id), String(r.space_id));
   for (const table of CHILDREN) {
     for (const r of pull[table]) {
       const id = String(r.id);
       if (toPhone.get(String(r.space_id)) === undefined || isWaiting(table, id)) continue;
       const folder = String(r.folder_id);
+      const at = liveAt.get(folder) ?? knownHomes.get(folder);
+      if (at !== undefined && at !== String(r.space_id)) continue;
       if (r.deleted_at !== null && r.deleted_at !== undefined) {
         if (!phone.get(table, id)) continue;
         if (revive.some((x) => x.table === 'folders' && x.id === folder)) continue; // comes back with its folder
@@ -225,7 +243,7 @@ export function incoming(
   }
 
   // Placements: the other Spaces an idea is in. Tombstones first, so a live one for the same link wins.
-  const placed = whole ? (pull.placements ?? []) : [];
+  const placed = on ? (pull.placements ?? []) : [];
   const here = (f: string) => !removed.has(f) && (live.has(f) || !!phone.get('folders', f));
   for (const pl of placed.filter(dead)) {
     const space = toPhone.get(String(pl.space_id));
@@ -240,7 +258,7 @@ export function incoming(
     set('folder_spaces', link(f, space), { folder_id: f, space_id: space });
   }
 
-  const wholeOff = !!state.spaces[UNSORTED] && !next.spaces[UNSORTED];
+  const wholeOff = replaced || (!!had && !next.spaces[UNSORTED]);
   if (wholeOff) for (const [id, e] of Object.entries(next.spaces)) if (e.personal) delete next.spaces[id];
 
   const members: Member[] = pull.members.map((m) => ({

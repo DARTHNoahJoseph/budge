@@ -266,3 +266,35 @@ test('whole off: leftover personal entries are left untouched', () => {
   assert.deepEqual(off.changes, []);
   assert.equal(off.wholeOff, false);
 });
+
+// ── Fix round 1 (Task 4 review) ──────────────────────────────────────────────────────────────────────────────────
+
+test('unsorted replaced (turned off and on again elsewhere): off here — nothing deleted, nothing new adopted', () => {
+  const state = wholeState({ g: { server: 'g1', owner: true, personal: true }, s1: { server: 's1', owner: true } });
+  const p = phone({ spaces: [{ id: 'g' }, { id: 's1' }], folders: [{ id: 'seeds' }] }, { seeds: ['g'] });
+  const r = incoming(
+    pulled({ spaces: [uSpace('u2'), pSpace('w2'), pSpace('s1', false)], folders: [sFolder('wf', 'w2'), sFolder('uf', 'u2')], placements: [place('w2', 'wf')] }),
+    p, state, ME, new Map(), 0, new Set(), true,
+  );
+  assert.equal(r.wholeOff, true);
+  assert.deepEqual(keys(r.changes), ['+spaces:s1']);
+  assert.deepEqual(r.state.spaces, { s1: { server: 's1', owner: true } });
+});
+
+test('a line is taken only from its idea’s home: the live folder row in this pull, else the known home', () => {
+  const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: true }, b: { server: 'B', owner: true } } };
+  const spaces = [sSpace('A', ME, 'a'), sSpace('B', ME, 'b')];
+  for (const reverse of [false, true]) {
+    const blocks = [sBlock('b1', 'f', 'A', { body: 'current' }), sBlock('b1', 'f', 'B', { body: 'old copy' })];
+    if (reverse) blocks.reverse();
+    const r = incoming(pulled({ spaces, folders: [sFolder('f', 'A')], blocks }), phone({}), state, ME, new Map(), 0);
+    assert.deepEqual(r.changes.filter((c) => c.table === 'blocks').map((c) => c.row?.body), ['current'], reverse ? 'reversed' : 'in order');
+  }
+  // The folder isn't in this pull: its known home decides — an old copy's tombstone elsewhere is ignored.
+  const ph = phone({ spaces: [{ id: 'a' }, { id: 'b' }], folders: [{ id: 'f' }], blocks: [{ id: 'b1', folder_id: 'f', body: 'x' }] }, { f: ['a'] });
+  const tomb = pulled({ spaces, blocks: [sBlock('b1', 'f', 'B', { deleted_at: 'now' }), sBlock('b2', 'f', 'B', { body: 'stale' })] });
+  const lines = (r: { changes: { table: string; key: string; row: Row | null }[] }) => keys(r.changes.filter((c) => c.table === 'blocks')).sort();
+  assert.deepEqual(lines(incoming(tomb, ph, state, ME, new Map(), 0, new Set(), false, new Map([['f', 'A']]))), []);
+  // Home unknown: as before.
+  assert.deepEqual(lines(incoming(tomb, ph, state, ME, new Map(), 0)), ['+blocks:b2', '-blocks:b1']);
+});

@@ -6,7 +6,7 @@
  * to another shared Space shows it there on this phone only, it never moves it (someone else's folder can't be taken
  * out of their Space that way; third review, 2026-10-20). A folder with no home yet gets the one of its shared Spaces
  * with the lowest *server* id (so every phone, whatever its own ids, agrees). Lines, schedules and occurrences go with
- * their folder.
+ * their folder: when its home moves they're sent whole to the new one and tombstoned in the old (no copy left behind).
  *
  * Only what changed is sent (independent review, 2026-10-20): editing a line sends that line's changed fields, not a
  * whole row that could carry someone else's older values back over their newer ones. Pins and a Space's place in the
@@ -133,6 +133,8 @@ export function outgoing(
       continue;
     }
     if (was !== null) put({ kind: 'tombstone', table: 'folders', id: f, spaceId: was, row: null });
+    // Moving (not leaving): its lines go from the old home too, so no old copy is left there to come back.
+    if (was !== null && now !== null) for (const ch of before.childrenOf(f)) put({ kind: 'tombstone', table: ch.table, id: String(ch.row.id), spaceId: was, row: null });
     const folder = after.get('folders', f);
     if (now !== null && folder) {
       put({ kind: 'whole', table: 'folders', id: f, spaceId: now, row: serverRow('folders', folder) });
@@ -205,7 +207,10 @@ export function rehome(
     const from = homeSpace(spaces, was, homes.get(f), personalWas);
     const to = homeSpace(spaces, now, homes.get(f), personal);
     if (from === to && (from === null || was.get(from) === now.get(from))) continue;
-    if (from !== null && now.has(from) && from !== to) out.push({ kind: 'tombstone', table: 'folders', id: f, spaceId: from, row: null });
+    if (from !== null && now.has(from) && from !== to) {
+      out.push({ kind: 'tombstone', table: 'folders', id: f, spaceId: from, row: null });
+      if (to !== null) for (const ch of view.childrenOf(f)) out.push({ kind: 'tombstone', table: ch.table, id: String(ch.row.id), spaceId: from, row: null });
+    }
     const folder = view.get('folders', f);
     if (to === null || !folder) continue;
     out.push({ kind: 'whole', table: 'folders', id: f, spaceId: to, row: serverRow('folders', folder) });

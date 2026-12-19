@@ -171,6 +171,7 @@ test('rehome: a Space that stops being personal (same server id) takes its ideas
   // q is shared now (it was personal): the idea leaves p for q, with its lines.
   assert.deepEqual(kinds(rehome(v, ['f1'], m, m, homes, new Set(['p', UNSORTED]), new Set(['p', 'q', UNSORTED]))), [
     'tombstone folders:f1@p',
+    'tombstone blocks:b1@p',
     'whole folders:f1@q',
     'whole blocks:b1@q',
   ]);
@@ -178,4 +179,15 @@ test('rehome: a Space that stops being personal (same server id) takes its ideas
   assert.deepEqual(rehome(v, ['f1'], m, m, new Map([['f1', 'q']]), new Set(['p', 'q', UNSORTED]), new Set(['p', UNSORTED])), []);
   // Without the earlier set, the flag change can't be seen: nothing (as before).
   assert.deepEqual(rehome(v, ['f1'], m, m, homes, new Set(['p', UNSORTED])), []);
+});
+
+test('a move tombstones the lines left in the old home too (outgoing and rehome)', () => {
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
+  const out = outgoing([fs('f1', 'home'), fs('f1', 'trip')], view(rows, { f1: ['home'] }), view(rows, { f1: ['trip'] }), shared);
+  assert.deepEqual(kinds(out), ['tombstone folders:f1@home', 'tombstone blocks:b1@home', 'whole folders:f1@trip', 'whole blocks:b1@trip']);
+  const re = rehome(view(rows, { f1: ['p', 's'] }), ['f1'], new Map([['p', 'a1']]), new Map([['p', 'a1'], ['s', 'b9']]), new Map([['f1', 'p']]), personal);
+  assert.deepEqual(kinds(re), ['tombstone folders:f1@p', 'tombstone blocks:b1@p', 'whole folders:f1@s', 'whole blocks:b1@s']);
+  // Into a Space from unsorted, too.
+  const fromNone = outgoing([fs('f1', 'p')], view(rows, {}), view(rows, { f1: ['p'] }), on, new Map(), personal);
+  assert.deepEqual(kinds(fromNone).slice(0, 2), [`tombstone folders:f1@${UNSORTED}`, `tombstone blocks:b1@${UNSORTED}`]);
 });

@@ -1222,3 +1222,207 @@ test('whole: leaving a Space someone else shared — an idea of theirs I also ke
   assert.deepEqual(titles(edPad.store), ['X']);
   assert.deepEqual(Object.values(edPad.store.getState().blocks).map((b) => b.body), ['olive’s line']);
 });
+
+// ── Fix round 1 (Task 4 review): each once a way to lose something, or to leave it on the server ─────────────────
+
+test('C1 whole: a Space that fails to be made (an error, not a crash) — its ideas still go up on the next sync', async () => {
+  const srv = new FakeServer();
+  const r = srv.remote('u-a');
+  const make = r.createSpace;
+  let fail = true;
+  r.createSpace = async (f) => {
+    if (f.name === 'Home' && fail) {
+      fail = false;
+      throw new Error('offline');
+    }
+    return make(f);
+  };
+  const w = wholeSetup(srv, {}, r);
+  await w.a.sync.enableWhole();
+  await w.a.sync.now();
+  assert.deepEqual(w.a.store.pendingPushes(10), []);
+  assert.equal(live(srv, w.both.id).length, 1, 'the idea in Work and Home is on the server');
+  const c = phone(srv, 'u-a');
+  await c.sync.enableWhole();
+  assert.deepEqual(titles(c.store), ['Both', 'Home only', 'Loose']);
+  assert.deepEqual(Object.values(c.store.getState().blocks).map((b) => b.body).sort(), ['in both', 'in none', 'mop']);
+  everyLiveOnce(srv);
+});
+
+test('I1 whole: turned off and on again elsewhere — this phone keeps its own Spaces and ideas, and goes off', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+  const garden = b.store.createSpace('Garden', '#333333')!;
+  const seeds = b.store.createFolderWith({ title: 'Seeds', lines: [{ kind: 'text', body: 'tomatoes' }], spaceIds: [garden.id] }, 'Made')!;
+  await b.sync.now();
+  await w.a.sync.disableWhole();
+  await w.a.sync.enableWhole(); // a new unsorted Space
+  const aServer = srv.own('u-a').length;
+  assert.ok(aServer >= 3);
+  assert.equal(await b.sync.now(), true);
+  assert.equal(wholeOn(b.store.getState().kv), false);
+  assert.deepEqual(b.store.getState().folderSpaces[seeds.id], [garden.id]);
+  assert.deepEqual(Object.values(b.store.getState().spaces).map((s) => s.name).sort(), ['Garden', 'Home', 'Work']);
+  assert.deepEqual(titles(b.store), ['Both', 'Home only', 'Loose', 'Seeds']);
+  assert.equal(srv.own('u-a').length, aServer, 'A’s new server copy is left alone');
+});
+
+test('I2 whole: a stray Space made in a race with turning off is swept; a failed sweep is retried until it’s on again', async () => {
+  for (const sweepFails of [false, true]) {
+    const srv = new FakeServer();
+    const w = wholeSetup(srv);
+    await w.a.sync.enableWhole();
+    const r = srv.remote('u-a');
+    const pull = r.pull;
+    let race = false;
+    r.pull = async (c) => {
+      const p = await pull(c);
+      if (race) {
+        race = false;
+        await w.a.sync.disableWhole(); // A's turn-off commits just after B's pull
+      }
+      return p;
+    };
+    const dis = r.disableWhole;
+    let fails = sweepFails ? 1 : 0;
+    let sweeps = 0;
+    r.disableWhole = async () => {
+      sweeps++;
+      if (fails-- > 0) throw new Error('offline');
+      return dis();
+    };
+    const b = phone(srv, 'u-a', r);
+    await b.sync.enableWhole();
+    const trip = b.store.createSpace('Trip', '#333333')!;
+    b.store.createFolderWith({ title: 'Passport', lines: [{ kind: 'text', body: 'renew' }], spaceIds: [trip.id] }, 'Made');
+    race = true;
+    await b.sync.now(); // B makes Trip and sends Passport after A's turn-off
+    assert.ok(srv.own('u-a').some((s) => s.name === 'Trip'), 'the stray is there');
+    await b.sync.now(); // B sees unsorted gone
+    assert.equal(wholeOn(b.store.getState().kv), false);
+    assert.equal(sweeps, 1);
+    if (sweepFails) {
+      assert.ok(srv.own('u-a').some((s) => s.name === 'Trip'), 'the sweep failed');
+      await b.sync.now();
+      assert.equal(sweeps, 2, 'retried');
+      await b.sync.now();
+      assert.equal(sweeps, 2, 'once it worked, not again');
+    }
+    assert.equal(srv.own('u-a').length, 0, sweepFails ? 'swept on retry' : 'swept');
+    assert.deepEqual([...srv.rows.folders.values()].filter((x) => x.title === 'Passport'), []);
+    assert.deepEqual(titles(b.store), ['Both', 'Home only', 'Loose', 'Passport']);
+  }
+});
+
+test('I2 whole: a failed sweep is never retried once the person has turned it on again elsewhere', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const r = srv.remote('u-a');
+  let sweeps = 0;
+  r.disableWhole = async () => {
+    sweeps++;
+    throw new Error('offline');
+  };
+  const b = phone(srv, 'u-a', r);
+  await b.sync.enableWhole();
+  await w.a.sync.disableWhole();
+  await b.sync.now();
+  assert.equal(sweeps, 1);
+  await w.a.sync.enableWhole(); // on again, from A
+  const mine = srv.own('u-a').length;
+  await b.sync.now();
+  await b.sync.now();
+  assert.equal(sweeps, 1);
+  assert.equal(srv.own('u-a').length, mine);
+});
+
+test('I3 whole: a fresh phone after a move gets the current line, and a line deleted after the move stays deleted — either server order', async () => {
+  for (const reverse of [false, true]) {
+    const srv = new FakeServer();
+    const w = wholeSetup(srv);
+    await w.a.sync.enableWhole();
+    w.a.store.addToSpace([w.loose.id], w.work.id); // unsorted → Work
+    w.a.store.addToSpace([w.homeOnly.id], w.work.id); // Home stays its home; Work sorts first? either way, a move or not
+    await w.a.sync.now();
+    const line = Object.values(w.a.store.getState().blocks).find((x) => x.body === 'in none')!;
+    w.a.store.updateBlock(line.id, { body: 'edited after the move' });
+    const extra = w.a.store.addBlock(w.loose.id, 'text')!;
+    w.a.store.updateBlock(extra.id, { body: 'to delete' });
+    await w.a.sync.now();
+    w.a.store.setFolderSpaces(w.loose.id, []); // back to unsorted…
+    await w.a.sync.now();
+    w.a.store.setFolderSpaces(w.loose.id, [w.work.id]); // …and into Work again
+    w.a.store.deleteBlock(extra.id);
+    await w.a.sync.now();
+    const r = srv.remote('u-a');
+    const pull = r.pull;
+    r.pull = async (c) => {
+      const p = await pull(c);
+      if (reverse) for (const t of ['blocks', 'schedules', 'occurrences'] as const) p[t].reverse();
+      return p;
+    };
+    const c = phone(srv, 'u-a', r);
+    await c.sync.enableWhole();
+    assert.equal(c.store.getState().blocks[line.id]?.body, 'edited after the move', reverse ? 'reversed' : 'as stored');
+    assert.equal(c.store.getState().blocks[extra.id], undefined, 'the deleted line stays deleted');
+    assert.equal(Object.values(c.store.getState().schedules).length, 1);
+    assert.equal(Object.values(c.store.getState().occurrences).length, 1);
+    // And the phone that moved it still has its own lines.
+    assert.equal(w.a.store.getState().blocks[line.id]?.body, 'edited after the move');
+    await w.a.sync.now();
+    assert.equal(w.a.store.getState().blocks[line.id]?.body, 'edited after the move');
+  }
+});
+
+test('M1 whole off: sharing a Space left over as personal shares it as today (no flip of the old server copy)', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const old = serverOf(w.a.store, w.work.id)!;
+  w.a.store.applyRemote([], { [WHOLE_KEY]: 'off' }); // off, with the entries left (as after an import)
+  const n = srv.spaces.size;
+  await w.a.sync.share(w.work.id);
+  assert.equal(srv.spaces.get(old)!.personal, true, 'the old server copy isn’t touched');
+  assert.equal(srv.spaces.size, n + 1);
+  const now = serverOf(w.a.store, w.work.id)!;
+  assert.notEqual(now, old);
+  assert.equal(srv.spaces.get(now)!.personal, false);
+});
+
+test('M2 whole off: placements left in the queue are never sent', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const s = olive.store.createSpace('S', '#111111')!;
+  const x = olive.store.createFolderWith({ title: 'X', lines: [], spaceIds: [s.id] }, 'Made')!;
+  await olive.sync.share(s.id);
+  await olive.sync.enableWhole();
+  await olive.sync.disableWhole();
+  olive.store.queuePushes([{ kind: 'whole', table: 'placements', id: x.id, spaceId: s.id, row: { folder_id: x.id } }]);
+  await olive.sync.now();
+  assert.deepEqual([...srv.placements.values()].filter((p) => p.owner_id === 'u-olive'), []);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+});
+
+test('M3 whole: a Space deleted here but shared meanwhile from my other phone is never deleted on the server', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+  const workServer = serverOf(w.a.store, w.work.id)!;
+  w.a.store.deleteSpace(w.work.id); // not synced yet
+  const code = await b.sync.share(spaceNamed(b.store, 'Work').id);
+  const ed = phone(srv, 'u-ed');
+  await ed.sync.join(code, 'Ed');
+  await w.a.sync.now();
+  await w.a.sync.now();
+  assert.ok(srv.spaces.has(workServer), 'still on the server');
+  assert.equal(srv.spaces.get(workServer)!.personal, false);
+  assert.ok(srv.members.some((m) => m.space_id === workServer && m.user_id === 'u-ed'), 'Ed still has it');
+  await ed.sync.now();
+  assert.ok(Object.values(ed.store.getState().spaces).some((s) => s.name === 'Work'));
+});

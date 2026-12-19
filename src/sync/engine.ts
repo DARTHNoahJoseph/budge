@@ -38,6 +38,11 @@ export const WHOLE_KEY = 'sync.whole';
  * yet. Written before each is made, cleared in the write that queues them: an app killed in between finishes next time.
  */
 export const WHOLE_TODO_KEY = 'sync.whole.todo';
+/**
+ * '1': whole-Budge sync was turned off elsewhere and this phone still owes the server one sweep (disable_whole), for
+ * anything it made in a race with that. Retried while no unsorted Space of yours is back; cleared on success or turn-on.
+ */
+export const WHOLE_SWEEP_KEY = 'sync.whole.sweep';
 
 export function wholeOn(kv: Record<string, string>): boolean {
   return kv[WHOLE_KEY] === 'on';
@@ -281,6 +286,7 @@ export function createSync(
       // Changes to ideas whose Space was deleted on another phone of yours (whole-Budge sync): sent where they live now.
       const strays = new Map<string, { table: SyncTable; id: string }>();
       for (const p of fold(batch).values()) {
+        if (!whole && p.table === 'placements') continue; // only while whole-Budge sync is on
         if (!spaces[p.spaceId]) {
           // No longer synced: nothing to send there.
           if (whole && p.kind !== 'tombstone' && CONTENT.includes(p.table)) strays.set(`${p.table}\u0001${p.id}`, { table: p.table as SyncTable, id: p.id });
@@ -349,7 +355,13 @@ export function createSync(
     const homes = readHomes(store.getState().kv);
     // Your own Spaces deleted on this phone whose server copy is still to go (deleteGone): left out of the pull, or it
     // would bring them back; they stay linked until their server copy is deleted.
-    const going = whole ? Object.entries(was.spaces).filter(([id, e]) => e.personal && id !== UNSORTED && !store.getState().spaces[id]) : [];
+    // (Not one shared meanwhile from another phone of yours: its row says so, and then it stays, for the others.)
+    const stillPersonal = (server: string) => !pulled.spaces.some((sp) => String(sp.id) === server && !sp.personal);
+    const going = whole
+      ? Object.entries(was.spaces).filter(([id, e]) => e.personal && id !== UNSORTED && !store.getState().spaces[id] && stillPersonal(e.server))
+      : [];
+    // Whether an unsorted Space of yours is on the server (said before anything is left out).
+    const mineUnsorted = pulled.spaces.some((sp) => !!sp.unsorted && sp.owner_id === me);
     if (going.length) {
       const gone = new Set(going.map(([, e]) => e.server));
       const keep = (row: Row) => !gone.has(String(row.space_id));
@@ -364,16 +376,32 @@ export function createSync(
         ...(pulled.placements ? { placements: pulled.placements.filter(keep) } : {}),
       };
     }
-    const r = incoming(pulled, view, was, me, waiting, (positions.length ? Math.max(...positions) : 0) + 1, leaving, whole);
+    // Where this phone knows each idea lives on the server (lines are taken only from there).
+    const known = new Map<string, string>();
+    for (const [f, sp] of homes) if (was.spaces[sp]) known.set(f, was.spaces[sp].server);
+    const r = incoming(pulled, view, was, me, waiting, (positions.length ? Math.max(...positions) : 0) + 1, leaving, whole, known);
     if (!r.wholeOff) for (const [id, e] of going) r.state.spaces[id] = e;
     const after = sharedMap(r.state, whole && !r.wholeOff);
     // Folders the pull brings live where the server has them; ones it takes away live nowhere.
     const nextHomes = new Map(homes);
+    // With whole-Budge sync on, the folder rows say where ideas live (unsorted ones have no link, and a placement's link
+    // isn't a home); a link taken away still means it lives there no more.
+    const byRows = whole && !r.wholeOff;
+    if (byRows) {
+      const toPhone = new Map(Object.entries(r.state.spaces).map(([id, e]) => [e.server, id]));
+      for (const row of pulled.folders) {
+        const sp = toPhone.get(String(row.space_id));
+        if (sp === undefined) continue;
+        const f = String(row.id);
+        if (row.deleted_at === null || row.deleted_at === undefined) nextHomes.set(f, sp);
+        else if (nextHomes.get(f) === sp) nextHomes.delete(f);
+      }
+    }
     for (const c of r.changes) {
       if (c.table !== 'folder_spaces') continue;
       const [f, sp] = c.key.split('\u0000');
-      if (c.row) nextHomes.set(f, sp);
-      else if (nextHomes.get(f) === sp) nextHomes.delete(f);
+      if (c.row && !byRows) nextHomes.set(f, sp);
+      else if (!c.row && nextHomes.get(f) === sp) nextHomes.delete(f);
     }
     // Writes this pull calls for, saved with it: folders whose home moved because the shared Spaces changed (those
     // this pull itself brings or takes are its own), and rows deleted there that this phone still had edits for.
@@ -392,11 +420,23 @@ export function createSync(
     const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was));
     pushes.push(...revived(view, r.revive, after, nextHomes, personalOf(r.state)));
     const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(nextHomes, pushes)) };
-    // Turned off on another phone of yours: off here too, keeping everything (incoming.ts).
-    if (r.wholeOff) Object.assign(kv, { [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]' });
+    // Turned off on another phone of yours: off here too, keeping everything (incoming.ts). If your unsorted Space is
+    // gone (not replaced by a new one), sweep once for anything this phone made in a race with that turn-off.
+    if (r.wholeOff) Object.assign(kv, { [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]', ...(mineUnsorted ? {} : { [WHOLE_SWEEP_KEY]: '1' }) });
     if (store.applyRemote(r.changes, kv, gen, pushes)) {
       for (const id of leaving) if (!r.state.spaces[id]) leaving.delete(id);
       tell(r.state);
+    }
+    if (store.getState().kv[WHOLE_SWEEP_KEY] === '1' && !on()) {
+      // Never once an unsorted Space of yours is back (another phone turned it on again).
+      if (!mineUnsorted) {
+        try {
+          await remote.disableWhole();
+        } catch {
+          return; // next sync, while it's still gone
+        }
+      }
+      if (!on()) store.queuePushes([], { [WHOLE_SWEEP_KEY]: '' });
     }
   }
 
@@ -458,10 +498,19 @@ export function createSync(
     const folders = Object.keys(store.getState().folders).filter((f) => view.spacesOf(f).every((sp) => now.spaces[sp]));
     // Turning on (unsorted made): every Space already syncing gets its placements too — the shared ones included.
     const placed = ready.includes(UNSORTED) ? Object.keys(now.spaces) : ready;
-    const pushes = [
-      ...rehome(view, folders, sharedMap(was), sharedMap(now), homes, personalOf(now), personalOf(was)),
-      ...placementsFor(view, placed.filter((id) => id !== UNSORTED)),
-    ];
+    const pushes = rehome(view, folders, sharedMap(was), sharedMap(now), homes, personalOf(now), personalOf(was));
+    // An idea never sent (no home on record) goes up whole where it lives now, even if its home "didn't move" (one in
+    // two Spaces, the first made on an earlier sync).
+    const sent = homesAfter(homes, pushes);
+    for (const f of folders) {
+      if (sent.has(f)) continue;
+      const home = homeSpace(view.spacesOf(f), sharedMap(now), undefined, personalOf(now));
+      const folder = view.get('folders', f);
+      if (home === null || !folder) continue;
+      pushes.push({ kind: 'whole', table: 'folders', id: f, spaceId: home, row: serverRow('folders', folder) });
+      for (const ch of view.childrenOf(f)) pushes.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
+    }
+    pushes.push(...placementsFor(view, placed.filter((id) => id !== UNSORTED)));
     if (!store.queuePushes(pushes, { [WHOLE_TODO_KEY]: JSON.stringify(rest), ...homesKv(homesAfter(homes, pushes)) })) throw new Error('Couldn’t save');
   }
 
@@ -539,24 +588,29 @@ export function createSync(
 
   async function share(spaceId: string): Promise<string> {
     if (!store.getState().spaces[spaceId]) throw new Error('No such Space');
+    // Linked to a server Space this phone syncs (a personal one left over while off doesn't count).
+    const linked = () => {
+      const e = state().spaces[spaceId];
+      return !!e && (on() || !e.personal);
+    };
     if (on() && !state().spaces[spaceId]) {
       // Whole-Budge sync makes it on the server as one of your own first — then it's shared, never a second copy.
       await sync.now();
       if (!state().spaces[spaceId]) throw new Error('Couldn’t reach the server');
     }
     const own = state().spaces[spaceId];
-    if (own?.personal) {
+    if (own?.personal && on()) {
       // Already on the server as yours alone: it's shared in place, and ideas that live in another of your own Spaces
       // move to this one (a Space others see comes first).
       await remote.updateSpace(own.server, { personal: false });
       reflag(spaceId, false);
       await sync.now();
     }
-    if (!state().spaces[spaceId]) {
+    if (!linked()) {
       // If an earlier try made the Space on the server but its answer was lost, the next pull finds it by its tag
       // (incoming.ts) — so look before making another.
       if (state().sharing?.space === spaceId) await sync.now();
-      if (!state().spaces[spaceId]) {
+      if (!linked()) {
         const ref = newRef();
         store.applyRemote([], { [SYNC_KEY]: JSON.stringify({ ...state(), sharing: { space: spaceId, ref } }) });
         const sp = store.getState().spaces[spaceId];
@@ -637,7 +691,7 @@ export function createSync(
         opts.backup?.(); // a copy of everything here, before anything changes
         // On, and the next pull starts over: personal Spaces and their rows skipped while it was off arrive.
         const s = state();
-        if (!store.queuePushes([], { [WHOLE_KEY]: 'on', [WHOLE_TODO_KEY]: '[]', [SYNC_KEY]: JSON.stringify({ ...s, cursor: '0' }) })) throw new Error('Couldn’t save');
+        if (!store.queuePushes([], { [WHOLE_KEY]: 'on', [WHOLE_TODO_KEY]: '[]', [WHOLE_SWEEP_KEY]: '', [SYNC_KEY]: JSON.stringify({ ...s, cursor: '0' }) })) throw new Error('Couldn’t save');
         tell(s);
       }
       await sync.now();
