@@ -416,6 +416,8 @@ export function createSync(
     const touched = new Set(
       r.changes.filter((c) => c.table === 'folders' || (c.table === 'folder_spaces' && (!whole || adds(c)))).map((c) => c.key.split('\u0000')[0]),
     );
+    // Ideas whose row left a Space here (its Space gone too, R27): leftBehind sends them to your own copy, not rehome.
+    if (byRows) for (const d of r.departed) touched.add(d.folder);
     // (A Space's personal flag can change with the same server id: rehome compares the flags before and after.)
     const folders = allFolders(view, was, r.state).filter((f) => !touched.has(f));
     const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was));
@@ -444,8 +446,8 @@ export function createSync(
 
   /**
    * Whole-Budge sync: ideas whose row this pull took out of a Space (moved where this phone can't see, or taken out, by
-   * someone else) but which stay on this phone in other Spaces — as incoming applied it (`departed`), never one revived
-   * or skipped for work waiting here. Each goes whole to your own copy: one of your personal Spaces it's in, else
+   * someone else; or the Space it lived in deleted, or left) but which stay on this phone in other Spaces — as incoming
+   * applied it (`departed`), never one revived or skipped for work waiting here. Each goes whole to your own copy: one of your personal Spaces it's in, else
    * unsorted — never a Space you share with others (only your own doing puts an idea there). Your own placement in the
    * Space it left is taken back, or a fresh phone would put it there again.
    */

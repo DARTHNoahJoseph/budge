@@ -349,3 +349,39 @@ test('R25: an idea moved between two Spaces this phone syncs: a line deleted in 
   const stale = pulled({ spaces: [sSpace('A'), sSpace('B')], folders: [sFolder('g', 'A', { deleted_at: 'now' }), sFolder('g', 'B')], blocks: [sBlock('gone', 'g', 'A', { body: 'old' })] });
   assert.deepEqual(lines(incoming(stale, ph, state, ME, new Map(), 0)), []);
 });
+
+test('R26: an idea tombstoned in its home whose other links this pull also takes goes (not a departure); one kept in another Space stays', () => {
+  const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, w: { server: 'W', owner: true, personal: true }, h: { server: 'H', owner: true, personal: true }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
+  const ph = phone(
+    { spaces: [{ id: 'a' }, { id: 'w' }, { id: 'h' }], folders: [{ id: 'both' }, { id: 'held' }, { id: 'kept' }], blocks: [{ id: 'b1', folder_id: 'both', body: 'x' }] },
+    { both: ['w', 'h'], held: ['a'], kept: ['a', 'h'] },
+  );
+  const spaces = [sSpace('A'), { ...sSpace('W', ME), personal: 1 }, { ...sSpace('H', ME), personal: 1 }, { ...sSpace('U', ME), unsorted: 1, personal: 1 }];
+  const tomb = { deleted_at: 'now' };
+  const pull = pulled({
+    spaces,
+    // My delete on my other phone: the idea's row in its home, and my placements in its other Spaces, in one push.
+    folders: [sFolder('both', 'W', tomb), sFolder('held', 'U', tomb), sFolder('kept', 'A', tomb)],
+    placements: [{ space_id: 'H', folder_id: 'both', deleted_at: 'now' }, { space_id: 'A', folder_id: 'held', deleted_at: 'now' }],
+  });
+  const r = incoming(pull, ph, state, ME, new Map(), 0, new Set(), true);
+  const out = keys(r.changes).sort();
+  for (const k of ['-folders:both', '-blocks:b1', '-folders:held']) assert.ok(out.includes(k), `${k} in ${out.join()}`);
+  assert.ok(!out.includes('-folders:kept'), 'someone else’s delete leaves the Space I added it to');
+  assert.deepEqual(r.departed, [{ folder: 'kept', space: 'a' }]);
+  // Off: as before (placements aren't read, and an idea still linked elsewhere before the pull stays).
+  const offState: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, b: { server: 'B', owner: false } } };
+  const offPhone = phone({ spaces: [{ id: 'a' }, { id: 'b' }], folders: [{ id: 'kept' }] }, { kept: ['a', 'b'] });
+  const offPull = pulled({ spaces: [sSpace('A'), sSpace('B')], folders: [sFolder('kept', 'A', tomb), sFolder('kept', 'B', tomb)] });
+  assert.ok(!keys(incoming(offPull, offPhone, offState, ME, new Map(), 0).changes).includes('-folders:kept'));
+});
+
+test('R27: a Space gone that was an idea’s home is a departure; one it was only shown in is not', () => {
+  const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, s3: { server: 'S3', owner: true }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
+  const ph = phone({ spaces: [{ id: 'a' }, { id: 's3' }], folders: [{ id: 'theirs' }, { id: 'mine' }, { id: 'only' }] }, { theirs: ['a', 's3'], mine: ['a', 's3'], only: ['a'] });
+  const pull = pulled({ spaces: [sSpace('S3', ME), { ...sSpace('U', ME), unsorted: 1, personal: 1 }] });
+  const r = incoming(pull, ph, state, ME, new Map(), 0, new Set(), true, new Map([['theirs', 'A'], ['mine', 'S3'], ['only', 'A']]));
+  assert.deepEqual(r.departed, [{ folder: 'theirs', space: 'a' }]);
+  const out = keys(r.changes).sort();
+  assert.ok(out.includes('-folders:only') && !out.includes('-folders:theirs') && !out.includes('-folders:mine'), out.join());
+});

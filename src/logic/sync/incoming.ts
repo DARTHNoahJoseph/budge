@@ -17,6 +17,10 @@
  * with unsorted gone too, it was turned off elsewhere (`wholeOff`): everything stays and the entries go. So it was if
  * unsorted comes back with another id (turned off and on again elsewhere).
  *
+ * An idea taken out of a Space (its tombstone, or the Space gone) goes from the phone unless it's still in another of
+ * its Spaces here: with whole-Budge sync on, as its links stand after this pull — a delete on another phone of yours
+ * tombstones its placements in the same push, so it goes; someone else's delete leaves the Spaces you added it to.
+ *
  * A line, schedule or point is taken only from its idea's home on the server (the idea's live row in the same pull,
  * else `knownHomes`): a move leaves the old home's copies behind, and they must never win. Its tombstone, never from a
  * Space the idea itself leaves in the same pull (then the idea decides), nor, with the home unknown, from a Space the
@@ -119,8 +123,9 @@ export function incoming(
   wholeOff: boolean;
   /**
    * Ideas whose row this pull really took out of a Space here (a tombstone applied, not one skipped for work still
-   * waiting, nor revived) that stay on this phone in other Spaces, and didn't arrive in another Space this phone syncs:
-   * left behind (moved somewhere this phone can't see, or taken out). The phone Space each left.
+   * waiting, nor revived; or the Space it lived in gone from the pull) that stay on this phone in other Spaces, and
+   * didn't arrive in another Space this phone syncs: left behind (moved somewhere this phone can't see, taken out, or
+   * its Space deleted or left). The phone Space each left.
    */
   departed: { folder: string; space: string }[];
 } {
@@ -181,14 +186,12 @@ export function incoming(
     pull.folders.filter((r) => (r.deleted_at === null || r.deleted_at === undefined) && toPhone.has(String(r.space_id))).map((r) => String(r.id)),
   );
 
-  // Folders and their lines leave together.
-  const dropFolder = (folderId: string, spaceId: string) => {
+  // An idea taken out of a Space here: its link goes now; whether the idea goes too is decided once every link this
+  // pull makes or takes is known (below). `home`: its row lived there (its tombstone, or its home Space gone).
+  const dropped: { folder: string; space: string; home: boolean }[] = [];
+  const dropFolder = (folderId: string, spaceId: string, home = true) => {
     if (spaceId !== UNSORTED) set('folder_spaces', link(folderId, spaceId), null);
-    if (arriving.has(folderId)) return; // it lives on, in the Space it moved to
-    if (phone.spacesOf(folderId).some((s) => s !== spaceId)) return; // still in one of this phone's other Spaces
-    removed.add(folderId);
-    set('folders', folderId, null);
-    for (const ch of phone.childrenOf(folderId)) set(ch.table, String(ch.row.id), null);
+    if (!arriving.has(folderId)) dropped.push({ folder: folderId, space: spaceId, home }); // else it lives on, moved
   };
 
   // Spaces gone from the pull: left, removed, or no longer shared.
@@ -205,12 +208,11 @@ export function incoming(
     let kept = false;
     for (const f of phone.foldersIn(id)) {
       if (!leaving.has(id) && hasWaiting(f)) kept = true; // unsent work stays, in the Space (private now)
-      else dropFolder(f, id);
+      else dropFolder(f, id, knownHomes.get(f) === s.server);
     }
     if (!kept) set('spaces', id, null);
   }
 
-  const left: { folder: string; space: string }[] = []; // folder tombstones applied (see `departed`)
   const live = new Set<string>(); // folders that exist after this pull
   const homes = new Set<string>(); // links this pull's folder rows made
   const dead = (r: Row) => r.deleted_at !== null && r.deleted_at !== undefined;
@@ -223,10 +225,7 @@ export function incoming(
       if (!phone.get('folders', id)) continue;
       // Deleted there while this phone has edits for it still to send: it stays, and comes back for everyone.
       if (hasWaiting(id)) revive.push({ table: 'folders', id });
-      else {
-        dropFolder(id, space);
-        left.push({ folder: id, space });
-      }
+      else dropFolder(id, space);
       continue;
     }
     const have = phone.get('folders', id);
@@ -236,6 +235,42 @@ export function incoming(
       homes.add(link(id, space));
     }
     live.add(id);
+  }
+
+  // Placements: the other Spaces an idea is in. Tombstones first, so a live one for the same link wins.
+  const placed = on ? (pull.placements ?? []) : [];
+  for (const pl of placed.filter(dead)) {
+    const space = toPhone.get(String(pl.space_id));
+    const f = String(pl.folder_id);
+    if (space === undefined || space === UNSORTED || homes.has(link(f, space))) continue;
+    set('folder_spaces', link(f, space), null);
+  }
+  // Your own placement in a Space the idea's row just left: stale (the engine takes it back), not a way back in.
+  const gone = new Set(dropped.map((d) => link(d.folder, d.space)));
+  for (const pl of placed.filter((x) => !dead(x))) {
+    const space = toPhone.get(String(pl.space_id));
+    const f = String(pl.folder_id);
+    if (space === undefined || space === UNSORTED || !(live.has(f) || !!phone.get('folders', f)) || gone.has(link(f, space))) continue;
+    set('folder_spaces', link(f, space), { folder_id: f, space_id: space });
+  }
+
+  // Each idea taken out of a Space goes from the phone, lines and all, unless it's still in one of its Spaces here — with
+  // it on, by its links after this pull (R26: your own delete takes its placements with it, in the same push, so an idea
+  // in two of your Spaces goes; someone else's delete leaves the Spaces you added it to); off, by its links before.
+  const linked = new Map<string, Set<string>>(); // folder → its Spaces after this pull (those of a dropped idea)
+  for (const d of dropped) linked.set(d.folder, new Set(phone.spacesOf(d.folder)));
+  for (const c of changes.values()) {
+    if (c.table !== 'folder_spaces') continue;
+    const [f, sp] = c.key.split('\u0000');
+    if (c.row) linked.get(f)?.add(sp);
+    else linked.get(f)?.delete(sp);
+  }
+  for (const d of dropped) {
+    if (removed.has(d.folder)) continue;
+    if (on ? linked.get(d.folder)!.size > 0 : phone.spacesOf(d.folder).some((s) => s !== d.space)) continue;
+    removed.add(d.folder);
+    set('folders', d.folder, null);
+    for (const ch of phone.childrenOf(d.folder)) set(ch.table, String(ch.row.id), null);
   }
 
   // Where each idea lives on the server: its live row in this pull, else where this phone knows it lives. A line (or
@@ -282,24 +317,8 @@ export function incoming(
     }
   }
 
-  // Placements: the other Spaces an idea is in. Tombstones first, so a live one for the same link wins.
-  const placed = on ? (pull.placements ?? []) : [];
-  const here = (f: string) => !removed.has(f) && (live.has(f) || !!phone.get('folders', f));
-  for (const pl of placed.filter(dead)) {
-    const space = toPhone.get(String(pl.space_id));
-    const f = String(pl.folder_id);
-    if (space === undefined || space === UNSORTED || homes.has(link(f, space))) continue;
-    set('folder_spaces', link(f, space), null);
-  }
-  const departed = left.filter((d) => !removed.has(d.folder) && !arriving.has(d.folder));
-  const gone = new Set(departed.map((d) => link(d.folder, d.space)));
-  for (const pl of placed.filter((x) => !dead(x))) {
-    const space = toPhone.get(String(pl.space_id));
-    const f = String(pl.folder_id);
-    // Your own placement in a Space the idea's row just left: stale (the engine takes it back), not a way back in.
-    if (space === undefined || space === UNSORTED || !here(f) || gone.has(link(f, space))) continue;
-    set('folder_spaces', link(f, space), { folder_id: f, space_id: space });
-  }
+  // Left behind: the idea's row left a Space here (its tombstone applied, or its home Space gone), and it stays.
+  const departed = dropped.filter((d) => d.home && !removed.has(d.folder)).map(({ folder, space }) => ({ folder, space }));
 
   const wholeOff = replaced || (!!had && !next.spaces[UNSORTED]);
   if (wholeOff) for (const [id, e] of Object.entries(next.spaces)) if (e.personal) delete next.spaces[id];

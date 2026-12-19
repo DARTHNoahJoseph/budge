@@ -1683,3 +1683,153 @@ test('R23/R24: an idea revived by my unsent edit goes back where it lived — ne
     assert.equal(pat.store.getState().folders[x.id], undefined, 'not Pat’s');
   }
 });
+
+// ── Fix round 4 (R26, R27) ───────────────────────────────────────────────────────────────────────────────────────
+
+test('R26: my own delete of an idea in two of my Spaces (or held in my own copy and shown in a shared one) stays a delete on my other phone', async () => {
+  // In Work (its home) and Home (a placement).
+  {
+    const srv = new FakeServer();
+    const w = wholeSetup(srv);
+    await w.a.sync.enableWhole();
+    await w.a.sync.now();
+    const b = phone(srv, 'u-a');
+    await b.sync.enableWhole();
+    assert.ok(b.store.getState().folders[w.both.id]);
+    w.a.store.deleteFolder(w.both.id);
+    await w.a.sync.now();
+    await b.sync.now();
+    await b.sync.now();
+    await w.a.sync.now();
+    assert.equal(b.store.getState().folders[w.both.id], undefined, 'two Spaces: gone from B');
+    assert.equal(w.a.store.getState().folders[w.both.id], undefined, 'two Spaces: not back on A');
+    assert.deepEqual(live(srv, w.both.id), [], 'two Spaces: live nowhere');
+    assert.deepEqual(livePlacements(srv, w.both.id), []);
+    const c = phone(srv, 'u-a');
+    await c.sync.enableWhole();
+    assert.equal(c.store.getState().folders[w.both.id], undefined, 'two Spaces: a fresh phone doesn’t have it');
+  }
+  // Held in Ed's unsorted after Olive deleted it, shown in his S3 (shared with Pat); Ed deletes it on one phone.
+  {
+    const srv = new FakeServer();
+    const olive = phone(srv, 'u-olive');
+    const ed = phone(srv, 'u-ed');
+    const pat = phone(srv, 'u-pat');
+    const s1 = olive.store.createSpace('S1', '#111111')!;
+    const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'olive line' }], spaceIds: [s1.id] }, 'Made')!;
+    await ed.sync.join(await olive.sync.share(s1.id), 'Ed');
+    const s3 = ed.store.createSpace('S3', '#333333')!;
+    await pat.sync.join(await ed.sync.share(s3.id), 'Pat');
+    ed.store.addToSpace([x.id], s3.id);
+    await ed.sync.enableWhole();
+    await ed.sync.now();
+    olive.store.deleteFolder(x.id);
+    await olive.sync.now();
+    await ed.sync.now();
+    await ed.sync.now();
+    assert.deepEqual(live(srv, x.id), [serverOf(ed.store, UNSORTED)!], 'held in Ed’s unsorted');
+    const pad = phone(srv, 'u-ed');
+    await pad.sync.enableWhole();
+    assert.ok(pad.store.getState().folders[x.id]);
+    ed.store.deleteFolder(x.id);
+    await ed.sync.now();
+    await ed.sync.now();
+    await pad.sync.now();
+    await pad.sync.now();
+    await ed.sync.now();
+    await pat.sync.now();
+    assert.equal(pad.store.getState().folders[x.id], undefined, 'held: gone from the other phone');
+    assert.equal(ed.store.getState().folders[x.id], undefined, 'held: not back');
+    assert.equal(pat.store.getState().folders[x.id], undefined, 'held: never Pat’s');
+    assert.deepEqual(live(srv, x.id), [], 'held: live nowhere');
+    assert.deepEqual(livePlacements(srv, x.id), []);
+  }
+});
+
+test('R26: Olive deletes her idea in a shared Space and her own Work — her other phone doesn’t bring it back', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const s = olive.store.createSpace('S', '#111111')!;
+  const work = olive.store.createSpace('Work', '#222222')!;
+  const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'l' }], spaceIds: [s.id, work.id] }, 'Made')!;
+  await ed.sync.join(await olive.sync.share(s.id), 'Ed');
+  await olive.sync.enableWhole();
+  await olive.sync.now();
+  const ob = phone(srv, 'u-olive');
+  await ob.sync.enableWhole();
+  assert.ok(ob.store.getState().folders[x.id]);
+  olive.store.deleteFolder(x.id);
+  await olive.sync.now();
+  await ob.sync.now();
+  await ob.sync.now();
+  await olive.sync.now();
+  await ed.sync.now();
+  assert.equal(ob.store.getState().folders[x.id], undefined, 'gone from her other phone');
+  assert.equal(olive.store.getState().folders[x.id], undefined, 'not back on hers');
+  assert.equal(ed.store.getState().folders[x.id], undefined, 'gone for Ed');
+  assert.deepEqual(live(srv, x.id), []);
+  assert.deepEqual(livePlacements(srv, x.id), []);
+});
+
+test('R27: Olive deletes S1 (or removes Ed) — the idea Ed kept in his S3 shared with Pat goes to his own copy, never to Pat', async () => {
+  for (const how of ['deleted', 'removed'] as const) for (const withMine of [false, true]) {
+    const tag = `${how}, ${withMine ? 'also in Mine' : 'only in S3'}`;
+    const srv = new FakeServer();
+    const olive = phone(srv, 'u-olive');
+    const ed = phone(srv, 'u-ed');
+    const pat = phone(srv, 'u-pat');
+    const s1 = olive.store.createSpace('S1', '#111111')!;
+    const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'olive line' }], spaceIds: [s1.id] }, 'Made')!;
+    const edS1 = await ed.sync.join(await olive.sync.share(s1.id), 'Ed');
+    const s3 = ed.store.createSpace('S3', '#333333')!;
+    await pat.sync.join(await ed.sync.share(s3.id), 'Pat');
+    ed.store.addToSpace([x.id], s3.id);
+    const mine = withMine ? ed.store.createSpace('Mine', '#444444')! : null;
+    if (mine) ed.store.addToSpace([x.id], mine.id);
+    await ed.sync.enableWhole();
+    await ed.sync.now();
+    await ed.sync.now();
+    await pat.sync.now();
+    const s1srv = serverOf(ed.store, edS1)!;
+    if (how === 'deleted') srv.drop(s1srv);
+    else srv.unmember(s1srv, 'u-ed');
+    for (let i = 0; i < 3; i++) await ed.sync.now();
+    await pat.sync.now();
+    assert.equal(pat.store.getState().folders[x.id], undefined, `${tag}: Pat doesn’t get it`);
+    assert.deepEqual([...ed.store.getState().folderSpaces[x.id]].sort(), [s3.id, ...(mine ? [mine.id] : [])].sort(), `${tag}: Ed keeps it where it was`);
+    const own = mine ? serverOf(ed.store, mine.id)! : serverOf(ed.store, UNSORTED)!;
+    assert.deepEqual(live(srv, x.id).sort(), [...(how === 'removed' ? [s1srv] : []), own].sort(), `${tag}: in Ed’s own copy (and Olive’s, still hers)`);
+    const pad = phone(srv, 'u-ed');
+    await pad.sync.enableWhole();
+    assert.deepEqual(Object.values(pad.store.getState().blocks).filter((b) => b.folderId === x.id).map((b) => b.body), ['olive line'], `${tag}: a fresh phone has it, with its line`);
+  }
+});
+
+test('R27: an idea of mine that lives in my S3 and is also shown in Olive’s S1 stays where it lives when S1 goes', async () => {
+  for (const how of ['deleted', 'removed'] as const) {
+    const srv = new FakeServer();
+    const olive = phone(srv, 'u-olive');
+    const ed = phone(srv, 'u-ed');
+    const pat = phone(srv, 'u-pat');
+    const s1 = olive.store.createSpace('S1', '#111111')!;
+    const edS1 = await ed.sync.join(await olive.sync.share(s1.id), 'Ed');
+    const s3 = ed.store.createSpace('S3', '#333333')!;
+    await pat.sync.join(await ed.sync.share(s3.id), 'Pat');
+    const x = ed.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'ed line' }], spaceIds: [s3.id] }, 'Made')!;
+    await ed.sync.enableWhole();
+    await ed.sync.now();
+    ed.store.addToSpace([x.id], edS1);
+    await ed.sync.now();
+    await pat.sync.now();
+    assert.deepEqual(live(srv, x.id), [serverOf(ed.store, s3.id)!], how);
+    const s1srv = serverOf(ed.store, edS1)!;
+    if (how === 'deleted') srv.drop(s1srv);
+    else srv.unmember(s1srv, 'u-ed');
+    for (let i = 0; i < 3; i++) await ed.sync.now();
+    await pat.sync.now();
+    assert.deepEqual(live(srv, x.id), [serverOf(ed.store, s3.id)!], `${how}: one copy, still in S3`);
+    assert.deepEqual(ed.store.getState().folderSpaces[x.id], [s3.id], how);
+    assert.ok(pat.store.getState().folders[x.id], `${how}: Pat still has it`);
+  }
+});
