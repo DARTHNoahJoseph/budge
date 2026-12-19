@@ -7,7 +7,8 @@
     "start": "expo start --port 8082",
     "typecheck": "tsc --noEmit",
     "test:server": "sh supabase/tests/run.sh",
-    "test": "rm -rf .test-build && tsc -p tsconfig.test.json && node --test \".test-build/**/*.test.js\""
+    "test": "rm -rf .test-build && tsc -p tsconfig.test.json && node --test \".test-build/**/*.test.js\"",
+    "orb:glance": "swift scripts/render-orb-glance.swift node_modules/@expo-google-fonts/rubik/900Black/Rubik_900Black.ttf assets/glance && node scripts/orb-glance-module.mjs"
   },
   "dependencies": {
     "@expo-google-fonts/fraunces": "^0.4.1",

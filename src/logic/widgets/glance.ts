@@ -34,11 +34,33 @@ export type LiveActivityPlan = { id: string; title: string; startMinute: number;
 
 const LEAVE_WINDOW_MIN = 60;
 
-export function liveActivityFor(blocks: Block[], nowMin: number): LiveActivityPlan | null {
-  const ahead = pendingFrom(blocks, nowMin);
+/** `hidden`: points the person removed today (Hide, or swiped away): they stay gone; the next point still shows. */
+export function liveActivityFor(blocks: Block[], nowMin: number, hidden: string[] = []): LiveActivityPlan | null {
+  const ahead = pendingFrom(blocks, nowMin).filter((b) => !hidden.includes(b.id));
   const on = ahead.find((b) => b.startMinute <= nowMin);
   if (on) return { id: on.id, title: on.title, startMinute: on.startMinute, endMinute: on.endMinute, phase: 'now', leaveBy: null };
   const soon = ahead.find((b) => b.leaveBy && b.startMinute - nowMin <= LEAVE_WINDOW_MIN);
   if (soon) return { id: soon.id, title: soon.title, startMinute: soon.startMinute, endMinute: soon.endMinute, phase: 'leave', leaveBy: soon.leaveBy };
   return null;
+}
+
+/** The points hidden today, from the kv note (`{day, ids}`); another day's note, or a bad one, hides nothing. */
+export function hiddenToday(raw: string | undefined, day: string): string[] {
+  try {
+    const v = JSON.parse(raw ?? '') as { day?: unknown; ids?: unknown };
+    return v.day === day && Array.isArray(v.ids) ? v.ids.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The kv note with one more point hidden today. */
+export function hideLive(raw: string | undefined, day: string, id: string): string {
+  const ids = hiddenToday(raw, day);
+  return JSON.stringify({ day, ids: ids.includes(id) ? ids : [...ids, id] });
+}
+
+/** Budge started one for this point and iOS has none running: the person removed it, so don't bring it back. */
+export function removedByPerson(started: string | undefined, planId: string, running: number): boolean {
+  return started === planId && running === 0;
 }

@@ -31,6 +31,28 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-12-19
+
+- **The Live Activity is just the orb now** (founder: it "takes up the whole top area and can't be removed"). On the
+  Dynamic Island, at rest: the still orb alone beside the camera (it used to stretch across the top with the time).
+  **Hold it** and the island opens downward with the point, its countdown and **Hide**. Hide puts it away for that
+  point; the next point still gets one. **Swiped away** on the Lock Screen, it now stays away for that point (Budge used
+  to bring it back within a minute). The Lock Screen card is one slim row (orb, name, time left, Hide). The "Next"
+  widget shows the orb too. Tapping still opens Budge (iOS decides that). Settings → "Live Activity for what's on"
+  still turns it off altogether.
+  - The orb picture: `scripts/render-orb-glance.swift` draws it (Rubik Black B, round glow, the five dots caught
+    mid-orbit; light and dark) and `npm run orb:glance` packs it into `src/widgets/orbGlance.generated.ts`; the app
+    writes it to the app group folder (`src/widgets/orbGlance.ts`). Live Activities can't animate, so it's still.
+  - Remembered in kv `live.hidden` (today's hidden points) and `live.started` (how a swipe is noticed). Logic tested in
+    `src/logic/widgets/glance.test.ts`.
+  - Hide relies on iOS waking Budge in the background; if Budge was fully closed it may not act, and swiping it away
+    still works. iOS sets the Lock Screen card's width (edge to edge), so it got shorter, not narrower.
+  - What's new **0.12.17**. 726 tests, `tsc`, iOS export pass. expo-doctor: 20/21; six Expo packages have newer patch
+    releases (`npx expo install --check`), not from this change.
+  - **What to check on the phone** (with a point on now, or within an hour of its leave-by): only the orb beside the
+    camera; hold it → name, countdown and Hide below; Hide → gone, and it doesn't come back for that point; on the Lock
+    Screen, one slim row; swipe it away → it stays away; the next point gets its own.
+
 ## 2026-11-04
 
 - **Budge 2 is now Budge, version 2.0** (founder: "we can replace budge with budge 2 and budge 2 will just be the 2.0").
