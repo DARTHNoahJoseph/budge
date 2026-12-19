@@ -33,6 +33,8 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-12-19
 
+- **Plan: AI station part 1, whole-Budge sync** (spec approved by the founder):
+  `docs/superpowers/plans/2026-12-19-whole-budge-sync.md`. Six tasks; waiting on the founder's review and how to run it.
 - **Spec: Budge as the AI station (MCP)**, for the founder's review: `docs/superpowers/specs/2026-12-19-budge-ai-station-design.md`.
   AIs connect by link and sign-in, see your whole Budge, add freely while edits ask, claim, hand off and ping through
   inboxes; the Station page and the orb dot show what needs you. Five parts, whole-Budge sync first. Nothing built yet.
