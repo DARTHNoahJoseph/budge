@@ -2067,3 +2067,43 @@ test('whole off: an import is as before — no server call, nothing sent, still 
   await w.a.sync.now();
   assert.equal(srv.spaces.size, 0);
 });
+
+test('whole: an import that throws partway, while on — it’s turned back on, and the error passes on', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  const { a } = w;
+  await a.sync.enableWhole();
+  let off = 0;
+  await assert.rejects(
+    replaceEverything(a.store, a.sync, () => {
+      throw new Error('disk');
+    }, () => off++),
+    /disk/,
+  );
+  assert.equal(wholeOn(a.store.getState().kv), true, 'the switch stays as the person set it');
+  assert.equal(off, 0);
+  await a.sync.now();
+  assert.deepEqual(srv.own('u-a').filter((s) => !s.unsorted).map((s) => s.name).sort(), ['Home', 'Work'], 'the phone’s Budge is back up');
+  everyLiveOnce(srv);
+});
+
+test('whole: an import while on that can’t be turned back on afterwards — says so (it shows off), and the import stands', async () => {
+  const srv = new FakeServer();
+  const r = srv.remote('u-a');
+  let session = true;
+  r.me = () => (session ? 'u-a' : null);
+  const w = wholeSetup(srv, {}, r);
+  const { a } = w;
+  await a.sync.enableWhole();
+  const { file } = anotherBudge();
+  let off = 0;
+  const out = await replaceEverything(a.store, a.sync, () => {
+    session = false; // the session goes between the delete and turning back on
+    return a.store.importAll(file);
+  }, () => off++);
+  assert.deepEqual(out, { ok: true });
+  assert.equal(off, 1, 'told once');
+  assert.equal(wholeOn(a.store.getState().kv), false);
+  assert.deepEqual(titles(a.store), ['Idea', 'Seeds']);
+  assert.equal(srv.own('u-a').length, 0, 'no server copy left over from before');
+});

@@ -769,15 +769,17 @@ export async function deleteEverything(store: Store, sync: Sync): Promise<boolea
 /**
  * An import or restore that replaces everything here, with whole-Budge sync on: the server copy goes first (if that
  * fails it throws and `replace` never runs), then `replace`, then it's turned on again (a backup first, as always), so
- * the server holds the new Budge and nothing from before. Off, it's just `replace`, with no server call.
+ * the server holds the new Budge and nothing from before. Off, it's just `replace`, with no server call. If `replace`
+ * throws, it's still turned back on, and the error passes on. `stillOff`: it couldn't be turned back on (signed out, or
+ * it couldn't save) — the switch shows off, nothing here is affected, and the person should be told.
  */
-export async function replaceEverything<T>(store: Store, sync: Sync, replace: () => T): Promise<T> {
+export async function replaceEverything<T>(store: Store, sync: Sync, replace: () => T, stillOff?: () => void): Promise<T> {
   if (!wholeOn(store.getState().kv)) return replace();
   await sync.disableWhole();
   try {
     return replace();
   } finally {
-    // The switch stays as the person set it. If this can't save, it shows off, and nothing here is affected.
-    await sync.enableWhole().catch(() => {});
+    // The switch stays as the person set it.
+    await sync.enableWhole().catch(() => stillOff?.());
   }
 }

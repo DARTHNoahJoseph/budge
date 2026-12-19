@@ -47,7 +47,7 @@ import { RADIUS, SPACE } from '../src/design/space';
 import { S } from '../src/strings';
 import { canSignIn, signOut } from '../src/sync/remote';
 import { deleteEverything, replaceEverything, wholeOn } from '../src/sync/engine';
-import { turnOffWhole, turnOnWhole } from '../src/sync/flows';
+import { ensureSignedIn, turnOffWhole, turnOnWhole } from '../src/sync/flows';
 
 const CHOICES: ThemeChoice[] = ['system', 'light', 'dark', 'black'];
 const json = (raw: string | undefined) => {
@@ -227,19 +227,26 @@ export default function Settings() {
   }
 
   /**
-   * Replaces everything here. With a copy kept on Budge's server, that copy goes first (no server: nothing changes
-   * here, and it says so), then the new Budge goes up in its place. Off: just `replace`, as always.
+   * Replaces everything here. With a copy kept on Budge's server: signed in first (cancelled: nothing happens), then
+   * that copy goes (no server: nothing changes here, and it says so), then the new Budge goes up in its place. Off:
+   * just `replace`, as always.
    */
   async function replacing(replace: () => void) {
+    if (wholeOn(store.getState().kv) && !(await ensureSignedIn(store))) return;
     let reached = false;
     try {
-      await replaceEverything(store, sync, () => {
-        reached = true;
-        replace();
-      });
+      await replaceEverything(
+        store,
+        sync,
+        () => {
+          reached = true;
+          replace();
+        },
+        () => toast(S.whole.nowOff),
+      );
     } catch (e) {
       if (reached) throw e;
-      toast(S.offline);
+      toast(S.whole.unreachable);
     }
   }
 
@@ -321,13 +328,17 @@ export default function Settings() {
           text: S.settingsCopy.deleteEverything2,
           style: 'destructive',
           onPress: async () => {
-            // With a copy on Budge's server, that goes first; if it can't, nothing here is deleted.
+            // With a copy on Budge's server: signed in first (cancelled: nothing happens), then that copy goes; if it
+            // can't, nothing here is deleted.
+            const wasOn = wholeOn(store.getState().kv);
+            if (wasOn && !(await ensureSignedIn(store))) return;
             let ok: boolean;
             try {
               ok = await deleteEverything(store, sync);
             } catch {
-              return toast(S.offline);
+              return toast(S.whole.unreachable);
             }
+            if (!ok && wasOn) toast(S.whole.phoneNotDeleted);
             if (ok) {
               cancelAll().catch(() => {});
               // Shared Spaces end on this phone too (signed out, nothing comes back down); the others keep theirs.

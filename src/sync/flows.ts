@@ -12,7 +12,8 @@ import { S } from '../strings';
 
 const NAME_KEY = 'sync.name';
 
-async function ensureSignedIn(store: Store): Promise<boolean> {
+/** Signs in if needed (Sign in with Apple). False: not signed in (cancelled, failed, or not possible here — it says so). */
+export async function ensureSignedIn(store: Store): Promise<boolean> {
   if (await signedIn()) return true;
   if (!(await canSignIn())) {
     toast(S.shareNeedsBuild);
@@ -91,7 +92,7 @@ export function turnOnWhole(store: Store, sync: Sync): void {
         void (async () => {
           if (!(await ensureSignedIn(store))) return;
           await sync.enableWhole();
-        })().catch(() => toast(S.offline)),
+        })().catch(() => toast(S.whole.unreachable)),
     },
   ]);
 }
@@ -107,7 +108,7 @@ export function turnOffWhole(store: Store, sync: Sync): void {
         void (async () => {
           if (!(await ensureSignedIn(store))) return;
           await sync.disableWhole();
-        })().catch(() => toast(S.offline)),
+        })().catch(() => toast(S.whole.unreachable)),
     },
   ]);
 }
