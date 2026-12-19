@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changedFields, homeSpace, outgoing, serverRow, type View } from './outgoing';
+import { changedFields, homeSpace, outgoing, placementsFor, rehome, serverRow, UNSORTED, type View } from './outgoing';
 import type { Row, Table } from '../../data/rows';
 
 /** A tiny phone: rows by table, and folder → Spaces. */
@@ -91,4 +91,74 @@ test('a shared Space’s rename is sent as just the name; a private one’s stay
   const sp = (id: string, name: string): Row => ({ id, name, color: 'teal', position: 1, symbol: null });
   const out = outgoing([{ table: 'spaces', key: 'home' }, { table: 'spaces', key: 'work' }], view({ spaces: [sp('home', 'Home'), sp('work', 'Work')] }, {}), view({ spaces: [sp('home', 'Our home'), sp('work', 'Job')] }, {}), shared);
   assert.deepEqual(out, [{ kind: 'patch', table: 'spaces', id: 'home', spaceId: 'home', row: { name: 'Our home' } }]);
+});
+
+// --- whole-Budge sync: personal Spaces, the unsorted home, placements ---
+const on = new Map([['p', 'a1'], ['s', 'b9'], ['t', 'a0'], [UNSORTED, 'u1']]);
+const personal = new Set(['p']);
+const fs = (f: string, s: string) => ({ table: 'folder_spaces' as const, key: `${f}\u0000${s}` });
+
+test('homes: a shared Space beats a personal one; sticky personal gives way; sticky between shared holds', () => {
+  const m = new Map([['p', 'a1'], ['s', 'b9']]);
+  assert.equal(homeSpace(['p', 's'], m, null, new Set(['p'])), 's');
+  assert.equal(homeSpace(['p', 's'], m, 'p', new Set(['p'])), 's');
+  assert.equal(homeSpace(['p'], m, 'p', new Set(['p'])), 'p');
+  assert.equal(homeSpace(['s', 't'], new Map([['s', 'b9'], ['t', 'a1']]), 's', new Set()), 's');
+  assert.equal(homeSpace(['s', 'p'], m, 's', new Set(['p'])), 's');
+});
+
+test('homes: unsorted when in no Space and the feature is on; null otherwise', () => {
+  assert.equal(homeSpace([], new Map([[UNSORTED, 'u1']]), null, new Set([UNSORTED])), UNSORTED);
+  assert.equal(homeSpace([], new Map()), null);
+  assert.equal(homeSpace(['work'], new Map([[UNSORTED, 'u1']])), UNSORTED);
+});
+
+test('adding an idea in no Space to a personal Space: gone from unsorted, whole in it, one placement', () => {
+  const rows = { folders: [folder('f1')] };
+  const out = outgoing([fs('f1', 'p')], view(rows, {}), view(rows, { f1: ['p'] }), on, new Map(), personal);
+  assert.deepEqual(out, [
+    { kind: 'tombstone', table: 'folders', id: 'f1', spaceId: UNSORTED, row: null },
+    { kind: 'whole', table: 'folders', id: 'f1', spaceId: 'p', row: serverRow('folders', folder('f1')) },
+    { kind: 'whole', table: 'placements', id: 'f1', spaceId: 'p', row: { folder_id: 'f1' } },
+  ]);
+});
+
+test('removing it from the Space: a placement tombstone, and the folder moves back to unsorted', () => {
+  const rows = { folders: [folder('f1')] };
+  const out = outgoing([fs('f1', 'p')], view(rows, { f1: ['p'] }), view(rows, {}), on, new Map(), personal);
+  assert.deepEqual(out, [
+    { kind: 'tombstone', table: 'folders', id: 'f1', spaceId: 'p', row: null },
+    { kind: 'whole', table: 'folders', id: 'f1', spaceId: UNSORTED, row: serverRow('folders', folder('f1')) },
+    { kind: 'tombstone', table: 'placements', id: 'f1', spaceId: 'p', row: null },
+  ]);
+});
+
+test('adding to a shared Space: the personal home gives way, and a placement is written', () => {
+  const rows = { folders: [folder('f1')] };
+  const out = outgoing([fs('f1', 't')], view(rows, { f1: ['p'] }), view(rows, { f1: ['p', 't'] }), on, new Map([['f1', 'p']]), personal);
+  // a personal home gives way to the shared Space: moves there
+  assert.deepEqual(kinds(out), ['tombstone folders:f1@p', 'whole folders:f1@t', 'whole placements:f1@t']);
+});
+
+test('with this off (no unsorted), the same change is exactly today’s output and has no placements', () => {
+  const rows = { folders: [folder('f1')] };
+  const off = new Map([['p', 'a1']]);
+  const out = outgoing([fs('f1', 'p')], view(rows, {}), view(rows, { f1: ['p'] }), off);
+  assert.deepEqual(out, [{ kind: 'whole', table: 'folders', id: 'f1', spaceId: 'p', row: serverRow('folders', folder('f1')) }]);
+});
+
+test('placementsFor: one whole placement per link, for an idea in both Spaces', () => {
+  const v = { ...view({ folders: [folder('f1')] }, { f1: ['p', 'q'] }), foldersIn: (s: string) => (['p', 'q'].includes(s) ? ['f1'] : []) };
+  assert.deepEqual(placementsFor(v, ['p', 'q']), [
+    { kind: 'whole', table: 'placements', id: 'f1', spaceId: 'p', row: { folder_id: 'f1' } },
+    { kind: 'whole', table: 'placements', id: 'f1', spaceId: 'q', row: { folder_id: 'f1' } },
+  ]);
+});
+
+test('rehome passes personal through', () => {
+  const rows = { folders: [folder('f1')] };
+  const v = view(rows, { f1: ['p', 's'] });
+  const was = new Map([['p', 'a1']]);
+  const now = new Map([['p', 'a1'], ['s', 'b9']]);
+  assert.deepEqual(kinds(rehome(v, ['f1'], was, now, new Map([['f1', 'p']]), personal)), ['tombstone folders:f1@p', 'whole folders:f1@s']);
 });

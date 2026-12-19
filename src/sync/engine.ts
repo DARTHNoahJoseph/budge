@@ -190,6 +190,7 @@ export function createSync(store: Store, remote: Remote, onShared: (shared: Shar
       const byTable = new Map<SyncTable, Push[]>();
       for (const p of fold(batch).values()) {
         if (!spaces[p.spaceId]) continue; // no longer shared: nothing to send
+        if (p.table === 'placements') continue; // placements are sent by a later task
         byTable.set(p.table, [...(byTable.get(p.table) ?? []), p]);
       }
       for (const table of ORDER) {

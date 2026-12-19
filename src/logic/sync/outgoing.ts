@@ -12,9 +12,18 @@
  * whole row that could carry someone else's older values back over their newer ones. Pins and a Space's place in the
  * bar are personal: changing them sends nothing at all.
  *
+ * Whole-Budge sync (opt-in): the person's own Spaces sync too, as owner-only "personal" server Spaces, and ideas in no
+ * Space go to one hidden "unsorted" server Space (`UNSORTED`, a virtual id with no Space row on the phone). It's on
+ * when `shared` has `UNSORTED`; with it absent, nothing here differs from before. A folder's home prefers a Space
+ * that's really shared over a personal one (so others see it), then a personal one, then `UNSORTED`. Every Space an
+ * idea is in is also written as a *placement* (phone Space id, folder id), so the whole phone can be rebuilt.
+ *
  * Pure: it's given the rows before and after one action, and returns the writes for the server.
  */
 import type { Row, Table } from '../../data/rows';
+
+/** The phone's id for the hidden server Space that holds ideas in no Space. */
+export const UNSORTED = '~unsorted';
 
 export type SyncTable = 'spaces' | 'folders' | 'blocks' | 'schedules' | 'occurrences';
 export const SYNC_TABLES: readonly SyncTable[] = ['spaces', 'folders', 'blocks', 'schedules', 'occurrences'];
@@ -28,15 +37,19 @@ export const LOCAL_ONLY: Record<SyncTable, readonly string[]> = {
   occurrences: [],
 };
 
+/** What a write can be for: a synced table, or a placement (an idea's link to a Space). */
+export type PushTable = SyncTable | 'placements';
+
 /**
  * One write for the server, in a Space (this phone's id for it):
  * - `whole`: the row as it is (new here, back after an undo, or arriving in a Space) — inserted or overwritten;
  * - `patch`: only these fields changed;
  * - `tombstone`: it's gone.
+ * A placement's `id` is the folder, `spaceId` the phone Space it's in, and `row` is `{ folder_id }` (or null).
  */
 export type Push =
-  | { kind: 'whole' | 'patch'; table: SyncTable; id: string; spaceId: string; row: Row }
-  | { kind: 'tombstone'; table: SyncTable; id: string; spaceId: string; row: null };
+  | { kind: 'whole' | 'patch'; table: PushTable; id: string; spaceId: string; row: Row }
+  | { kind: 'tombstone'; table: PushTable; id: string; spaceId: string; row: null };
 
 /** The phone's rows at one moment. */
 export interface View {
@@ -52,14 +65,25 @@ export type SharedMap = ReadonlyMap<string, string>;
 /** Folder id → the phone id of the Space it lives in on the server. */
 export type Homes = ReadonlyMap<string, string>;
 
-export function homeSpace(spaceIds: readonly string[], shared: SharedMap, sticky?: string | null): string | null {
-  if (sticky && shared.has(sticky) && spaceIds.includes(sticky)) return sticky;
-  let home: string | null = null;
-  for (const s of spaceIds) {
-    const server = shared.get(s);
-    if (server !== undefined && (home === null || server < shared.get(home)!)) home = s;
-  }
-  return home;
+export function homeSpace(
+  spaceIds: readonly string[],
+  shared: SharedMap,
+  sticky?: string | null,
+  personal: ReadonlySet<string> = new Set(),
+): string | null {
+  const lowest = (wantPersonal: boolean): string | null => {
+    let home: string | null = null;
+    for (const s of spaceIds) {
+      const server = shared.get(s);
+      if (server === undefined || personal.has(s) !== wantPersonal) continue;
+      if (home === null || server < shared.get(home)!) home = s;
+    }
+    return home;
+  };
+  const real = lowest(false);
+  // A sticky home holds while it's still one of the folder's Spaces — unless it's personal and a shared one now exists.
+  if (sticky && shared.has(sticky) && spaceIds.includes(sticky) && (!personal.has(sticky) || real === null)) return sticky;
+  return real ?? lowest(true) ?? (shared.has(UNSORTED) ? UNSORTED : null);
 }
 
 /** The row as the server keeps it (no personal columns). An occurrence whose schedule isn't here loses the link. */
@@ -91,11 +115,12 @@ export function outgoing(
   after: View,
   shared: SharedMap,
   homes: Homes = new Map(),
+  personal: ReadonlySet<string> = new Set(),
 ): Push[] {
   const out = new Map<string, Push>();
   const put = (p: Push) => out.set(`${p.table}\u0001${p.spaceId}\u0001${p.id}`, p);
-  const homeBefore = (f: string) => homeSpace(before.spacesOf(f), shared, homes.get(f));
-  const homeAfter = (f: string) => homeSpace(after.spacesOf(f), shared, homes.get(f));
+  const homeBefore = (f: string) => homeSpace(before.spacesOf(f), shared, homes.get(f), personal);
+  const homeAfter = (f: string) => homeSpace(after.spacesOf(f), shared, homes.get(f), personal);
 
   // A folder that joined, left or changed its shared Space: gone from where it was, whole where it is now.
   const moved = new Set<string>();
@@ -112,6 +137,19 @@ export function outgoing(
     if (now !== null && folder) {
       put({ kind: 'whole', table: 'folders', id: f, spaceId: now, row: serverRow('folders', folder) });
       for (const ch of after.childrenOf(f)) put({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: now, row: serverRow(ch.table, ch.row, after) });
+    }
+  }
+
+  // An idea's links to Spaces, when it's all on: whole where one appeared, a tombstone where one went.
+  if (shared.has(UNSORTED)) {
+    for (const c of changed) {
+      if (c.table !== 'folder_spaces') continue;
+      const [f, s] = c.key.split('\u0000');
+      if (s === UNSORTED || !shared.has(s)) continue;
+      const was = before.spacesOf(f).includes(s);
+      const now = after.spacesOf(f).includes(s);
+      if (now && !was) put({ kind: 'whole', table: 'placements', id: f, spaceId: s, row: { folder_id: f } });
+      else if (was && !now) put({ kind: 'tombstone', table: 'placements', id: f, spaceId: s, row: null });
     }
   }
 
@@ -150,12 +188,19 @@ export function outgoing(
  * home can change without the folder itself changing: it's then gone from its old home (if that's still shared) and
  * sent whole to its new one. `folders` are the folders to look at (those in any Space of either map).
  */
-export function rehome(view: View, folders: Iterable<string>, was: SharedMap, now: SharedMap, homes: Homes = new Map()): Push[] {
+export function rehome(
+  view: View,
+  folders: Iterable<string>,
+  was: SharedMap,
+  now: SharedMap,
+  homes: Homes = new Map(),
+  personal: ReadonlySet<string> = new Set(),
+): Push[] {
   const out: Push[] = [];
   for (const f of folders) {
     const spaces = view.spacesOf(f);
-    const from = homeSpace(spaces, was, homes.get(f));
-    const to = homeSpace(spaces, now, homes.get(f));
+    const from = homeSpace(spaces, was, homes.get(f), personal);
+    const to = homeSpace(spaces, now, homes.get(f), personal);
     if (from === to && (from === null || was.get(from) === now.get(from))) continue;
     if (from !== null && now.has(from) && from !== to) out.push({ kind: 'tombstone', table: 'folders', id: f, spaceId: from, row: null });
     const folder = view.get('folders', f);
@@ -163,6 +208,13 @@ export function rehome(view: View, folders: Iterable<string>, was: SharedMap, no
     out.push({ kind: 'whole', table: 'folders', id: f, spaceId: to, row: serverRow('folders', folder) });
     for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: to, row: serverRow(ch.table, ch.row, view) });
   }
+  return out;
+}
+
+/** Whole placements for every link in these Spaces — what turning whole-Budge sync on sends. */
+export function placementsFor(view: View & { foldersIn(id: string): readonly string[] }, spaces: Iterable<string>): Push[] {
+  const out: Push[] = [];
+  for (const s of spaces) for (const f of view.foldersIn(s)) out.push({ kind: 'whole', table: 'placements', id: f, spaceId: s, row: { folder_id: f } });
   return out;
 }
 
