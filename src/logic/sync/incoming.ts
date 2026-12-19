@@ -212,7 +212,8 @@ export function incoming(
   // An idea taken out of a Space here: its link goes now; whether the idea goes too is decided once every link this
   // pull makes or takes is known (below). `home`: its row lived there (its tombstone, or its home Space gone).
   const dropped: { folder: string; space: string; home: boolean }[] = [];
-  // Ideas kept with unsent work in a Space gone from the pull that was their home: they leave it too (R28).
+  // Ideas kept with unsent work in a Space gone from the pull that was their home: they leave it too (they stay on
+  // this phone, and with it on go to your own copy, never to a Space someone else is in).
   const stranded: { folder: string; space: string }[] = [];
   const dropFolder = (folderId: string, spaceId: string, home = true) => {
     if (spaceId !== UNSORTED) set('folder_spaces', link(folderId, spaceId), null);
@@ -284,9 +285,10 @@ export function incoming(
   }
 
   // Each idea taken out of a Space goes from the phone, lines and all, unless it's still in one of its Spaces here — with
-  // it on, only from its home (R29: one held elsewhere, in unsorted say, stays), and by its links after this pull (R26:
-  // your own delete takes its placements with it, in the same push, so an idea in two of your Spaces goes; someone
-  // else's delete leaves the Spaces you added it to); off, by its links before.
+  // it on, only from its home (one held elsewhere, in unsorted say, stays: removing it here would leave its server copy
+  // to come back on a fresh phone), and by its links after this pull (your own delete takes its placements with it, in
+  // the same push, so an idea in two of your Spaces goes; someone else's delete leaves the Spaces you added it to); off,
+  // by its links before.
   const linked = new Map<string, Set<string>>(); // folder → its Spaces after this pull (those of a dropped idea)
   for (const d of dropped) linked.set(d.folder, new Set(phone.spacesOf(d.folder)));
   for (const c of changes.values()) {
@@ -314,7 +316,7 @@ export function incoming(
     if (r.deleted_at === null || r.deleted_at === undefined) liveAt.set(String(r.id), String(r.space_id));
     else leavesFrom.add(`${r.id}\u0001${r.space_id}`);
   }
-  // R25: an idea that moved between two Spaces this phone syncs, in this pull (it follows the move): its lines' tombstones
+  // An idea that moved between two Spaces this phone syncs, in this pull (it follows the move): its lines' tombstones
   // in the Space it left still count (a line deleted there before the move) — but not one for a line that arrives live
   // in the new home in this same pull (moved along with it).
   const cameAlong = new Set<string>();

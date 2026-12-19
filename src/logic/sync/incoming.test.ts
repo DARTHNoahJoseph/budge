@@ -267,7 +267,7 @@ test('whole off: leftover personal entries are left untouched', () => {
   assert.equal(off.wholeOff, false);
 });
 
-// ── Fix round 1 (Task 4 review) ──────────────────────────────────────────────────────────────────────────────────
+// ── Turned off elsewhere, stale copies, and ideas that leave a Space ────────────────────────────────────────────
 
 test('unsorted replaced (turned off and on again elsewhere): off here — nothing deleted, nothing new adopted', () => {
   const state = wholeState({ g: { server: 'g1', owner: true, personal: true }, s1: { server: 's1', owner: true } });
@@ -335,7 +335,7 @@ test('departures: only an idea whose row really left a Space here and stays on t
   assert.ok(links.includes('-folder_spaces:kept/a') && !links.includes('+folder_spaces:kept/a'), links.join());
 });
 
-test('R25: an idea moved between two Spaces this phone syncs: a line deleted in the old one goes; a line that came along stays', () => {
+test('an idea moved between two Spaces this phone syncs: a line deleted in the old one goes; a line that came along stays', () => {
   const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, b: { server: 'B', owner: false } } };
   const ph = phone({ spaces: [{ id: 'a' }, { id: 'b' }], folders: [{ id: 'g' }], blocks: [{ id: 'gone', folder_id: 'g', body: 'x' }, { id: 'came', folder_id: 'g', body: 'y' }] }, { g: ['a'] });
   const lines = (r: ReturnType<typeof incoming>) => keys(r.changes.filter((c) => c.table === 'blocks')).sort();
@@ -350,7 +350,7 @@ test('R25: an idea moved between two Spaces this phone syncs: a line deleted in 
   assert.deepEqual(lines(incoming(stale, ph, state, ME, new Map(), 0)), []);
 });
 
-test('R26: an idea tombstoned in its home whose other links this pull also takes goes (not a departure); one kept in another Space stays', () => {
+test('an idea tombstoned in its home whose other links this pull also takes goes (not a departure); one kept in another Space stays', () => {
   const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, w: { server: 'W', owner: true, personal: true }, h: { server: 'H', owner: true, personal: true }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
   const ph = phone(
     { spaces: [{ id: 'a' }, { id: 'w' }, { id: 'h' }], folders: [{ id: 'both' }, { id: 'held' }, { id: 'kept' }], blocks: [{ id: 'b1', folder_id: 'both', body: 'x' }] },
@@ -376,7 +376,7 @@ test('R26: an idea tombstoned in its home whose other links this pull also takes
   assert.ok(!keys(incoming(offPull, offPhone, offState, ME, new Map(), 0).changes).includes('-folders:kept'));
 });
 
-test('R27: a Space gone that was an idea’s home is a departure; one it was only shown in is not', () => {
+test('a Space gone that was an idea’s home is a departure; one it was only shown in is not', () => {
   const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, s3: { server: 'S3', owner: true }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
   const ph = phone({ spaces: [{ id: 'a' }, { id: 's3' }], folders: [{ id: 'theirs' }, { id: 'mine' }, { id: 'only' }] }, { theirs: ['a', 's3'], mine: ['a', 's3'], only: ['a'] });
   const pull = pulled({ spaces: [sSpace('S3', ME), { ...sSpace('U', ME), unsorted: 1, personal: 1 }] });
@@ -386,7 +386,7 @@ test('R27: a Space gone that was an idea’s home is a departure; one it was onl
   assert.ok(out.includes('-folders:only') && !out.includes('-folders:theirs') && !out.includes('-folders:mine'), out.join());
 });
 
-test('R28: an idea kept for unsent work in a Space gone from the pull that was its home is a departure', () => {
+test('an idea kept for unsent work in a Space gone from the pull that was its home is a departure', () => {
   const state: SyncState = { cursor: '5', spaces: { a: { server: 'A', owner: false }, s3: { server: 'S3', owner: true }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
   const ph = phone({ spaces: [{ id: 'a' }, { id: 's3' }], folders: [{ id: 'x' }, { id: 'y' }], blocks: [{ id: 'bx', folder_id: 'x' }, { id: 'by', folder_id: 'y' }] }, { x: ['a', 's3'], y: ['a', 's3'] });
   const waiting = new Map([['blocks\u0001bx', new Set(['body'])], ['blocks\u0001by', new Set(['body'])]]);
@@ -396,7 +396,7 @@ test('R28: an idea kept for unsent work in a Space gone from the pull that was i
   assert.deepEqual(keys(r.changes).filter((k) => !k.startsWith('+spaces')), [], 'kept, in the Space, as before');
 });
 
-test('R29: with it on, an idea is removed only from its home — one held elsewhere stays when a Space it was shown in goes; off as before', () => {
+test('with it on, an idea is removed only from its home — one held elsewhere stays when a Space it was shown in goes; off as before', () => {
   const state: SyncState = { cursor: '5', spaces: { s4: { server: 'S4', owner: false }, [UNSORTED]: { server: 'U', owner: true, personal: true } } };
   const ph = phone({ spaces: [{ id: 's4' }], folders: [{ id: 'held' }, { id: 'theirs' }] }, { held: ['s4'], theirs: ['s4'] });
   const homes = new Map([['held', 'U'], ['theirs', 'S4']]);

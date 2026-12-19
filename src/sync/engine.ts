@@ -465,7 +465,8 @@ export function createSync(
     const touched = new Set(
       r.changes.filter((c) => c.table === 'folders' || (c.table === 'folder_spaces' && (!whole || adds(c)))).map((c) => c.key.split('\u0000')[0]),
     );
-    // Ideas whose row left a Space here (its Space gone too, R27): leftBehind sends them to your own copy, not rehome.
+    // Ideas whose row left a Space here (or whose Space went): leftBehind sends them to your own copy, not rehome (which
+    // could pick a Space shared with someone else).
     if (byRows) for (const d of r.departed) touched.add(d.folder);
     // (A Space's personal flag can change with the same server id: rehome compares the flags before and after.)
     const folders = allFolders(view, was, r.state).filter((f) => !touched.has(f));

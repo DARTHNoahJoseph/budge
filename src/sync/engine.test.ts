@@ -1264,9 +1264,9 @@ test('whole: leaving a Space someone else shared — an idea of theirs I also ke
   assert.deepEqual(Object.values(edPad.store.getState().blocks).map((b) => b.body), ['olive’s line']);
 });
 
-// ── Fix round 1 (Task 4 review): each once a way to lose something, or to leave it on the server ─────────────────
+// ── Each once a way to lose something, or to leave it on the server ─────────────────────────────────────────────
 
-test('C1 whole: a Space that fails to be made (an error, not a crash) — its ideas still go up on the next sync', async () => {
+test('whole: a Space that fails to be made (an error, not a crash) — its ideas still go up on the next sync', async () => {
   const srv = new FakeServer();
   const r = srv.remote('u-a');
   const make = r.createSpace;
@@ -1290,7 +1290,7 @@ test('C1 whole: a Space that fails to be made (an error, not a crash) — its id
   everyLiveOnce(srv);
 });
 
-test('I1 whole: turned off and on again elsewhere — this phone keeps its own Spaces and ideas, and goes off', async () => {
+test('whole: turned off and on again elsewhere — this phone keeps its own Spaces and ideas, and goes off', async () => {
   const srv = new FakeServer();
   const w = wholeSetup(srv);
   await w.a.sync.enableWhole();
@@ -1311,7 +1311,7 @@ test('I1 whole: turned off and on again elsewhere — this phone keeps its own S
   assert.equal(srv.own('u-a').length, aServer, 'A’s new server copy is left alone');
 });
 
-test('I2 whole: a stray Space made in a race with turning off is swept; a failed sweep is retried until it’s on again', async () => {
+test('whole: a stray Space made in a race with turning off is swept; a failed sweep is retried until it’s on again', async () => {
   for (const sweepFails of [false, true]) {
     const srv = new FakeServer();
     const w = wholeSetup(srv);
@@ -1358,7 +1358,7 @@ test('I2 whole: a stray Space made in a race with turning off is swept; a failed
   }
 });
 
-test('I2 whole: a failed sweep is never retried once the person has turned it on again elsewhere', async () => {
+test('whole: a failed sweep is never retried once the person has turned it on again elsewhere', async () => {
   const srv = new FakeServer();
   const w = wholeSetup(srv);
   await w.a.sync.enableWhole();
@@ -1381,7 +1381,7 @@ test('I2 whole: a failed sweep is never retried once the person has turned it on
   assert.equal(srv.own('u-a').length, mine);
 });
 
-test('I3 whole: a fresh phone after a move gets the current line, and a line deleted after the move stays deleted — either server order', async () => {
+test('whole: a fresh phone after a move gets the current line, and a line deleted after the move stays deleted — either server order', async () => {
   for (const reverse of [false, true]) {
     const srv = new FakeServer();
     const w = wholeSetup(srv);
@@ -1419,7 +1419,7 @@ test('I3 whole: a fresh phone after a move gets the current line, and a line del
   }
 });
 
-test('M1 whole off: sharing a Space left over as personal shares it as today (no flip of the old server copy)', async () => {
+test('whole off: sharing a Space left over as personal shares it as today (no flip of the old server copy)', async () => {
   const srv = new FakeServer();
   const w = wholeSetup(srv);
   await w.a.sync.enableWhole();
@@ -1434,7 +1434,7 @@ test('M1 whole off: sharing a Space left over as personal shares it as today (no
   assert.equal(srv.spaces.get(now)!.personal, false);
 });
 
-test('M2 whole off: placements left in the queue are never sent', async () => {
+test('whole off: placements left in the queue are never sent', async () => {
   const srv = new FakeServer();
   const olive = phone(srv, 'u-olive');
   const s = olive.store.createSpace('S', '#111111')!;
@@ -1448,7 +1448,7 @@ test('M2 whole off: placements left in the queue are never sent', async () => {
   assert.deepEqual(olive.store.pendingPushes(10), []);
 });
 
-test('M3 whole: a Space deleted here but shared meanwhile from my other phone is never deleted on the server', async () => {
+test('whole: a Space deleted here but shared meanwhile from my other phone is never deleted on the server', async () => {
   const srv = new FakeServer();
   const w = wholeSetup(srv);
   await w.a.sync.enableWhole();
@@ -1468,9 +1468,9 @@ test('M3 whole: a Space deleted here but shared meanwhile from my other phone is
   assert.ok(Object.values(ed.store.getState().spaces).some((s) => s.name === 'Work'));
 });
 
-// ── Fix round 2 (Task 4 re-review) ───────────────────────────────────────────────────────────────────────────────
+// ── Ideas someone else moves, takes out or deletes, that I keep ──────────────────────────────────────────────────
 
-test('C1 whole: a Space that failed to be made and is then deleted (or left) — its ideas still go up; its to-do is dropped', async () => {
+test('whole: a Space that failed to be made and is then deleted (or left) — its ideas still go up; its to-do is dropped', async () => {
   for (const variant of ['delete', 'unlink'] as const) {
     const srv = new FakeServer();
     const r = srv.remote('u-a');
@@ -1501,7 +1501,7 @@ test('C1 whole: a Space that failed to be made and is then deleted (or left) —
   }
 });
 
-test('R21: someone moves an idea I also keep in my own Space to a Space I’m not in — I keep it, with its lines', async () => {
+test('someone moves an idea I also keep in my own Space to a Space I’m not in — I keep it, with its lines', async () => {
   const srv = new FakeServer();
   const olive = phone(srv, 'u-olive');
   const ed = phone(srv, 'u-ed');
@@ -1519,7 +1519,7 @@ test('R21: someone moves an idea I also keep in my own Space to a Space I’m no
   assert.deepEqual(Object.values(ed.store.getState().blocks).map((b) => b.body), ['olive line']);
 });
 
-test('R21/R22: the owner (whole on) takes an idea out of the shared Space; Ed kept it in his own — he keeps its lines, and with whole on so does his server copy', async () => {
+test('the owner (whole on) takes an idea out of the shared Space; Ed kept it in his own — he keeps its lines, and with whole on so does his server copy', async () => {
   for (const edWhole of [false, true]) {
     const srv = new FakeServer();
     const olive = phone(srv, 'u-olive');
@@ -1549,9 +1549,9 @@ test('R21/R22: the owner (whole on) takes an idea out of the shared Space; Ed ke
   }
 });
 
-// ── Fix round 3 (Task 4 re-review) ───────────────────────────────────────────────────────────────────────────────
+// ── Revived ideas, kept copies, and a line deleted before a move ────────────────────────────────────────────────
 
-test('R23: someone deletes an idea while my edit to its line is still unsent — it comes back in its Space only, and my delete later takes it for good', async () => {
+test('someone deletes an idea while my edit to its line is still unsent — it comes back in its Space only, and my delete later takes it for good', async () => {
   for (const inMine of [true, false]) {
     const tag = inMine ? 'also in Mine' : 'only in S1';
     const srv = new FakeServer();
@@ -1585,7 +1585,7 @@ test('R23: someone deletes an idea while my edit to its line is still unsent —
   }
 });
 
-test('R24: an idea deleted from its Space that I kept in a Space I share with someone else goes to my own copy — never to them', async () => {
+test('an idea deleted from its Space that I kept in a Space I share with someone else goes to my own copy — never to them', async () => {
   for (const withMine of [false, true]) {
     const tag = withMine ? 'also in Mine' : 'only in S3';
     const srv = new FakeServer();
@@ -1637,7 +1637,7 @@ test('R24: an idea deleted from its Space that I kept in a Space I share with so
   }
 });
 
-test('R25: one phone deletes a line, then moves its idea; my other phone follows the move without the line', async () => {
+test('one phone deletes a line, then moves its idea; my other phone follows the move without the line', async () => {
   for (const sameSync of [true, false]) {
     const tag = sameSync ? 'one sync' : 'two syncs';
     const srv = new FakeServer();
@@ -1664,7 +1664,7 @@ test('R25: one phone deletes a line, then moves its idea; my other phone follows
   }
 });
 
-test('R23/R24: an idea revived by my unsent edit goes back where it lived — never to a Space I share with someone else', async () => {
+test('an idea revived by my unsent edit goes back where it lived — never to a Space I share with someone else', async () => {
   // Its home was Olive's S1; it's also in Ed's S3 (shared with Pat first, so S3 has the lower server id).
   {
     const srv = new FakeServer();
@@ -1725,9 +1725,9 @@ test('R23/R24: an idea revived by my unsent edit goes back where it lived — ne
   }
 });
 
-// ── Fix round 4 (R26, R27) ───────────────────────────────────────────────────────────────────────────────────────
+// ── My own deletes stay deletes; a Space that goes ──────────────────────────────────────────────────────────────
 
-test('R26: my own delete of an idea in two of my Spaces (or held in my own copy and shown in a shared one) stays a delete on my other phone', async () => {
+test('my own delete of an idea in two of my Spaces (or held in my own copy and shown in a shared one) stays a delete on my other phone', async () => {
   // In Work (its home) and Home (a placement).
   {
     const srv = new FakeServer();
@@ -1787,7 +1787,7 @@ test('R26: my own delete of an idea in two of my Spaces (or held in my own copy 
   }
 });
 
-test('R26: Olive deletes her idea in a shared Space and her own Work — her other phone doesn’t bring it back', async () => {
+test('Olive deletes her idea in a shared Space and her own Work — her other phone doesn’t bring it back', async () => {
   const srv = new FakeServer();
   const olive = phone(srv, 'u-olive');
   const ed = phone(srv, 'u-ed');
@@ -1813,7 +1813,7 @@ test('R26: Olive deletes her idea in a shared Space and her own Work — her oth
   assert.deepEqual(livePlacements(srv, x.id), []);
 });
 
-test('R27: Olive deletes S1 (or removes Ed) — the idea Ed kept in his S3 shared with Pat goes to his own copy, never to Pat', async () => {
+test('Olive deletes S1 (or removes Ed) — the idea Ed kept in his S3 shared with Pat goes to his own copy, never to Pat', async () => {
   for (const how of ['deleted', 'removed'] as const) for (const withMine of [false, true]) {
     const tag = `${how}, ${withMine ? 'also in Mine' : 'only in S3'}`;
     const srv = new FakeServer();
@@ -1847,7 +1847,7 @@ test('R27: Olive deletes S1 (or removes Ed) — the idea Ed kept in his S3 share
   }
 });
 
-test('R27: an idea of mine that lives in my S3 and is also shown in Olive’s S1 stays where it lives when S1 goes', async () => {
+test('an idea of mine that lives in my S3 and is also shown in Olive’s S1 stays where it lives when S1 goes', async () => {
   for (const how of ['deleted', 'removed'] as const) {
     const srv = new FakeServer();
     const olive = phone(srv, 'u-olive');
@@ -1875,7 +1875,7 @@ test('R27: an idea of mine that lives in my S3 and is also shown in Olive’s S1
   }
 });
 
-// ── Fix round 5 (R28, R29) ───────────────────────────────────────────────────────────────────────────────────────
+// ── Unsent work when a Space goes; an idea held in my own copy ──────────────────────────────────────────────────
 
 /** A remote whose content writes can be held back (pulls and Space calls still go through). */
 const holdable = (srv: FakeServer, me: string) => {
@@ -1897,7 +1897,7 @@ const holdable = (srv: FakeServer, me: string) => {
 /** Ed's own server Spaces (personal ones and unsorted). */
 const ownServer = (s: Store) => Object.values(syncState(s).spaces).filter((e) => e.personal).map((e) => e.server);
 
-test('R28: S1 goes while Ed has an unsent edit to the idea he kept in S3 shared with Pat — it goes to his own copy, with his edit', async () => {
+test('S1 goes while Ed has an unsent edit to the idea he kept in S3 shared with Pat — it goes to his own copy, with his edit', async () => {
   for (const how of ['deleted', 'removed'] as const) for (const withMine of [false, true]) {
     const tag = `${how}, ${withMine ? 'also in Mine' : 'only in S3'}`;
     const srv = new FakeServer();
@@ -1941,7 +1941,7 @@ test('R28: S1 goes while Ed has an unsent edit to the idea he kept in S3 shared 
   }
 });
 
-test('R29: an idea held in my own unsorted and shown only in Pat’s S4 stays mine when S4 goes (deleted, or I’m removed)', async () => {
+test('an idea held in my own unsorted and shown only in Pat’s S4 stays mine when S4 goes (deleted, or I’m removed)', async () => {
   for (const how of ['deleted', 'removed'] as const) {
     const srv = new FakeServer();
     const olive = phone(srv, 'u-olive');
@@ -2045,7 +2045,7 @@ function anotherBudge() {
   return { file: other.store.exportAll(), ids: new Set([seeds.id, idea.id]) };
 }
 
-test('whole: an import that replaces everything, while on — the server holds only the imported Budge afterwards; still on (R15)', async () => {
+test('whole: an import that replaces everything, while on — the server holds only the imported Budge afterwards; still on', async () => {
   const srv = new FakeServer();
   let backups = 0;
   const w = wholeSetup(srv, { backup: () => backups++ });
