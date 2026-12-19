@@ -155,12 +155,13 @@ class FakeServer {
           srv.placements.set(k, { owner_id: me, space_id: r.space_id, folder_id: r.folder_id, deleted_at: null, txid: srv.txid++ });
         }
       },
-      async unplace(space, folderIds) {
+      async unplace(spaces, folderIds) {
         guard();
-        for (const f of folderIds) {
+        const txid = srv.txid++; // one write
+        for (const space of spaces) for (const f of folderIds) {
           const k = `${me}|${space}|${f}`;
           const p = srv.placements.get(k);
-          if (p && member(space)) srv.placements.set(k, { ...p, deleted_at: 'now', txid: srv.txid++ });
+          if (p && member(space)) srv.placements.set(k, { ...p, deleted_at: 'now', txid });
         }
       },
       async disableWhole() {
@@ -2215,4 +2216,39 @@ test('a time assigned to Ed keeps him when its idea moves to another Space he’
   assert.equal(olive.store.getState().schedules[sid].assignedTo, 'u-ed');
   await ed.sync.now();
   assert.equal(ed.store.getState().schedules[sid].assignedTo, 'u-ed');
+});
+
+test('whole: my other phone syncing halfway through my delete of an idea in two of my Spaces doesn’t bring it back', async () => {
+  const srv = new FakeServer();
+  const r = srv.remote('u-a');
+  // Phone B syncs right after A's first content write of the delete (a pull landing between two of A's writes).
+  let between: (() => Promise<unknown>) | null = null;
+  const after = <T>(f: () => Promise<T>) => async () => {
+    const out = await f();
+    const go = between;
+    between = null;
+    if (go) await go();
+    return out;
+  };
+  const tomb = r.tombstone.bind(r);
+  const unplace = r.unplace.bind(r);
+  r.tombstone = (t, s, ids) => after(() => tomb(t, s, ids))();
+  r.unplace = (s, ids) => after(() => unplace(s, ids))();
+  const w = wholeSetup(srv, {}, r);
+  await w.a.sync.enableWhole();
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+  assert.equal(b.store.getState().folderSpaces[w.both.id].length, 2);
+  assert.ok(w.a.store.deleteFolder(w.both.id));
+  between = () => b.sync.now();
+  await w.a.sync.now();
+  assert.equal(between, null, 'B synced in between');
+  for (let i = 0; i < 2; i++) {
+    await b.sync.now();
+    await w.a.sync.now();
+  }
+  assert.equal(b.store.getState().folders[w.both.id], undefined, 'gone from B');
+  assert.equal(w.a.store.getState().folders[w.both.id], undefined, 'and stays gone from A');
+  assert.deepEqual(live(srv, w.both.id), [], 'and from the server');
+  assert.deepEqual(livePlacements(srv, w.both.id), []);
 });

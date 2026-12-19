@@ -121,8 +121,8 @@ export const remote: Remote = {
     // Owner is the signed-in person (the column's default); an existing one comes back from a tombstone.
     check(await supabase().from('placements').upsert(rows.map((r) => ({ ...r, deleted_at: null })), { onConflict: 'owner_id,space_id,folder_id' }));
   },
-  async unplace(spaceId, folderIds) {
-    check(await supabase().from('placements').update({ deleted_at: new Date().toISOString() }).eq('space_id', spaceId).in('folder_id', folderIds));
+  async unplace(spaceIds, folderIds) {
+    check(await supabase().from('placements').update({ deleted_at: new Date().toISOString() }).in('space_id', spaceIds).in('folder_id', folderIds));
   },
   async disableWhole() {
     check(await supabase().rpc('disable_whole'));

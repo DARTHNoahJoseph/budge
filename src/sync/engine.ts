@@ -105,8 +105,8 @@ export interface Remote {
   removeOthers(spaceId: string): Promise<void>;
   /** This person's placements: an idea shown in a Space (made, or back after a tombstone). */
   place(rows: { space_id: string; folder_id: string }[]): Promise<void>;
-  /** Mark these ideas' placements in this Space deleted. */
-  unplace(spaceId: string, folderIds: string[]): Promise<void>;
+  /** Mark these ideas' placements in these Spaces deleted (each idea's in each Space), in one write. */
+  unplace(spaceIds: string[], folderIds: string[]): Promise<void>;
   /** Deletes this person's server copy in one step: every placement and every personal Space (unsorted too). */
   disableWhole(): Promise<void>;
   invite(spaceId: string): Promise<string>;
@@ -120,8 +120,13 @@ export function isPermanent(e: unknown): boolean {
   return /^(23|22|42)/.test(code); // integrity, data, permission / RLS
 }
 
-// Parents before children: a line needs its folder there first; an occurrence, its schedule. Placements after folders.
-const ORDER: PushTable[] = ['spaces', 'folders', 'placements', 'schedules', 'blocks', 'occurrences'];
+/**
+ * Parents before children: a line needs its folder there first; an occurrence, its schedule. An idea's placements
+ * taken away go before its row (`unplace`; all of one idea's in one write), new ones after it: another phone of yours
+ * that pulls between two of these writes never sees an idea deleted from its home while it still seems to be in
+ * another of your Spaces (it would keep it, and send it back).
+ */
+const ORDER: (PushTable | 'unplace')[] = ['spaces', 'unplace', 'folders', 'placements', 'schedules', 'blocks', 'occurrences'];
 
 export function readState(kv: Record<string, string>): SyncState {
   try {
@@ -312,6 +317,19 @@ export function createSync(
       }
       const server = (p: Push) => spaces[p.spaceId].server;
       for (const table of ORDER) {
+        if (table === 'unplace') {
+          const off = new Map<string, Set<string>>(); // idea → the Spaces it leaves
+          for (const p of byTable.get('placements') ?? []) if (p.kind === 'tombstone') off.set(p.id, (off.get(p.id) ?? new Set()).add(server(p)));
+          const bySpaces = new Map<string, { spaces: string[]; ids: string[] }>(); // ideas leaving the same Spaces: one write
+          for (const [f, sp] of off) {
+            const spaces = [...sp].sort();
+            const g = bySpaces.get(spaces.join('\u0001')) ?? { spaces, ids: [] };
+            g.ids.push(f);
+            bySpaces.set(spaces.join('\u0001'), g);
+          }
+          for (const g of bySpaces.values()) await attempt(() => remote.unplace(g.spaces, g.ids));
+          continue;
+        }
         const items = byTable.get(table) ?? [];
         if (table === 'spaces') {
           for (const p of items) if (p.row) await attempt(() => remote.updateSpace(spaces[p.spaceId].server, p.row!));
@@ -319,9 +337,6 @@ export function createSync(
         }
         if (table === 'placements') {
           await sendPlacements(items.filter((p) => p.kind === 'whole').map((p) => ({ space_id: server(p), folder_id: p.id })));
-          const off = new Map<string, string[]>();
-          for (const p of items) if (p.kind === 'tombstone') off.set(server(p), [...(off.get(server(p)) ?? []), p.id]);
-          for (const [space, ids] of off) await attempt(() => remote.unplace(space, ids));
           continue;
         }
         const t = table as ContentTable;
@@ -412,13 +427,17 @@ export function createSync(
         if (row.deleted_at === null || row.deleted_at === undefined) nextHomes.set(f, sp);
       }
       // A home goes only with a tombstone incoming applied (not one skipped for work waiting here, nor revived).
-      for (const c of r.changes) if (c.table === 'folders' && !c.row && nextHomes.get(c.key) === UNSORTED) nextHomes.delete(c.key);
+      for (const c of r.changes) if (c.table === 'folders' && !c.row) nextHomes.delete(c.key);
     }
+    // Ideas whose row this pull took out of the Space it lived in, and which stay here (sent to a new home below).
+    const leftHome = new Set(r.departed.map((d) => `${d.folder}\u0000${d.space}`));
     for (const c of r.changes) {
       if (c.table !== 'folder_spaces') continue;
       const [f, sp] = c.key.split('\u0000');
       if (c.row && !byRows) nextHomes.set(f, sp);
-      else if (!c.row && nextHomes.get(f) === sp) nextHomes.delete(f);
+      // With it on, a link taken away is a home gone only if the row left too, or the Space did: your own placement
+      // taken away (on another phone, the first of its writes for a delete) leaves the idea where its row is.
+      else if (!c.row && nextHomes.get(f) === sp && (!byRows || leftHome.has(c.key) || !r.state.spaces[sp])) nextHomes.delete(f);
     }
     // Writes this pull calls for, saved with it: folders whose home moved because the shared Spaces changed (those
     // this pull itself brings or takes are its own), and rows deleted there that this phone still had edits for.
