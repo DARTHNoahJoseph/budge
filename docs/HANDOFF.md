@@ -53,6 +53,58 @@ dev server (below). Run `npx expo-doctor` there too: the cloud sessions couldn't
 21 checks went unchecked (19 passed). (`expo-calendar` was installed with `EXPO_OFFLINE=1 npx expo install`, which
 uses the SDK's own bundled version list: `~57.0.5`.)
 
+### Whole-Budge sync — AI station part 1 (2026-12-19/20; branch `feat/whole-budge`, **not merged yet**) — 0.13.0
+
+Spec: `docs/superpowers/specs/2026-12-19-budge-ai-station-design.md` (part 1). Plan:
+`docs/superpowers/plans/2026-12-19-whole-budge-sync.md`. Phone check: `docs/PHONE-CHECK-WHOLE.md`.
+
+**What it does:** Settings → Your data → **Keep a copy on Budge's server**. On: every Space, idea, line, time and note
+goes to the server (pins, Space order and drafts stay on the phone); a second phone with the same Apple ID gets it all.
+Off: the server copy is deleted in one step (`disable_whole()`), every phone keeps everything. Off is the default, and
+off behaves as before.
+
+**Server** (`supabase/migrations/20261219000001_whole_budge.sql`, **not applied to `budge-2` yet**):
+- `spaces.personal` (owner-only, never invited to or joined) and `spaces.unsorted` (one per person, for ideas in no
+  Space; never shown as a Space). `guard_personal` trigger; becoming personal deletes the Space's invites.
+- `placements(owner_id, space_id, folder_id, deleted_at)`: which of your Spaces each idea shows in. Owner-only.
+- `pull(since)` (older builds) leaves out personal Spaces, their rows and placements, so an older build never shows
+  your copy; `pull_whole(since)` (this build, always) returns everything.
+- `share_personal(sid)`: sharing one of your own Spaces in place blanks what was deleted there first.
+- Tests: `npm run test:server` (Homebrew `postgresql@17`, installed 2026-12-19) — shared_spaces, whole_budge,
+  overlapping commits.
+
+**Phone:** `src/logic/sync/outgoing.ts`, `incoming.ts` (pure, tested), `src/sync/engine.ts` (turn on/off, keep up,
+strays swept every sync), `remote.ts`, `flows.ts`, `app/settings.tsx`. A backup `before-whole-*.json` is written
+when it's turned on; Restore offers it.
+
+**Reviews:** each of 5 tasks reviewed (task 4 took 5 fix rounds); a final whole-branch review found 1 Critical
+(a time assigned to someone not in the idea's new Space was refused by the server and then deleted on your own
+phones — with the switch off too) and 5 Important (duplicated Spaces after off/on with two phones, revived invites,
+deleted content shown to a new member, older builds showing the copy, a split pull undoing a delete). All fixed and
+re-reviewed. 820 tests; tsc clean; iOS export ok.
+
+**Known issues (fix before sharing in place reaches many people, or before part 3):**
+- A live line under a deleted idea (left by switch-off/old builds leaving a Space, or a push that failed halfway) still
+  reaches someone who joins that Space later — true of shared Spaces before this work too; `share_personal` doesn't
+  blank it. Follow-up migration (`create or replace share_personal`).
+- A Space shared in place reaches your own phones that have the switch off, or are on an old build, without its earlier
+  ideas (they're not "fresh" joiners). Follow-up: a `shared_txid` that `pull` treats as a fresh join.
+- Two phones turning it on in the same moment can each make the same Space once. Follow-up: unique index
+  `spaces(owner_id, client_ref) where personal`.
+- Split pulls: each table goes up as its own request, so another phone can pull between them (narrow windows: a line
+  edit lost during someone's move, a split delete). Before part 3 (AIs editing at once): one atomic batch-push RPC.
+- A time's assignment is checked against the last pulled member list (someone who just joined or left is a window).
+- Sharing in place races a delete committing at the same moment; a deleted check-in's id keeps its date.
+- Restoring the before-the-copy backup replaces what's there without saving it first (like Restore before import).
+- The sweep of stray server rows retries forever on a permanent refusal.
+- Status line says only On/Off (no "last synced").
+
+**Before part 2:** move the whole-Budge parts of `engine.ts` (about 800 lines) into `src/sync/whole.ts`, and make
+`pull()`'s homes calculation a pure tested function.
+
+**Apply note:** the Supabase connector's `apply_migration` asks for a confirmation (the function bodies contain
+`delete`) that expires after 10 minutes — apply it while the founder can approve, or paste the file into the SQL editor.
+
 ### Tell Budge is a conversation (founder's ask, 2026-10-23) — 0.12.0
 
 Home's top-right mic is now a **+**; it opens `app/tell.tsx` as a chat page (like a new Claude conversation):

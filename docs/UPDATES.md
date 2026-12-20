@@ -9,6 +9,10 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
+- **Approve adding the new server tables to Budge 2** (whole-Budge sync). Claude asks for it with the Supabase
+  connector; tap Approve within 10 minutes, or paste `supabase/migrations/20261219000001_whole_budge.sql` (branch
+  `feat/whole-budge`) into Supabase → `budge-2` → SQL editor → Run. Then say "merge and push" to put it on your phone,
+  and go through `docs/PHONE-CHECK-WHOLE.md`.
 00. **Don't pull or push in `~/Documents/budge-app`.** Its remote now leads to the Budge 2 code (see 2026-11-04). Budge 1's
     old GitHub history is in `~/Documents/budge-app-github-backup-2026-11-04.bundle`; keep that file.
     `~/Documents/budge-2` itself already points at the new repo. Any cloud environment still set to `budge-2` should be
@@ -30,6 +34,15 @@ From then on, a JavaScript-only fix reaches your phone with
 
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
+
+## 2026-12-20
+
+- **Whole-Budge sync built and reviewed** (branch `feat/whole-budge`, 23 commits, 25bca70..006c8b2; not merged):
+  Settings → Your data → Keep a copy on Budge's server. 820 tests pass. The final review's Critical (a time
+  assigned to someone was lost when its idea moved Space, even with the switch off) and five Important findings are
+  fixed and re-reviewed. Budge 2's Supabase project is restored and healthy; the new tables are **not applied yet**
+  (the approval timed out while you were away). Known issues: HANDOFF → "Whole-Budge sync". Phone check:
+  `docs/PHONE-CHECK-WHOLE.md`.
 
 ## 2026-12-19
 
