@@ -63,7 +63,7 @@ goes to the server (pins, Space order and drafts stay on the phone); a second ph
 Off: the server copy is deleted in one step (`disable_whole()`), every phone keeps everything. Off is the default, and
 off behaves as before.
 
-**Server** (`supabase/migrations/20261219000001_whole_budge.sql`, **not applied to `budge-2` yet**):
+**Server** (`supabase/migrations/20261219000001_whole_budge.sql`, applied to `budge-2` 2026-12-20 as `whole_budge`):
 - `spaces.personal` (owner-only, never invited to or joined) and `spaces.unsorted` (one per person, for ideas in no
   Space; never shown as a Space). `guard_personal` trigger; becoming personal deletes the Space's invites.
 - `placements(owner_id, space_id, folder_id, deleted_at)`: which of your Spaces each idea shows in. Owner-only.
@@ -103,7 +103,9 @@ re-reviewed. 820 tests; tsc clean; iOS export ok.
 `pull()`'s homes calculation a pure tested function.
 
 **Apply note:** the Supabase connector's `apply_migration` asks for a confirmation (the function bodies contain
-`delete`) that expires after 10 minutes — apply it while the founder can approve, or paste the file into the SQL editor.
+`delete`) that shows only in the Claude window on the Mac and expires after 10 minutes — apply migrations while the
+founder is at the Mac, or they paste the file into the SQL editor. Security advisor after applying: 5 expected WARNs
+(is_member, is_owner, is_personal, join_space, share_personal are callable when signed in — by design; anon can't).
 
 ### Tell Budge is a conversation (founder's ask, 2026-10-23) — 0.12.0
 
