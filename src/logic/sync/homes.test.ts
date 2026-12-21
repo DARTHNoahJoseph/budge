@@ -24,8 +24,14 @@ test('an applied folder tombstone removes the home (byRows)', () => {
 });
 
 test('a tombstone incoming skipped keeps the home', () => {
-  // Skipped for work still waiting here: incoming makes no change for it, so the home stays.
-  const out = nextHomes({ ...none, homes: homes({ folder001: 'spA' }), spaces: spA, byRows: true });
+  // Pulled, but skipped for work still waiting here: incoming makes no change for it, so the home stays.
+  const out = nextHomes({
+    ...none,
+    homes: homes({ folder001: 'spA' }),
+    folders: [{ id: 'folder001', space_id: 'srvA', deleted_at: 'x' }],
+    spaces: spA,
+    byRows: true,
+  });
   assert.deepEqual([...out], [['folder001', 'spA']]);
 });
 

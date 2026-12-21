@@ -5,8 +5,10 @@
  *
  * Turning it on backs the phone up first, then each sync makes on the server whatever's missing (`ensureWhole`) and
  * queues its ideas, and deletes the server copy of a Space deleted here (`deleteGone`). Turning it off is one server
- * call that deletes the server copy; nothing on the phone is deleted, ever. With it off, nothing here runs, and
- * `deleteEverything` / `replaceEverything` are just the store's delete and the replace, with no server call.
+ * call that deletes the server copy; nothing on the phone is deleted, ever. With it off, none of this does anything
+ * except turning it on (`turnOn`) and, once it was turned off on another phone of yours, the one sweep this phone still
+ * owes the server (`sweep`); `deleteEverything` / `replaceEverything` are then just the store's delete and the replace,
+ * with no server call.
  *
  * `createSync` builds these once, with what they read from it (`WholeContext`), and calls through them.
  */
