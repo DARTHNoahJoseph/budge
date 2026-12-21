@@ -9,8 +9,9 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
-- **Say "merge and push"** to put whole-Budge sync (Settings → Your data → Keep a copy on Budge's server) on your
-  phone; then go through `docs/PHONE-CHECK-WHOLE.md` with a second sign-in (the Simulator works).
+- **Check whole-Budge sync on the phone** (published 2026-12-21; open Budge twice to get it): Settings → Your data →
+  Keep a copy on Budge's server, then go through `docs/PHONE-CHECK-WHOLE.md` with a second sign-in (the Simulator
+  works).
 00. **Don't pull or push in `~/Documents/budge-app`.** Its remote now leads to the Budge 2 code (see 2026-11-04). Budge 1's
     old GitHub history is in `~/Documents/budge-app-github-backup-2026-11-04.bundle`; keep that file.
     `~/Documents/budge-2` itself already points at the new repo. Any cloud environment still set to `budge-2` should be
@@ -28,14 +29,23 @@ Do these in order; tick them off by deleting the line.
 2. **Bring your board in once** on that build: Settings → Your data → Import from Budge 1 → your
    `budge-board-2026-10-20.json` (or Import a Budge 2 export → the converted `budge-2-from-budge-1-2026-10-20.json`).
 From then on, a JavaScript-only fix reaches your phone with
-`eas update --channel preview --message "<what changed>"` — no reinstall (Claude publishes these as fixes land).
+`npx eas-cli update --channel preview --environment preview --platform ios --non-interactive --message "<what changed>"`
+— no reinstall (Claude publishes these as fixes land).
 
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-12-21
+
+- **Whole-Budge sync is on your phone.** `feat/whole-budge` merged into `main` (fast-forward to `7488e3a`; 820 tests,
+  type check, server tests and the iOS export all pass on main) and pushed. **Published** (EAS Update, channel
+  `preview`, iOS, runtime 0.1.1, group `3f39af62-7a72-4d18-842d-ec1fbccc38a5`). Open Budge twice to get it. The
+  switch starts Off: nothing leaves the phone until you turn it on. Every decision Claude made on your behalf during
+  the build (40 rulings, 4 parked items) is in `docs/superpowers/plans/2026-12-19-whole-budge-sync-rulings.md`.
+
 ## 2026-12-20
 
-- **Whole-Budge sync built and reviewed** (branch `feat/whole-budge`, 23 commits, 25bca70..006c8b2; not merged):
+- **Whole-Budge sync built and reviewed** (branch `feat/whole-budge`, 23 commits, 25bca70..006c8b2; merged 2026-12-21):
   Settings → Your data → Keep a copy on Budge's server. 820 tests pass. The final review's Critical (a time
   assigned to someone was lost when its idea moved Space, even with the switch off) and five Important findings are
   fixed and re-reviewed. Budge 2's Supabase project is restored and healthy, and the new server tables are applied

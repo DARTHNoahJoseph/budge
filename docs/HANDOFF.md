@@ -53,7 +53,7 @@ dev server (below). Run `npx expo-doctor` there too: the cloud sessions couldn't
 21 checks went unchecked (19 passed). (`expo-calendar` was installed with `EXPO_OFFLINE=1 npx expo install`, which
 uses the SDK's own bundled version list: `~57.0.5`.)
 
-### Whole-Budge sync — AI station part 1 (2026-12-19/20; branch `feat/whole-budge`, **not merged yet**) — 0.13.0
+### Whole-Budge sync — AI station part 1 (2026-12-19/21; merged into `main` 2026-12-21 at `7488e3a`, published as EAS update group `3f39af62-7a72-4d18-842d-ec1fbccc38a5`) — 0.13.0
 
 Spec: `docs/superpowers/specs/2026-12-19-budge-ai-station-design.md` (part 1). Plan:
 `docs/superpowers/plans/2026-12-19-whole-budge-sync.md`. Phone check: `docs/PHONE-CHECK-WHOLE.md`.
@@ -63,7 +63,7 @@ goes to the server (pins, Space order and drafts stay on the phone); a second ph
 Off: the server copy is deleted in one step (`disable_whole()`), every phone keeps everything. Off is the default, and
 off behaves as before.
 
-**Server** (`supabase/migrations/20261219000001_whole_budge.sql`, applied to `budge-2` 2026-12-20 as `whole_budge`):
+**Server** (`supabase/migrations/20261219000001_whole_budge.sql`, applied to `budge-2` 2026-12-20 as `whole_budge`; the decisions made during the build: `docs/superpowers/plans/2026-12-19-whole-budge-sync-rulings.md`):
 - `spaces.personal` (owner-only, never invited to or joined) and `spaces.unsorted` (one per person, for ideas in no
   Space; never shown as a Space). `guard_personal` trigger; becoming personal deletes the Space's invites.
 - `placements(owner_id, space_id, folder_id, deleted_at)`: which of your Spaces each idea shows in. Owner-only.
