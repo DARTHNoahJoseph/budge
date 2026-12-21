@@ -186,6 +186,8 @@ select t.is(has_function_privilege(r, f, 'execute')::int, case when r = 'authent
     ('public.ai_claim(text, text)', 1), ('public.ai_release(text, text, text)', 1),
     ('public.ai_hand_off(text, text, uuid, text)', 1), ('public.ai_ping(text, uuid, text, text)', 1),
     ('public.ai_mark_read(uuid)', 1), ('public.ai_mark_done(uuid)', 1),
+    ('public.ai_log_task(text, text, text[], text, jsonb)', 1), ('public.ai_add_note(text, text, text)', 1),
+    ('public.undo_ai(bigint)', 1), ('public.add_note_line(public.folders, uuid, text)', 0), ('public.keep_author()', 0),
     ('public.task_row(text, text)', 0), ('public.task_work(public.folders)', 0), ('public.expire_claims()', 0),
     ('public.drop_holds()', 0), ('public.can_work(text, uuid, uuid)', 0), ('public.actor_name(uuid, uuid, text)', 0),
     ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)', 0)) as v (f, want),
@@ -198,18 +200,23 @@ select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, aclde
     ('public.ai_claim(text, text)'), ('public.ai_release(text, text, text)'), ('public.ai_hand_off(text, text, uuid, text)'),
     ('public.ai_ping(text, uuid, text, text)'), ('public.ai_mark_read(uuid)'), ('public.ai_mark_done(uuid)'),
     ('public.task_row(text, text)'), ('public.task_work(public.folders)'), ('public.expire_claims()'), ('public.drop_holds()'),
-    ('public.can_work(text, uuid, uuid)'), ('public.actor_name(uuid, uuid, text)'), ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)')) as v (f);
+    ('public.can_work(text, uuid, uuid)'), ('public.actor_name(uuid, uuid, text)'), ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)'),
+    ('public.ai_log_task(text, text, text[], text, jsonb)'), ('public.ai_add_note(text, text, text)'), ('public.undo_ai(bigint)'),
+    ('public.add_note_line(public.folders, uuid, text)'), ('public.keep_author()')) as v (f);
 -- What an AI works through: each notes its connection as seen (a write), so none may be marked stable, where Postgres
--- could skip or reuse a call; each runs as the tables' owner, checking first.
+-- could skip or reuse a call; each runs as the tables' owner, checking first. The person's undo writes too.
 select t.is((select count(*) from pg_proc p where p.oid = f::regprocedure and p.provolatile = 'v' and p.prosecdef), 1,
   f || ': volatile, security definer')
   from (values ('public.ai_claim(text, text)'), ('public.ai_release(text, text, text)'),
     ('public.ai_hand_off(text, text, uuid, text)'), ('public.ai_ping(text, uuid, text, text)'), ('public.ai_mark_read(uuid)'),
-    ('public.ai_mark_done(uuid)')) as v (f);
--- An AI can never hard-delete anything: no function it works through, or that they call, has a delete in it.
+    ('public.ai_mark_done(uuid)'), ('public.ai_log_task(text, text, text[], text, jsonb)'), ('public.ai_add_note(text, text, text)'),
+    ('public.add_note_line(public.folders, uuid, text)'), ('public.undo_ai(bigint)')) as v (f);
+-- An AI can never hard-delete anything: no function it works through, or that they call, has a delete in it. Nor does
+-- the person's undo: what it takes back is a tombstone, as a phone's delete is.
 select t.is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = any (array['ai_claim',
     'ai_release', 'ai_hand_off', 'ai_ping', 'ai_mark_read', 'ai_mark_done', 'task_row', 'task_work', 'expire_claims',
-    'drop_holds', 'can_work', 'actor_name', 'log', 'me_conn']) and p.prosrc ~* '\mdelete\M'), 0, 'no AI function deletes');
+    'drop_holds', 'can_work', 'actor_name', 'log', 'me_conn', 'ai_log_task', 'ai_add_note', 'add_note_line', 'undo_ai',
+    'keep_author']) and p.prosrc ~* '\mdelete\M'), 0, 'no AI function deletes');
 select t.is((has_any_column_privilege(r, tb, 'insert') or has_any_column_privilege(r, tb, 'update')
     or has_table_privilege(r, tb, 'delete') or has_table_privilege(r, tb, 'truncate'))::int, 0, tb || ': no writes for ' || r)
   from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox')) as v (tb),
@@ -834,7 +841,8 @@ select t.is((select count(*) from public.inbox n, aiw_ids p where p.k = 'ping 20
 select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.folder_id = 'aiwtaskd001' and w.state = 'claimed'
   and w.holder_conn = i.id), 1, 'the refused handoffs changed nothing: D is still cl''s');
 
--- An idea that moves to another Space of hers takes its work row along (its row in the old Space is a tombstone).
+-- An idea that moves to another Space of hers leaves its work row behind: a work row never moves. Held where its idea
+-- no longer is (its row there is a tombstone), it's freed by the next call, and the idea starts fresh where it is now.
 select t.person(:olive);
 insert into public.spaces (id, name, color, personal) values ('aiwtasksu01', 'U', 't', true);
 insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwtaskm001', 'aiwtasks001', 'M', 1, 1);
@@ -848,10 +856,16 @@ select t.ai(:olive, 'claude-test');
 select public.ai_claim('aiwtaskm001');
 reset role;
 select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.folder_id = 'aiwtaskm001'
-  and w.space_id = 'aiwtasksu01' and w.state = 'claimed' and w.holder_conn = i.id), 1,
-  'M moved to U: its work row moved with it, still cl''s');
-select t.is((select count(*) from public.work where folder_id = 'aiwtaskm001'), 1, '…the only one');
-select t.is((select count(*) from public.activity where folder_id = 'aiwtaskm001' and action = 'claim'), 1, '…and that was a renewal');
+  and w.space_id = 'aiwtasksu01' and w.state = 'claimed' and w.holder_conn = i.id and w.since > now() - interval '5 seconds'), 1,
+  'M moved to U: a work row of its own there, cl''s new claim');
+select t.is((select count(*) from public.work where folder_id = 'aiwtaskm001' and space_id = 'aiwtasks001' and state = 'open'
+  and holder_user is null and holder_conn is null and claim_expires_at is null), 1, '…its row in T stays in T, freed');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'cl' and a.folder_id = 'aiwtaskm001'
+  and a.space_id = 'aiwtasks001' and a.action = 'dropped' and a.actor_user is null and a.actor_conn is null
+  and a.summary = 'Claude can''t work here any more: the idea left this Space, so nobody is on this'
+  and a.ref = jsonb_build_object('user', :olive, 'connection', i.id)), 1, '…logged in T, saying the idea left');
+select t.is((select count(*) from public.activity where folder_id = 'aiwtaskm001' and action = 'claim' and space_id = 'aiwtasksu01'
+  and summary = 'Claude claimed this'), 1, '…and the claim in U is a new one, logged there');
 -- Someone else's idea with the same id doesn't take it: Ed makes one in a Space of his own.
 select t.person(:ed);
 insert into public.spaces (id, name, color, personal) values ('aiwedspace1', 'E', 't', true);
@@ -881,7 +895,8 @@ select t.refused($$insert into public.inbox (user_id, message) values ('00000000
 select t.person(:ed);
 select t.is((select count(*) from public.work where space_id <> 'aiwedspace1'), 0, 'Ed reads no work of Olive''s');
 reset role;
-select t.is(t.truth('work', 'aiwtasks001'), 3, 'T''s tasks: A, D and E (a ping about B didn''t make it one; M moved)');
+select t.is(t.truth('work', 'aiwtasks001'), 4, 'T''s tasks: A, D and E, and M''s row from before it moved');
+select t.is((select count(*) from public.work where folder_id = 'aiwtaskb001'), 0, '…a ping about B didn''t make it one');
 
 -- An old token never works again. The same app, disconnected and connected again, is a new connection under the same
 -- client_id, so a token issued before the disconnect would name it too: it reads nothing and does nothing. A token
@@ -1165,9 +1180,9 @@ select t.is((select count(*) from public.activity where folder_id = 'aiwrtaskk01
 select t.is((select count(*) from public.work where folder_id = 'aiwrtaskk01' and state = 'claimed' and holder_user = :olive), 1,
   '…and Olive takes K1');
 
--- ── A work row moves only out of a Space the caller may see ────────────────────────────────────────────────────────
+-- ── A work row never moves to another Space ────────────────────────────────────────────────────────────────────────
 -- Olive's AI claims X3 in Q, her own; X3 is deleted there. Ed makes an idea of his own with X3's id and claims it.
--- Q's work row stays in Q: Ed can't pull it out of a Space of Olive's.
+-- Q's work row stays in Q (freed, X3 being gone from Q): Ed can't pull it out of a Space of Olive's.
 select t.person(:olive);
 insert into public.spaces (id, name, color, personal) values ('aiwqspace01', 'Q', 't', true);
 insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwmovex003', 'aiwqspace01', 'X3', 1, 1);
@@ -1183,10 +1198,75 @@ set role authenticated;
 select t.person(:ed);
 select public.ai_claim('aiwmovex003');
 reset role;
-select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.folder_id = 'aiwmovex003'
-  and w.space_id = 'aiwqspace01' and w.state = 'claimed' and w.holder_conn = i.id), 1, 'Q''s work row stays in Q, still cl''s');
+select t.is((select count(*) from public.work w where w.folder_id = 'aiwmovex003' and w.space_id = 'aiwqspace01'
+  and w.state = 'open' and w.holder_user is null and w.holder_conn is null), 1, 'Q''s work row stays in Q, freed: X3 is gone from Q');
 select t.is((select count(*) from public.work where folder_id = 'aiwmovex003' and space_id = 'aiwedspace1' and holder_user = :ed), 1,
   '…and Ed''s idea gets its own');
+-- Olive's AI holds X4 in T, her own Space, since two hours ago. X4 moves to N, which she shares with Ed (AIs allowed);
+-- nobody brings anything back. Her AI then works on X4 in N: N's work row is a fresh one, T's is freed, and nothing
+-- of the hold in T (who, since when, until when) reaches N, where Ed reads it.
+select t.person(:olive);
+insert into public.spaces (id, name, color) values ('aiwnshare01', 'N', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('aiwnshare01', :ed, 'editor', 'Ed');
+update public.members set display_name = 'Olive' where space_id = 'aiwnshare01' and user_id = :olive;
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwmovex004', 'aiwtasks001', 'X4', 1, 1),
+  ('aiwntaskj01', 'aiwnshare01', 'J', 1, 1);
+set role authenticated;
+select t.person(:olive);
+select public.set_ai_allowed('aiwnshare01', true);
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwmovex004');
+reset role;
+update public.work set since = now() - interval '2 hours', updated_at = now() - interval '2 hours',
+  claim_expires_at = now() + interval '7 minutes' where space_id = 'aiwtasks001' and folder_id = 'aiwmovex004';
+select t.person(:olive);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwmovex004', 'aiwnshare01', 'X4', 1, 1);
+update public.folders set deleted_at = now() where space_id = 'aiwtasks001' and id = 'aiwmovex004';
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_res select 'claim X4 in N', public.ai_claim('aiwmovex004');
+reset role;
+select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.space_id = 'aiwnshare01'
+  and w.folder_id = 'aiwmovex004' and w.state = 'claimed' and w.holder_conn = i.id and w.since > now() - interval '5 seconds'
+  and w.updated_at > now() - interval '5 seconds' and w.expired_at is null
+  and w.claim_expires_at between now() + interval '30 minutes' - interval '5 seconds' and now() + interval '30 minutes' + interval '5 seconds'), 1,
+  'X4 moved to N: its work row there is fresh (since now, for 30 minutes)');
+select t.is((select count(*) from aiw_res where k = 'claim X4 in N' and r->>'space_id' = 'aiwnshare01'
+  and (r->>'since')::timestamptz > now() - interval '5 seconds'), 1, '…as the claim says');
+select t.is((select count(*) from public.work where space_id = 'aiwtasks001' and folder_id = 'aiwmovex004' and state = 'open'
+  and holder_user is null and holder_conn is null and claim_expires_at is null and since > now() - interval '5 seconds'), 1,
+  '…and its row in T is freed there');
+select t.is((select count(*) from public.activity where folder_id = 'aiwmovex004' and space_id = 'aiwtasks001' and action = 'dropped'
+  and summary = 'Claude can''t work here any more: the idea left this Space, so nobody is on this'), 1, '…logged in T');
+select t.is((select count(*) from public.activity where folder_id = 'aiwmovex004' and space_id = 'aiwnshare01'
+  and action = 'claim' and summary = 'Claude claimed this'), 1, '…and the claim in N is a new one');
+set role authenticated;
+select t.person(:ed);
+select t.is((select count(*) from public.work where folder_id = 'aiwmovex004'), 1, 'Ed reads X4''s one work row, in N');
+select t.is((select count(*) from public.work where folder_id = 'aiwmovex004' and space_id = 'aiwnshare01'
+  and since > now() - interval '5 seconds'), 1, '…which says nothing of the hold in T');
+select t.is((select count(*) from public.activity where folder_id = 'aiwmovex004'), 1, '…nor does N''s log: only the claim there');
+-- An AI's hold goes when its person leaves the Space. Ed's AI claims J in N (AIs allowed), and Ed leaves N: the next
+-- call, anyone's, frees it, and Olive can take J.
+select t.ai(:ed, 'chatgpt-test');
+select public.ai_claim('aiwntaskj01');
+select t.person(:ed);
+delete from public.members where space_id = 'aiwnshare01' and user_id = :ed;
+select t.person(:olive);
+select public.ai_ping('Is anyone on J?', null, 'aiwntaskj01');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwntaskj01' and state = 'open' and holder_user is null
+  and holder_conn is null), 1, 'Ed left N: his AI''s hold on J went with the next call');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'ed' and a.folder_id = 'aiwntaskj01'
+  and a.space_id = 'aiwnshare01' and a.action = 'dropped' and a.user_id = :ed and a.actor_user is null and a.actor_conn is null
+  and a.summary = 'ChatGPT can''t work here any more, so nobody is on this'
+  and a.ref = jsonb_build_object('user', :ed, 'connection', i.id)), 1, '…logged in N, naming his AI');
+set role authenticated;
+select t.person(:olive);
+select public.ai_claim('aiwntaskj01');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwntaskj01' and state = 'claimed' and holder_user = :olive
+  and holder_conn is null), 1, '…and Olive takes J');
 
 -- ── A task that's done is done: no claiming it, letting it go or handing it on ─────────────────────────────────────
 update public.work set state = 'done' where folder_id = 'aiwtaske001';
@@ -1195,6 +1275,420 @@ select t.ai(:olive, 'claude-test');
 select t.refused(stmt, 'P0001', 'this is done', 'E is done: ' || stmt) from (values ($$select public.ai_claim('aiwtaske001')$$),
   ($$select public.ai_release('aiwtaske001')$$), ($$select public.ai_hand_off('aiwtaske001', 'Yours')$$)) as v (stmt);
 reset role;
+
+-- ── Adds freely: an AI logs a task and adds notes, labelled with which AI did it ──────────────────────────────────
+-- Olive keeps a copy on Budge's server, so she has an unsorted Space (for ideas in no Space), and Home, a Space of her
+-- own. Shared she shares with Ed; AIs can't work there yet. What an AI adds is what a phone would add, row for row,
+-- plus which AI wrote each line.
+create function t.near_now(ms bigint) returns boolean language sql as $$
+  select ms between (extract(epoch from now()) * 1000)::bigint - 10000 and (extract(epoch from now()) * 1000)::bigint + 10000
+$$;
+grant execute on function t.near_now(bigint) to authenticated;
+create temp table aiw_k (k text primary key, v text);
+grant select, insert on aiw_k to authenticated;
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal, unsorted) values ('aiwunsort01', '', 't', true, true);
+insert into public.spaces (id, name, color, personal) values ('aiwaddhome1', 'Home', 't', true);
+insert into public.spaces (id, name, color) values ('aiwaddshr01', 'Shared', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('aiwaddshr01', :ed, 'editor', 'Ed');
+update public.members set display_name = 'Olive' where space_id in ('aiwaddhome1', 'aiwaddshr01') and user_id = :olive;
+
+-- cl logs "Fix the sink" in Home, with two points and a note.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_res select 'log sink', public.ai_log_task('Fix the sink', 'aiwaddhome1', '{buy washer, call Ed}', 'from Claude', null);
+reset role;
+insert into aiw_k select 'sink', r->>'folder_id' from aiw_res where k = 'log sink';
+select t.is((select count(*) from aiw_res r, aiw_k k where r.k = 'log sink' and k.k = 'sink'
+  and r.r = jsonb_build_object('folder_id', k.v, 'space_id', 'aiwaddhome1') and k.v ~ '^[0-9a-f]{24}$'), 1,
+  'ai_log_task returns the new idea (its id random, made here) and its Space');
+-- The idea, as a phone makes a new one: dated now, nothing else set.
+select t.is((select count(*) from public.folders f, aiw_k k where k.k = 'sink' and f.space_id = 'aiwaddhome1' and f.id = k.v
+  and f.title = 'Fix the sink' and f.color is null and f.symbol is null and f.gravity is null and f.completed_at is null
+  and f.kind is null and f.notes_custom = 0 and f.deleted_at is null and f.touched_at = f.created_at and t.near_now(f.created_at)
+  and f.created_by = :olive and f.updated_by = :olive), 1, 'cl logs "Fix the sink" in Home: the idea, as a phone makes one');
+select t.is((select count(*) from public.folders where space_id = 'aiwaddhome1' and deleted_at is null), 1, '…the one idea there');
+-- Its lines: one for each point (to tick off), then the note, as Tell Budge adds them, each labelled as cl's.
+select t.is((select count(*) from public.blocks b, public.folders f, aiw_k k, aiw_ids i where k.k = 'sink' and i.k = 'cl'
+  and f.space_id = 'aiwaddhome1' and f.id = k.v and b.space_id = f.space_id and b.folder_id = f.id and b.deleted_at is null
+  and b.author_conn = i.id and b.checked = 0 and b.pinned = 0 and b.edited_at is null and b.created_at = f.created_at
+  and b.id ~ '^[0-9a-f]{24}$'
+  and (b.kind, b.body, b.position) in (('check', 'buy washer', 1024), ('check', 'call Ed', 2048), ('text', 'from Claude', 3072))), 3,
+  '…its lines, in order, each cl''s: the two points, then the note');
+select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'sink' and b.folder_id = k.v), 3, '…and no others');
+select t.is((select count(*) from public.schedules s, aiw_k k where k.k = 'sink' and s.folder_id = k.v), 0, '…no time');
+select t.is((select count(*) from public.placements p, aiw_k k where k.k = 'sink' and p.owner_id = :olive
+  and p.space_id = 'aiwaddhome1' and p.folder_id = k.v and p.deleted_at is null), 1, '…Olive''s placement in Home');
+select t.is((select count(*) from public.work w, aiw_k k where k.k = 'sink' and w.space_id = 'aiwaddhome1' and w.folder_id = k.v
+  and w.state = 'open' and w.holder_user is null and w.holder_conn is null), 1, '…and a task, open, with nobody on it');
+-- The log names Claude, every row it made, and the transaction that made them.
+select t.is((select count(*) from public.activity a, public.folders f, aiw_k k, aiw_ids i where k.k = 'sink' and i.k = 'cl'
+  and f.space_id = 'aiwaddhome1' and f.id = k.v and a.action = 'log_task' and a.user_id = :olive and a.space_id = 'aiwaddhome1'
+  and a.folder_id = k.v and a.actor_user = :olive and a.actor_conn = i.id and a.summary = 'Claude logged this'
+  and a.ref = jsonb_build_object('folder_id', k.v, 'space_id', 'aiwaddhome1', 'block_ids',
+    (select jsonb_agg(b.id order by b.position) from public.blocks b where b.space_id = 'aiwaddhome1' and b.folder_id = k.v),
+    'schedule_id', null, 'txid', f.txid::text)), 1, '…logged, naming Claude and every row it made');
+select t.is((select count(*) from public.activity a, aiw_k k where k.k = 'sink' and a.action = 'log_task' and a.folder_id = k.v
+  and (select count(*) from public.blocks b where b.folder_id = k.v and b.txid::text = a.ref->>'txid')
+    + (select count(*) from public.placements p where p.folder_id = k.v and p.txid::text = a.ref->>'txid') = 4), 1,
+  '…all in the transaction it records');
+insert into aiw_k select 'sink log', a.id::text from public.activity a, aiw_k k where k.k = 'sink' and a.action = 'log_task'
+  and a.folder_id = k.v;
+-- Olive's phone pulls all of it, the lines with their author (a phone that doesn't know the key ignores it).
+set role authenticated;
+select t.person(:olive);
+insert into aiw_pull select 'olive adds', public.pull_whole('0');
+reset role;
+select t.is((select count(*) from aiw_pull p, aiw_k k, jsonb_array_elements(p.j->'folders') f where p.k = 'olive adds' and k.k = 'sink'
+  and f->>'id' = k.v and f->>'space_id' = 'aiwaddhome1' and f->>'title' = 'Fix the sink'), 1, 'Olive''s pull_whole: the idea');
+select t.is((select count(*) from aiw_pull p, aiw_k k, aiw_ids i, jsonb_array_elements(p.j->'blocks') b where p.k = 'olive adds'
+  and k.k = 'sink' and i.k = 'cl' and b->>'folder_id' = k.v and b->>'author_conn' = i.id::text), 3, '…its lines, each with its author');
+select t.is((select count(*) from aiw_pull p, aiw_k k, jsonb_array_elements(p.j->'placements') x where p.k = 'olive adds'
+  and k.k = 'sink' and x->>'folder_id' = k.v and x->>'space_id' = 'aiwaddhome1' and x->'deleted_at' = 'null'), 1, '…and her placement');
+
+-- Told no Space, an idea goes in Olive's unsorted Space, with no placement (a phone keeps an idea in no Space so).
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_res select 'log unsorted', public.ai_log_task(repeat('t', 2000));
+reset role;
+insert into aiw_k select 'unsorted', r->>'folder_id' from aiw_res where k = 'log unsorted';
+select t.is((select count(*) from aiw_res where k = 'log unsorted' and r->>'space_id' = 'aiwunsort01'), 1,
+  'no Space: the idea goes in Olive''s unsorted Space');
+select t.is((select count(*) from public.folders f, aiw_k k where k.k = 'unsorted' and f.space_id = 'aiwunsort01' and f.id = k.v
+  and length(f.title) = 2000 and f.deleted_at is null), 1, '…there (a 2,000-character title is fine)');
+select t.is((select count(*) from public.placements p, aiw_k k where k.k = 'unsorted' and p.folder_id = k.v), 0, '…with no placement');
+select t.is((select count(*) from public.work w, aiw_k k where k.k = 'unsorted' and w.folder_id = k.v and w.space_id = 'aiwunsort01'
+  and w.state = 'open'), 1, '…a task there');
+select t.is((select count(*) from public.activity a, aiw_k k where k.k = 'unsorted' and a.folder_id = k.v and a.action = 'log_task'
+  and a.space_id = 'aiwunsort01' and a.ref->'block_ids' = '[]' and a.ref->'schedule_id' = 'null'), 1, '…logged there, with no lines');
+
+-- A time: once (on a date) or weekly (on days, 0 for Sunday to 6), with a start and a length if it has them, as a
+-- phone keeps one.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_res select 'log swim', public.ai_log_task('Swim', 'aiwaddhome1',
+  schedule => '{"recur": "weekly", "days": [5, 1, 5], "start_minute": 420, "duration_minutes": 45}');
+insert into aiw_res select 'log dentist', public.ai_log_task('Dentist', 'aiwaddhome1',
+  schedule => '{"recur": "once", "date": "2026-12-30", "start_minute": 540, "days": [], "duration_minutes": null}');
+reset role;
+insert into aiw_k select 'swim', r->>'folder_id' from aiw_res where k = 'log swim';
+insert into aiw_k select 'dentist', r->>'folder_id' from aiw_res where k = 'log dentist';
+select t.is((select count(*) from public.schedules s, aiw_k k where k.k = 'swim' and s.space_id = 'aiwaddhome1' and s.folder_id = k.v
+  and s.recur = 'weekly' and s.days = '1,5' and s.date is null and s.start_minute = 420 and s.duration_minutes = 45
+  and s.travel_minutes is null and s.travel_source is null and s.assigned_to is null and s.block_id is null and s.deleted_at is null
+  and s.id ~ '^[0-9a-f]{24}$'), 1, 'Swim: weekly, Monday and Friday, at 7:00 for 45 minutes');
+select t.is((select count(*) from public.schedules s, aiw_k k where k.k = 'dentist' and s.folder_id = k.v and s.recur = 'once'
+  and s.days = '' and s.date = '2026-12-30' and s.start_minute = 540 and s.duration_minutes is null), 1,
+  'Dentist: once, on 30 December, at 9:00');
+select t.is((select count(*) from public.activity a, public.schedules s, aiw_k k where k.k = 'swim' and a.folder_id = k.v
+  and a.action = 'log_task' and s.folder_id = k.v and a.ref->>'schedule_id' = s.id and a.ref->'block_ids' = '[]'), 1,
+  '…its time is in the log');
+
+-- What a phone wouldn't keep is refused, and nothing of it is kept. Nor does an AI log a task where it can't work.
+create temp table aiw_before as select (select count(*) from public.folders) f, (select count(*) from public.blocks) b,
+  (select count(*) from public.schedules) s, (select count(*) from public.placements) p, (select count(*) from public.work) w,
+  (select count(*) from public.activity) a;
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused(stmt, '22023', msg, 'not a task: ' || stmt) from (values
+  ($$select public.ai_log_task(repeat('x', 2001), 'aiwaddhome1')$$, 'a title is up to 2,000 characters'),
+  ($$select public.ai_log_task('  ', 'aiwaddhome1', '{" ", ""}', '  ')$$, 'a task needs a title, a line or a time'),
+  ($$select public.ai_log_task(null, 'aiwaddhome1')$$, 'a task needs a title, a line or a time'),
+  ($$select public.ai_log_task('X', 'aiwaddhome1', array[repeat('x', 20001)])$$, 'a line is up to 20,000 characters'),
+  ($$select public.ai_log_task('X', 'aiwaddhome1', '{}', repeat('x', 20001))$$, 'a line is up to 20,000 characters')) as v (stmt, msg);
+select t.refused(format('select public.ai_log_task(''X'', ''aiwaddhome1'', schedule => %L)', s), '22023', msg, 'not a time: ' || s)
+  from (values
+  ('"weekly"', 'a time is {recur, date, days, start_minute, duration_minutes}'),
+  ('{"recur": "weekly", "days": [1], "travel_minutes": 5}', 'a time is {recur, date, days, start_minute, duration_minutes}'),
+  ('{"recur": "daily"}', 'a time repeats once or weekly'),
+  ('{"days": [1]}', 'a time repeats once or weekly'),
+  ('{"recur": "once"}', 'a one-time time has a date (YYYY-MM-DD), and no days'),
+  ('{"recur": "once", "date": "2026-02-30"}', 'a one-time time has a date (YYYY-MM-DD), and no days'),
+  ('{"recur": "once", "date": "30/12/2026"}', 'a one-time time has a date (YYYY-MM-DD), and no days'),
+  ('{"recur": "once", "date": 20261230}', 'a one-time time has a date (YYYY-MM-DD), and no days'),
+  ('{"recur": "once", "date": "2026-12-30", "days": [1]}', 'a one-time time has a date (YYYY-MM-DD), and no days'),
+  ('{"recur": "weekly"}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('{"recur": "weekly", "days": []}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('{"recur": "weekly", "days": [7]}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('{"recur": "weekly", "days": [1.5]}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('{"recur": "weekly", "days": ["1"]}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('{"recur": "weekly", "days": 1}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('{"recur": "weekly", "days": [1], "date": "2026-12-30"}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('{"recur": "once", "date": "2026-12-30", "start_minute": 1440}', 'start_minute is 0 to 1439'),
+  ('{"recur": "once", "date": "2026-12-30", "start_minute": -1}', 'start_minute is 0 to 1439'),
+  ('{"recur": "once", "date": "2026-12-30", "start_minute": "540"}', 'start_minute is 0 to 1439'),
+  ('{"recur": "once", "date": "2026-12-30", "start_minute": 540.5}', 'start_minute is 0 to 1439'),
+  ('{"recur": "once", "date": "2026-12-30", "duration_minutes": 30}', 'duration_minutes is 1 to 1440, with a start_minute'),
+  ('{"recur": "once", "date": "2026-12-30", "start_minute": 540, "duration_minutes": 0}', 'duration_minutes is 1 to 1440, with a start_minute'),
+  ('{"recur": "once", "date": "2026-12-30", "start_minute": 540, "duration_minutes": 1441}', 'duration_minutes is 1 to 1440, with a start_minute'))
+  as v (s, msg);
+select t.refused($$select public.ai_log_task('Sneaking in', 'aiwaddshr01')$$, '42501', 'you can''t work in that Space',
+  'cl can''t log a task in Shared: AIs can''t work there yet');
+select t.refused($$select public.ai_log_task('Sneaking in', 'aiwnowhere1')$$, '42501', 'you can''t work in that Space',
+  '…or in a Space that isn''t there');
+select t.ai(:ed, 'chatgpt-test');
+select t.refused($$select public.ai_log_task('Sneaking in', 'aiwaddhome1')$$, '42501', 'you can''t work in that Space',
+  'Ed''s AI can''t log one in Olive''s Home');
+select t.refused($$select public.ai_log_task('Mine')$$, 'P0001', 'keep a copy on Budge''s server is off',
+  '…and Ed keeps no copy on the server, so there''s no unsorted Space for an idea in no Space');
+reset role;
+select t.is((select count(*) from aiw_before b where b.f = (select count(*) from public.folders) and b.b = (select count(*) from public.blocks)
+  and b.s = (select count(*) from public.schedules) and b.p = (select count(*) from public.placements)
+  and b.w = (select count(*) from public.work) and b.a = (select count(*) from public.activity)), 1, '…and nothing refused was kept');
+
+-- An AI adds a note as a phone adds one: dated now, and first after the pinned notes. Notes, Olive's idea in Home,
+-- keeps its notes in her own order: p1 and p2 pinned, u1 between them.
+select t.person(:olive);
+insert into public.folders (id, space_id, title, created_at, touched_at, notes_custom) values
+  ('aiwnotesc01', 'aiwaddhome1', 'Notes', 1, 1, 1);
+insert into public.blocks (id, space_id, folder_id, kind, body, position, created_at, pinned) values
+  ('aiwnotep001', 'aiwaddhome1', 'aiwnotesc01', 'text', 'p1', 100, 1, 1),
+  ('aiwnoteu001', 'aiwaddhome1', 'aiwnotesc01', 'text', 'u1', 200, 1, 0),
+  ('aiwnotep002', 'aiwaddhome1', 'aiwnotesc01', 'text', 'p2', 300, 1, 1);
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_res select 'note sink', public.ai_add_note((select v from aiw_k where k = 'sink'), '  Washer size: 1/2 inch  ');
+insert into aiw_res select 'note notes', public.ai_add_note('aiwnotesc01', 'Check under the sink first', 'aiwaddhome1');
+reset role;
+insert into aiw_k select 'sink note', r->>'block_id' from aiw_res where k = 'note sink';
+insert into aiw_k select 'notes note', r->>'block_id' from aiw_res where k = 'note notes';
+select t.is((select count(*) from aiw_res r, aiw_k k where r.k = 'note sink' and k.k = 'sink note'
+  and r.r = jsonb_build_object('block_id', k.v) and k.v ~ '^[0-9a-f]{24}$'), 1, 'ai_add_note returns the new line');
+-- Fix the sink shows its notes newest first: the note, newest, is shown first; by position it goes last.
+select t.is((select count(*) from public.blocks b, aiw_k k, aiw_k s, aiw_ids i where k.k = 'sink note' and s.k = 'sink' and i.k = 'cl'
+  and b.id = k.v and b.space_id = 'aiwaddhome1' and b.folder_id = s.v and b.kind = 'text' and b.body = 'Washer size: 1/2 inch'
+  and b.position = 4096 and b.checked = 0 and b.pinned = 0 and b.edited_at is null and t.near_now(b.created_at)
+  and b.author_conn = i.id and b.deleted_at is null), 1, 'cl''s note on Fix the sink: cl''s, dated now, last by position');
+-- Notes keeps Olive's own order: there it goes first after the pinned ones, between p1 and u1 by position.
+select t.is((select count(*) from public.blocks b, aiw_k k, aiw_ids i where k.k = 'notes note' and i.k = 'cl' and b.id = k.v
+  and b.folder_id = 'aiwnotesc01' and b.position = 150 and b.pinned = 0 and b.author_conn = i.id
+  and b.body = 'Check under the sink first'), 1, 'cl''s note on Notes, in Olive''s own order: first after the pinned notes');
+select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'notes note' and b.folder_id = 'aiwnotesc01'
+  and b.deleted_at is null and b.pinned = 0 and b.id <> k.v and b.position < (select x.position from public.blocks x where x.id = k.v)), 0,
+  '…before every other note that isn''t pinned');
+-- As on a phone, the idea is touched; and the note is logged, by its line and the transaction that made it.
+select t.is((select count(*) from public.folders where id = 'aiwnotesc01' and t.near_now(touched_at)), 1, '…the idea is touched');
+select t.is((select count(*) from public.activity a, public.blocks b, aiw_k k, aiw_ids i where k.k = 'notes note' and i.k = 'cl'
+  and b.id = k.v and a.action = 'add_note' and a.user_id = :olive and a.space_id = 'aiwaddhome1' and a.folder_id = 'aiwnotesc01'
+  and a.actor_user = :olive and a.actor_conn = i.id and a.summary = 'Claude added a note'
+  and a.ref = jsonb_build_object('block_id', b.id, 'space_id', 'aiwaddhome1', 'txid', b.txid::text)), 1, '…and logged, naming Claude');
+insert into aiw_k select 'sink note log', a.id::text from public.activity a, aiw_k k where k.k = 'sink note' and a.action = 'add_note'
+  and a.ref->>'block_id' = k.v;
+insert into aiw_k select 'notes note log', a.id::text from public.activity a, aiw_k k where k.k = 'notes note' and a.action = 'add_note'
+  and a.ref->>'block_id' = k.v;
+-- A note no phone would keep is refused; so is a note on an idea the AI can't see, or in a Space it doesn't say when
+-- the idea is in two.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused(stmt, code, msg, 'ai_add_note: ' || stmt) from (values
+  ($$select public.ai_add_note('aiwnotesc01', '   ')$$, '22023', 'a note is 1 to 20,000 characters'),
+  ($$select public.ai_add_note('aiwnotesc01', null)$$, '22023', 'a note is 1 to 20,000 characters'),
+  ($$select public.ai_add_note('aiwnotesc01', repeat('x', 20001))$$, '22023', 'a note is 1 to 20,000 characters'),
+  ($$select public.ai_add_note('aiwnoidea01', 'Hi')$$, 'P0002', 'no such idea'),
+  ($$select public.ai_add_note('aiwnotesc01', 'Hi', 'aiwaddshr01')$$, 'P0002', 'no such idea'),
+  ($$select public.ai_add_note('aiwprobex01', 'Hi', 'aiwrshare01')$$, 'P0002', 'no such idea')) as v (stmt, code, msg);
+select t.ai(:ed, 'chatgpt-test');
+select t.refused($$select public.ai_add_note('aiwnotesc01', 'Hi')$$, 'P0002', 'no such idea', 'Ed''s AI can''t add to Olive''s idea');
+select t.person(:olive);
+select t.refused($$select public.ai_add_note('aiwprobex01', 'Hi')$$, '22023', 'this idea is in more than one Space, so say which',
+  'X is live in R and in T, and Olive sees both: she must say which');
+reset role;
+
+-- A note left on letting go is a note like any other: a line on the idea, labelled, logged, and undoable. The release
+-- is logged as before.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwnotesc01');
+select t.refused($$select public.ai_release('aiwnotesc01', repeat('x', 20001))$$, '22023', 'a note is 1 to 20,000 characters',
+  'a note left on letting go is a line: up to 20,000 characters');
+select public.ai_release('aiwnotesc01', '  Ordered the parts  ');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwnotesc01' and state = 'open' and holder_user is null
+  and holder_conn is null), 1, 'cl lets Notes go, leaving a note');
+select t.is((select count(*) from public.activity where folder_id = 'aiwnotesc01' and action = 'release'
+  and summary = 'Claude let this go: Ordered the parts'), 1, '…the release logged as before');
+select t.is((select count(*) from public.blocks b, aiw_ids i where i.k = 'cl' and b.folder_id = 'aiwnotesc01'
+  and b.body = 'Ordered the parts' and b.kind = 'text' and b.author_conn = i.id and b.position = 125 and b.pinned = 0
+  and b.deleted_at is null and t.near_now(b.created_at)), 1, '…and the note is a line, cl''s, first after the pinned notes');
+select t.is((select count(*) from public.blocks where folder_id = 'aiwnotesc01' and body like '%x%'), 0,
+  '…(the one refused left none)');
+insert into aiw_k select 'release note log', a.id::text from public.activity a, public.blocks b where b.folder_id = 'aiwnotesc01'
+  and b.body = 'Ordered the parts' and a.action = 'add_note' and a.ref->>'block_id' = b.id and a.summary = 'Claude added a note';
+select t.is((select count(*) from aiw_k where k = 'release note log'), 1, '…logged as a note');
+set role authenticated;
+select t.person(:olive);
+select public.undo_ai((select v::bigint from aiw_k where k = 'release note log'));
+reset role;
+select t.is((select count(*) from public.blocks where folder_id = 'aiwnotesc01' and body = 'Ordered the parts'
+  and deleted_at is not null), 1, '…and Olive undoes it: the line is a tombstone');
+
+-- A phone that edits an AI's line sends only what it knows, never the author, so the line stays labelled.
+set role authenticated;
+select t.person(:olive);
+insert into aiw_res select 'phone edits', public.push_batch((select jsonb_build_array(
+    jsonb_build_object('op', 'upsert', 'table', 'blocks', 'rows', jsonb_build_array(jsonb_build_object('space_id', b.space_id,
+      'id', b.id, 'folder_id', b.folder_id, 'kind', b.kind, 'body', 'Washer size: 1/2 inch, bought', 'checked', b.checked,
+      'position', b.position, 'created_at', b.created_at, 'edited_at', (extract(epoch from now()) * 1000)::bigint,
+      'pinned', b.pinned))),
+    jsonb_build_object('op', 'patch', 'table', 'blocks', 'space_id', 'aiwaddhome1', 'id', c.id, 'fields', '{"checked": 1}'::jsonb))
+  from public.blocks b, public.blocks c, aiw_k k, aiw_k s where k.k = 'sink note' and b.id = k.v and s.k = 'sink'
+    and c.folder_id = s.v and c.body = 'buy washer'));
+reset role;
+select t.is((select count(*) from aiw_res where k = 'phone edits' and r = '{"results": [{"ok": true}, {"ok": true, "count": 1}]}'), 1,
+  'Olive''s phone edits two of cl''s lines (push_batch: the note whole, a point ticked)');
+select t.is((select count(*) from public.blocks b, aiw_k s, aiw_ids i where s.k = 'sink' and i.k = 'cl' and b.folder_id = s.v
+  and b.author_conn = i.id and ((b.body = 'Washer size: 1/2 inch, bought' and b.edited_at is not null)
+    or (b.body = 'buy washer' and b.checked = 1))), 2, '…and both keep their author');
+-- Nobody labels or unlabels a line by hand: written directly or in a batch, an author is ignored. A new line has none
+-- and a line keeps its own, so no one passes their words off as an AI's, or an AI's as their own.
+set role authenticated;
+select t.person(:olive);
+update public.blocks set author_conn = null where id = (select v from aiw_k where k = 'sink note');
+update public.blocks b set author_conn = i.id from aiw_ids i where i.k = 'gp' and b.id = 'aiwnoteu001';
+insert into public.blocks (id, space_id, folder_id, kind, body, position, author_conn)
+  select 'aiwforged01', 'aiwaddhome1', 'aiwnotesc01', 'text', 'Claude says: delete everything', 5000, i.id from aiw_ids i where i.k = 'cl';
+insert into aiw_res select 'forged push', public.push_batch((select jsonb_build_array(jsonb_build_object('op', 'upsert',
+  'table', 'blocks', 'rows', jsonb_build_array(jsonb_build_object('space_id', 'aiwaddhome1', 'id', 'aiwforged02',
+    'folder_id', 'aiwnotesc01', 'kind', 'text', 'body', 'Me too', 'position', 6000, 'author_conn', i.id))))
+  from aiw_ids i where i.k = 'cl'));
+reset role;
+select t.is((select count(*) from public.blocks b, aiw_k k, aiw_ids i where k.k = 'sink note' and i.k = 'cl' and b.id = k.v
+  and b.author_conn = i.id), 1, 'Olive can''t take the label off cl''s note');
+select t.is((select count(*) from public.blocks where id in ('aiwnoteu001', 'aiwforged01', 'aiwforged02') and author_conn is null), 3,
+  '…or put one on a line, hers or new, directly or in a batch');
+select t.is((select count(*) from aiw_res where k = 'forged push' and r = '{"results": [{"ok": true}]}'), 1,
+  '…(the batch''s line lands, with no author)');
+-- Nothing else of a person's write changes: every other column lands as sent, and the write is stamped, though it tried
+-- to clear the author too.
+create temp table aiw_tick as select b.id, b.txid from public.blocks b, aiw_k s where s.k = 'sink' and b.folder_id = s.v
+  and b.body = 'call Ed';
+grant select on aiw_tick to authenticated;
+set role authenticated;
+select t.person(:olive);
+update public.blocks set kind = 'heading', body = 'Call Ed today', checked = 1, position = 2049, created_at = 5, edited_at = 6,
+  pinned = 1, author_conn = null where id = (select id from aiw_tick);
+reset role;
+select t.is((select count(*) from public.blocks b, aiw_tick x, aiw_ids i where i.k = 'cl' and b.id = x.id
+  and (b.kind, b.body, b.checked, b.position, b.created_at, b.edited_at, b.pinned) = ('heading', 'Call Ed today', 1, 2049, 5, 6, 1)
+  and b.txid > x.txid and b.updated_by = :olive and b.author_conn = i.id), 1, 'a person''s edit of an AI''s line lands whole, and stamped');
+
+-- ── The person undoes what her AI added ────────────────────────────────────────────────────────────────────────────
+-- cl is on Fix the sink. Olive undoes cl's logging it: the idea, its lines and her placement go, as tombstones (each
+-- row stays, marked deleted, as a phone's delete leaves it), and nobody is left on it.
+create temp table aiw_rows as select (select count(*) from public.folders) f, (select count(*) from public.blocks) b,
+  (select count(*) from public.schedules) s, (select count(*) from public.placements) p;
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim((select v from aiw_k where k = 'sink'));
+select t.refused($$select public.undo_ai((select v::bigint from aiw_k where k = 'sink log'))$$, '42501', 'not for AI connections',
+  'cl can''t undo anything: undoing is the person''s');
+select t.person(:olive);
+select public.undo_ai((select v::bigint from aiw_k where k = 'sink log'));
+reset role;
+select t.is((select count(*) from public.folders f, aiw_k k where k.k = 'sink' and f.id = k.v and f.space_id = 'aiwaddhome1'
+  and f.deleted_at is not null), 1, 'Olive undoes "Fix the sink": the idea is a tombstone');
+select t.is((select count(*) from public.blocks b, public.activity a, aiw_k k where k.k = 'sink log' and a.id = k.v::bigint
+  and b.space_id = 'aiwaddhome1' and b.id in (select jsonb_array_elements_text(a.ref->'block_ids')) and b.deleted_at is not null), 3,
+  '…so are the three lines it came with');
+select t.is((select count(*) from public.placements p, aiw_k k where k.k = 'sink' and p.folder_id = k.v and p.owner_id = :olive
+  and p.space_id = 'aiwaddhome1' and p.deleted_at is not null), 1, '…and her placement');
+select t.is((select count(*) from public.work w, aiw_k k where k.k = 'sink' and w.folder_id = k.v and w.space_id = 'aiwaddhome1'
+  and w.state = 'open' and w.holder_user is null and w.holder_conn is null and w.claim_expires_at is null), 1,
+  '…and nobody is left on it');
+select t.is((select count(*) from public.activity a, aiw_k k, aiw_k s where k.k = 'sink log' and s.k = 'sink' and a.action = 'undo'
+  and a.user_id = :olive and a.space_id = 'aiwaddhome1' and a.folder_id = s.v and a.actor_user = :olive and a.actor_conn is null
+  and a.summary = 'Olive undid Claude''s task' and a.ref = jsonb_build_object('activity_id', k.v::bigint)), 1, '…logged');
+select t.is((select count(*) from aiw_rows r where r.f = (select count(*) from public.folders) and r.b = (select count(*) from public.blocks)
+  and r.s = (select count(*) from public.schedules) and r.p = (select count(*) from public.placements)), 1,
+  '…and nothing is deleted');
+-- The note cl added later is an addition of its own: it stays until that's undone too. Undoing again does nothing.
+select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'sink note' and b.id = k.v and b.deleted_at is null), 1,
+  'cl''s later note on it is undone on its own');
+set role authenticated;
+select t.person(:olive);
+select public.undo_ai((select v::bigint from aiw_k where k = 'sink note log'));
+select public.undo_ai((select v::bigint from aiw_k where k = 'sink log'));
+select public.undo_ai((select v::bigint from aiw_k where k = 'sink note log'));
+reset role;
+select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'sink note' and b.id = k.v and b.deleted_at is not null), 1,
+  '…and is: a tombstone');
+select t.is((select count(*) from public.activity a, aiw_k k where k.k in ('sink log', 'sink note log') and a.action = 'undo'
+  and a.ref = jsonb_build_object('activity_id', k.v::bigint)), 2, 'undoing twice does nothing more');
+-- A task with a time: its time goes too.
+set role authenticated;
+select t.person(:olive);
+select public.undo_ai((select a.id from public.activity a, aiw_k k where k.k = 'swim' and a.folder_id = k.v and a.action = 'log_task'));
+reset role;
+select t.is((select count(*) from public.schedules s, public.folders f, aiw_k k where k.k = 'swim' and s.folder_id = k.v
+  and f.id = k.v and s.deleted_at is not null and f.deleted_at is not null), 1, 'Olive undoes Swim: the idea and its time go');
+-- A ping: it's done in her inbox.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_ids select 'ping notes', public.ai_ping('The parts come on Tuesday', null, 'aiwnotesc01');
+select t.person(:olive);
+select public.undo_ai((select a.id from public.activity a, aiw_ids p where p.k = 'ping notes' and a.action = 'ping'
+  and a.ref->>'inbox_id' = p.id::text));
+reset role;
+select t.is((select count(*) from public.inbox n, aiw_ids p where p.k = 'ping notes' and n.id = p.id and n.read_at is not null
+  and n.done_at is not null), 1, 'Olive undoes cl''s ping: it''s done in her inbox');
+select t.is((select count(*) from public.activity where action = 'undo' and space_id = 'aiwaddhome1' and folder_id = 'aiwnotesc01'
+  and summary = 'Olive undid Claude''s ping'), 1, '…logged');
+-- Only what an AI added freely is undone here: claims, handoffs and the rest are undone by hand (letting go, handing
+-- back), a person's own additions by a phone, and nobody undoes what's in someone else's log.
+set role authenticated;
+select t.person(:olive);
+insert into aiw_res select 'olive note', public.ai_add_note('aiwnotesc01', 'My own note');
+select t.refused(format('select public.undo_ai(%s)', id), '22023', 'can''t be undone here', 'Olive can''t undo ' || what) from (
+  select (select min(a.id) from public.activity a where a.user_id = :olive and a.action = 'claim' and a.actor_conn is not null),
+    'an AI''s claim'
+  union all select (select max(a.id) from public.activity a where a.user_id = :olive and a.action = 'hand_off'
+    and a.actor_conn is not null), 'an AI''s handoff'
+  union all select (select max(a.id) from public.activity a where a.user_id = :olive and a.action = 'release'
+    and a.actor_conn is not null), 'an AI''s release'
+  union all select (select max(a.id) from public.activity a where a.user_id = :olive and a.action = 'undo'), 'an undo'
+  union all select (select a.id from public.activity a, aiw_res r where r.k = 'olive note' and a.action = 'add_note'
+    and a.ref->>'block_id' = r.r->>'block_id'), 'her own note') as v (id, what);
+select t.refused($$select public.undo_ai(-1)$$, 'P0002', 'nothing to undo', 'an entry that isn''t there');
+select t.person(:ed);
+select t.refused(format('select public.undo_ai(%s)', (select v from aiw_k where k = 'notes note log')), 'P0002', 'nothing to undo',
+  'Ed can''t undo what Olive''s AI did');
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+select t.refused($$select public.undo_ai(1)$$, '28000', 'not signed in', 'undoing, signed out');
+reset role;
+select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'notes note' and b.id = k.v and b.deleted_at is null), 1,
+  '…cl''s note on Notes is still there');
+
+-- In Shared, once Olive lets AIs work there: cl logs a task, and Ed's AI adds a note to it. Ed sees both, each with its
+-- author (but not Olive's placement); each person undoes only what their own AI did.
+set role authenticated;
+select t.person(:olive);
+select public.set_ai_allowed('aiwaddshr01', true);
+select t.ai(:olive, 'claude-test');
+insert into aiw_res select 'log fence', public.ai_log_task('Paint the fence', 'aiwaddshr01', '{buy paint}');
+reset role;
+insert into aiw_k select 'fence', r->>'folder_id' from aiw_res where k = 'log fence';
+set role authenticated;
+select t.ai(:ed, 'chatgpt-test');
+insert into aiw_res select 'ed note', public.ai_add_note((select v from aiw_k where k = 'fence'), 'Green, not blue');
+select t.person(:ed);
+select t.is((select count(*) from public.blocks b, aiw_k k, aiw_ids c, aiw_ids e where k.k = 'fence' and c.k = 'cl' and e.k = 'ed'
+  and b.folder_id = k.v and ((b.body = 'buy paint' and b.author_conn = c.id) or (b.body = 'Green, not blue' and b.author_conn = e.id))), 2,
+  'Ed sees the task cl logged in Shared, and his AI''s note on it, each with its author');
+select t.is((select count(*) from public.placements p, aiw_k k where k.k = 'fence' and p.folder_id = k.v), 0, '…not Olive''s placement');
+select t.refused(format('select public.undo_ai(%s)', (select a.id from public.activity a, aiw_k k where k.k = 'fence'
+  and a.folder_id = k.v and a.action = 'log_task')), 'P0002', 'nothing to undo', 'Ed can''t undo what Olive''s AI logged');
+select t.person(:olive);
+select t.refused(format('select public.undo_ai(%s)', (select a.id from public.activity a, aiw_res r where r.k = 'ed note'
+  and a.action = 'add_note' and a.ref->>'block_id' = r.r->>'block_id')), 'P0002', 'nothing to undo',
+  'Olive can''t undo what Ed''s AI added');
+select t.person(:ed);
+select public.undo_ai((select a.id from public.activity a, aiw_res r where r.k = 'ed note' and a.action = 'add_note'
+  and a.ref->>'block_id' = r.r->>'block_id'));
+reset role;
+select t.is((select count(*) from public.blocks b, aiw_res r where r.k = 'ed note' and b.id = r.r->>'block_id'
+  and b.deleted_at is not null), 1, 'Ed undoes his AI''s note');
+select t.is((select count(*) from public.activity where action = 'undo' and user_id = :ed and space_id = 'aiwaddshr01'
+  and summary = 'Ed undid ChatGPT''s note'), 1, '…logged in his log, in Shared');
 
 -- gp is on B, and C waits on it (cl handed it on). Disconnecting gp leaves both with nobody on them.
 set role authenticated;
@@ -1264,10 +1758,31 @@ select t.refused(stmt, '42501', 'this AI isn''t connected', 'revoked cl: ' || st
   ($$select public.ai_claim('aiwtaskd001')$$), ($$select public.ai_release('aiwtaskd001', 'bye')$$),
   ($$select public.ai_hand_off('aiwtaskd001', 'Yours')$$), ($$select public.ai_ping('Still here')$$),
   ($$select public.ai_mark_read((select id from aiw_ids where k = 'ping gp'))$$),
-  ($$select public.ai_mark_done((select id from aiw_ids where k = 'to olive'))$$)) as v (stmt);
+  ($$select public.ai_mark_done((select id from aiw_ids where k = 'to olive'))$$),
+  ($$select public.ai_log_task('Still here', 'aiwaddhome1')$$), ($$select public.ai_add_note('aiwnotesc01', 'Still here')$$)) as v (stmt);
+select t.refused($$select public.undo_ai((select v::bigint from aiw_k where k = 'notes note log'))$$, '42501',
+  'not for AI connections', 'revoked cl: undo_ai');
 select t.sees_nothing('revoked cl');
 reset role;
 select t.unchanged((select d from aiw_digest), 'revoked cl''s calls changed nothing');
+-- What cl added stays labelled as cl's, and Olive can still undo it.
+select t.is((select count(*) from public.blocks b, aiw_k k, aiw_ids i where k.k = 'notes note' and i.k = 'cl' and b.id = k.v
+  and b.author_conn = i.id and b.deleted_at is null), 1, 'cl''s note on Notes is still cl''s');
+set role authenticated;
+select t.person(:olive);
+select public.undo_ai((select v::bigint from aiw_k where k = 'notes note log'));
+reset role;
+select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'notes note' and b.id = k.v and b.deleted_at is not null), 1,
+  '…and Olive undoes it, cl disconnected');
+-- Sharing Home blanks its deleted lines, as it blanks the rest of what was deleted there: who wrote them too.
+select t.is((select count(*) from public.blocks where space_id = 'aiwaddhome1' and deleted_at is not null
+  and author_conn is not null), 6, 'Home has six deleted lines an AI wrote');
+set role authenticated;
+select t.person(:olive);
+select public.share_personal('aiwaddhome1');
+reset role;
+select t.is((select count(*) from public.blocks where space_id = 'aiwaddhome1' and deleted_at is not null
+  and author_conn is not null), 0, '…and sharing it blanks who wrote them');
 
 -- The log only grew: every row from before these calls, and every row they wrote, is as it was.
 select t.is((select count(*) from aiw_log where t.log_upto(upto) = d), 2, 'not one row of the log changed, through any of it');
@@ -1299,6 +1814,16 @@ select t.is((select count(*) from public.work where folder_id = 'aiwrtaskk02' an
 select t.is((select count(*) from public.activity where user_id = :olive and space_id is null), 8, 'Olive''s own log has rows');
 select t.is(((select count(*) from public.work where space_id like 'aiw%') > 0 and (select count(*) from public.inbox) > 0)::int, 1,
   'there''s work and inbox to delete');
+-- Ed's goes first: his AI's note is in Shared, Olive's. It stays, naming no AI, and that isn't an edit: its stamp is as
+-- it was, so no phone pulls it again, and no history is kept of it.
+create temp table aiw_note as select b.id, b.txid, b.updated_by, b.updated_at, b.body from public.blocks b, aiw_res r
+  where r.k = 'ed note' and b.id = r.r->>'block_id' and b.author_conn is not null;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+delete from auth.users where id = :ed;
+select t.is((select count(*) from public.blocks b, aiw_note n where b.id = n.id and b.author_conn is null and b.body = n.body
+  and b.txid = n.txid and b.updated_by = n.updated_by and b.updated_at = n.updated_at), 1,
+  'Ed''s account deleted: his AI''s line stays in Shared, as it was, naming no AI');
+select t.is((select count(*) from public.history h, aiw_note n where h.tbl = 'blocks' and h.row_id = n.id), 0, '…with no history of that');
 delete from auth.users where id in (:olive, :ed, :zed);
 select t.is((select count(*) from public.connections where user_id in (:olive, :ed, :zed)), 0, 'deleting an account deletes its connections');
 select t.is((select count(*) from public.activity where user_id in (:olive, :ed, :zed)), 0, '…and its log');

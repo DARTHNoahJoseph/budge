@@ -456,3 +456,39 @@ test('a Space arriving under a server id that’s already another Space’s phon
   });
   assert.equal(r.changes.find((c) => c.table === 'spaces' && c.key === 'srvA.2')!.row!.position, 4);
 });
+
+test('an idea an AI logged arrives in its Space with its lines', () => {
+  // What the server's pull_whole sends after ai_log_task (copied from a run of supabase/tests), cut to the idea's
+  // Space, Home, and the unsorted one. Each line names the AI that wrote it, which phones don't know yet.
+  const olive = '00000000-0000-0000-0000-0000000000a1';
+  const fromServer = JSON.parse(`{"cursor": "1322",
+  "spaces": [
+    {"id": "aiwunsort01", "name": "", "color": "t", "symbol": null, "owner_id": "00000000-0000-0000-0000-0000000000a1", "personal": true, "unsorted": true, "ai_allowed": false, "client_ref": null, "created_by": "00000000-0000-0000-0000-0000000000a1", "updated_at": "2026-12-21T17:14:43.641065-05:00", "updated_by": "00000000-0000-0000-0000-0000000000a1"},
+    {"id": "aiwaddhome1", "name": "Home", "color": "t", "symbol": null, "owner_id": "00000000-0000-0000-0000-0000000000a1", "personal": true, "unsorted": false, "ai_allowed": false, "client_ref": null, "created_by": "00000000-0000-0000-0000-0000000000a1", "updated_at": "2026-12-21T17:14:43.641182-05:00", "updated_by": "00000000-0000-0000-0000-0000000000a1"}],
+  "members": [
+    {"role": "owner", "user_id": "00000000-0000-0000-0000-0000000000a1", "space_id": "aiwunsort01", "joined_at": "2026-12-21T17:14:43.641065-05:00", "display_name": ""},
+    {"role": "owner", "user_id": "00000000-0000-0000-0000-0000000000a1", "space_id": "aiwaddhome1", "joined_at": "2026-12-21T17:14:43.641182-05:00", "display_name": "Olive"}],
+  "folders": [
+    {"id": "93c244d2614d0f884a142f65", "kind": null, "color": null, "title": "Fix the sink", "symbol": null, "gravity": null, "space_id": "aiwaddhome1", "created_at": 1797891283641, "created_by": "00000000-0000-0000-0000-0000000000a1", "deleted_at": null, "touched_at": 1797891283641, "updated_at": "2026-12-21T17:14:43.64146-05:00", "updated_by": "00000000-0000-0000-0000-0000000000a1", "completed_at": null, "notes_custom": 0}],
+  "blocks": [
+    {"id": "2a17357c2825efd08d97b40e", "body": "buy washer", "kind": "check", "pinned": 0, "checked": 0, "position": 1024, "space_id": "aiwaddhome1", "edited_at": null, "folder_id": "93c244d2614d0f884a142f65", "created_at": 1797891283641, "created_by": "00000000-0000-0000-0000-0000000000a1", "deleted_at": null, "updated_at": "2026-12-21T17:14:43.64146-05:00", "updated_by": "00000000-0000-0000-0000-0000000000a1", "author_conn": "c44be998-1175-461e-b3d6-2511655d0835"},
+    {"id": "40bf2bfe53b96418a8abcc7b", "body": "call Ed", "kind": "check", "pinned": 0, "checked": 0, "position": 2048, "space_id": "aiwaddhome1", "edited_at": null, "folder_id": "93c244d2614d0f884a142f65", "created_at": 1797891283641, "created_by": "00000000-0000-0000-0000-0000000000a1", "deleted_at": null, "updated_at": "2026-12-21T17:14:43.64146-05:00", "updated_by": "00000000-0000-0000-0000-0000000000a1", "author_conn": "c44be998-1175-461e-b3d6-2511655d0835"},
+    {"id": "b65260b4b2a3f8c4578a8704", "body": "from Claude", "kind": "text", "pinned": 0, "checked": 0, "position": 3072, "space_id": "aiwaddhome1", "edited_at": null, "folder_id": "93c244d2614d0f884a142f65", "created_at": 1797891283641, "created_by": "00000000-0000-0000-0000-0000000000a1", "deleted_at": null, "updated_at": "2026-12-21T17:14:43.64146-05:00", "updated_by": "00000000-0000-0000-0000-0000000000a1", "author_conn": "c44be998-1175-461e-b3d6-2511655d0835"}],
+  "schedules": [], "occurrences": [],
+  "placements": [
+    {"owner_id": "00000000-0000-0000-0000-0000000000a1", "space_id": "aiwaddhome1", "folder_id": "93c244d2614d0f884a142f65", "deleted_at": null, "updated_at": "2026-12-21T17:14:43.64146-05:00"}]}`) as Pulled;
+  assert.equal(fromServer.blocks.filter((b) => b.author_conn).length, 3, 'the lines come with their author');
+  const state: SyncState = { cursor: '5', spaces: { [UNSORTED]: { server: 'aiwunsort01', owner: true, personal: true }, home: { server: 'aiwaddhome1', owner: true, personal: true } } };
+  const p = phone({ spaces: [{ id: 'home', name: 'Home', color: 't', symbol: null, position: 0 }] });
+  const r = incoming(fromServer, p, state, olive, new Map(), 1, new Set(), true);
+  const f = '93c244d2614d0f884a142f65';
+  assert.deepEqual(keys(r.changes).filter((k) => !k.includes('spaces:home')), [`+folders:${f}`, `+folder_spaces:${f}/home`, '+blocks:2a17357c2825efd08d97b40e', '+blocks:40bf2bfe53b96418a8abcc7b', '+blocks:b65260b4b2a3f8c4578a8704']);
+  assert.equal(r.changes.find((c) => c.table === 'folders')!.row!.title, 'Fix the sink');
+  assert.deepEqual(
+    r.changes.filter((c) => c.table === 'blocks').map((c) => [c.row!.folder_id, c.row!.kind, c.row!.body, c.row!.position]),
+    [[f, 'check', 'buy washer', 1024], [f, 'check', 'call Ed', 2048], [f, 'text', 'from Claude', 3072]],
+  );
+  assert.ok(!JSON.stringify(r.changes).includes('author_conn'), 'no phone table is given a column it doesn’t have');
+  assert.deepEqual(r.state.spaces, state.spaces);
+  assert.equal(r.wholeOff, false);
+});
