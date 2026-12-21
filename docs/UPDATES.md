@@ -42,6 +42,11 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
   deleted ideas blanked on share/join, a Space shared in place reaching every phone whole, no duplicate personal
   Spaces, each batch of changes sent in one transaction). Then part 2 (the AI work layer). Built on branch
   `feat/station-2`; nothing reaches the server or your phone until you approve the migrations at the Mac.
+- **Plan: AI station part 2, the AI work layer:** `docs/superpowers/plans/2026-12-21-ai-work-layer.md`. Server only:
+  connections, "AIs can work here" per shared Space, AI tokens that can read but never write directly, claims that
+  run out after 30 minutes, handoffs, pings and inboxes, an append-only log, AIs logging tasks and notes (labelled,
+  undoable by you), edits as proposals that go stale if you changed the thing meanwhile, and "Needs you". Its
+  "Decisions the spec left open" section lists the calls Claude made for your review.
 - **Whole-Budge sync is on your phone.** `feat/whole-budge` merged into `main` (fast-forward to `7488e3a`; 820 tests,
   type check, server tests and the iOS export all pass on main) and pushed. **Published** (EAS Update, channel
   `preview`, iOS, runtime 0.1.1, group `3f39af62-7a72-4d18-842d-ec1fbccc38a5`). Open Budge twice to get it. The
