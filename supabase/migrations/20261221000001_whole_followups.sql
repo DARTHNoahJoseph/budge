@@ -15,6 +15,11 @@
 --
 -- One personal Space per phone Space. Two phones turning whole-Budge sync on at once could each make a server copy of
 -- the same Space. Now a second one is refused (23505), and that phone finds the first by its tag (src/sync/whole.ts).
+--
+-- Each batch of changes in one transaction. A phone sent its changes as separate requests, table by table, so another
+-- phone of yours that pulled between two of them could see half a change (an idea's new home row without its old
+-- home's tombstone) and end up with two live copies. Now a phone sends each batch in one call (push_batch), and a pull
+-- sees all of it or none of it. Older builds keep sending the separate requests; nothing about those changes.
 
 -- ── Lines under a deleted idea ──────────────────────────────────────────────────────────────────────────────────
 
@@ -224,3 +229,168 @@ end $$;
 
 -- client_ref on a personal Space is the phone id it was made from (whole.ts), the same on every phone of yours.
 create unique index spaces_personal_ref on public.spaces (owner_id, client_ref) where personal and client_ref is not null;
+
+-- ── Each batch of changes in one transaction ────────────────────────────────────────────────────────────────────
+-- push_batch(ops): a phone's batch of writes, applied in order in one transaction. It runs as the caller (security
+-- invoker), so row-level security, column grants and every trigger apply exactly as they do to the same writes sent
+-- one by one, as older builds still send them (the table API: upsert, update). Each op is undone alone if the server
+-- refuses it for good (a rule or a constraint, SQLSTATE 23…, 22… or 42…, the phone's isPermanent): it's reported and
+-- the rest still land, as a refused request was dropped alone before. Any other error undoes the whole call, so nothing
+-- lands and the phone keeps the batch to send again.
+--
+-- ops, each one of (the phone's BatchOp, src/sync/engine.ts):
+--   {op: upsert, table, rows}: insert, or on conflict (space_id, id) update exactly the keys each row has.
+--   {op: patch, table, space_id, id, fields}: update those keys, only while the row is live.
+--   {op: tombstone, table, space_id, ids}: mark them deleted.
+--   {op: space, id, fields}: a Space's name, color and symbol.
+--   {op: place, rows: [{space_id, folder_id}]}: your placements, made, or back from a tombstone.
+--   {op: restamp, rows: [{space_id, folder_id}]}: your placements stamped again, only those still live. A phone sends
+--     your placement again when an idea's home moves out of a Space it stays in, so your other phones keep it there; a
+--     re-send that lands after you took the idea out of that Space on another phone must never put it back.
+--   {op: unplace, space_ids, folder_ids}: your placements of these ideas in these Spaces, marked deleted.
+-- table is folders, blocks, schedules or occurrences; any other is refused (42501), and so is a key that isn't one of
+-- the table's columns (42703).
+-- Returns {results: [...]}, one per op, in order: {ok: true}, with count (rows changed) for a single update, or with
+-- refused (the indexes of the rows that didn't land) for an upsert or place of several rows that was refused and
+-- tried again row by row; or {ok: false, code}.
+create function public.push_batch(ops jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare
+  op jsonb;
+  item jsonb;
+  kind text;
+  tbl text;
+  cols text[];
+  keys text[];
+  stmts text[];
+  res jsonb;
+  results jsonb := '[]';
+  refused jsonb;
+  n bigint;
+  k integer;
+begin
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  if jsonb_typeof(ops) is distinct from 'array' then raise exception 'ops must be an array' using errcode = '22023'; end if;
+  for op in select e.value from jsonb_array_elements(ops) with ordinality as e (value, i) order by e.i loop
+    begin
+      kind := op->>'op';
+      tbl := op->>'table';
+      if kind in ('upsert', 'patch', 'tombstone') then
+        if tbl is null or tbl not in ('folders', 'blocks', 'schedules', 'occurrences') then
+          raise exception 'push_batch: no writes to %', coalesce(tbl, 'no table') using errcode = '42501';
+        end if;
+        select array_agg(a.attname::text) into cols from pg_catalog.pg_attribute a
+          where a.attrelid = format('public.%I', tbl)::regclass and a.attnum > 0 and not a.attisdropped;
+      end if;
+      case kind
+      when 'upsert' then
+        -- One statement per row, each with that row's own keys (a key not sent never overwrites a column). All of them
+        -- are built first, so a key that isn't a column refuses the op before anything is written.
+        stmts := '{}';
+        for item in select e.value from jsonb_array_elements(op->'rows') with ordinality as e (value, i) order by e.i loop
+          select array_agg(c) into keys from jsonb_object_keys(item) as c;
+          if keys is null then raise exception 'push_batch: an empty row' using errcode = '22023'; end if;
+          if not keys <@ cols then raise exception 'push_batch: a key that isn''t a column of %', tbl using errcode = '42703'; end if;
+          stmts := stmts || format(
+            'insert into public.%1$I (%2$s) select %2$s from jsonb_populate_record(null::public.%1$I, $1) on conflict (space_id, id) do update set %3$s',
+            tbl,
+            (select string_agg(format('%I', c), ', ') from unnest(keys) as c),
+            (select string_agg(format('%1$I = excluded.%1$I', c), ', ') from unnest(keys) as c));
+        end loop;
+        begin
+          for k in 1 .. coalesce(array_length(stmts, 1), 0) loop
+            execute stmts[k] using op->'rows'->(k - 1);
+          end loop;
+          res := '{"ok": true}';
+        exception when others then
+          if left(sqlstate, 2) not in ('23', '22', '42') or array_length(stmts, 1) < 2 then raise; end if;
+          -- One bad row can't hold up the rest: each is tried again on its own.
+          refused := '[]';
+          for k in 1 .. array_length(stmts, 1) loop
+            begin
+              execute stmts[k] using op->'rows'->(k - 1);
+            exception when others then
+              if left(sqlstate, 2) not in ('23', '22', '42') then raise; end if;
+              refused := refused || to_jsonb(k - 1);
+            end;
+          end loop;
+          res := jsonb_build_object('ok', true, 'refused', refused);
+        end;
+      when 'patch' then
+        select array_agg(c) into keys from jsonb_object_keys(op->'fields') as c;
+        if keys is null then raise exception 'push_batch: nothing to change' using errcode = '22023'; end if;
+        if not keys <@ cols then raise exception 'push_batch: a key that isn''t a column of %', tbl using errcode = '42703'; end if;
+        -- Only a live row: a change for one deleted meanwhile counts 0, and the phone sends the row whole.
+        execute format(
+          'update public.%1$I t set %2$s from jsonb_populate_record(null::public.%1$I, $1) as r where t.space_id = $2 and t.id = $3 and t.deleted_at is null',
+          tbl, (select string_agg(format('%1$I = r.%1$I', c), ', ') from unnest(keys) as c))
+          using op->'fields', op->>'space_id', op->>'id';
+        get diagnostics n = row_count;
+        res := jsonb_build_object('ok', true, 'count', n);
+      when 'tombstone' then
+        execute format('update public.%I set deleted_at = now() where space_id = $1 and id = any ($2)', tbl)
+          using op->>'space_id', array(select jsonb_array_elements_text(op->'ids'));
+        get diagnostics n = row_count;
+        res := jsonb_build_object('ok', true, 'count', n);
+      when 'space' then
+        select array_agg(c) into keys from jsonb_object_keys(op->'fields') as c;
+        if keys is null then raise exception 'push_batch: nothing to change' using errcode = '22023'; end if;
+        -- Whether it's personal goes only by its own calls (and the rules behind them), never in a batch.
+        if not keys <@ array['name', 'color', 'symbol'] then
+          raise exception 'push_batch: only a Space''s name, color and symbol' using errcode = '42501';
+        end if;
+        execute format('update public.spaces s set %s from jsonb_populate_record(null::public.spaces, $1) as r where s.id = $2',
+          (select string_agg(format('%1$I = r.%1$I', c), ', ') from unnest(keys) as c))
+          using op->'fields', op->>'id';
+        get diagnostics n = row_count;
+        res := jsonb_build_object('ok', true, 'count', n);
+      when 'place' then
+        -- Owner is the caller (the column's default); one that's there comes back from a tombstone.
+        begin
+          insert into public.placements (space_id, folder_id, deleted_at)
+            select distinct x.space_id, x.folder_id, null::timestamptz from jsonb_to_recordset(op->'rows') as x (space_id text, folder_id text)
+            on conflict (owner_id, space_id, folder_id) do update
+              set space_id = excluded.space_id, folder_id = excluded.folder_id, deleted_at = excluded.deleted_at;
+          res := '{"ok": true}';
+        exception when others then
+          if left(sqlstate, 2) not in ('23', '22', '42') or jsonb_array_length(op->'rows') < 2 then raise; end if;
+          refused := '[]';
+          for k in 0 .. jsonb_array_length(op->'rows') - 1 loop
+            begin
+              insert into public.placements (space_id, folder_id, deleted_at)
+                select x.space_id, x.folder_id, null::timestamptz from jsonb_to_record(op->'rows'->k) as x (space_id text, folder_id text)
+                on conflict (owner_id, space_id, folder_id) do update
+                  set space_id = excluded.space_id, folder_id = excluded.folder_id, deleted_at = excluded.deleted_at;
+            exception when others then
+              if left(sqlstate, 2) not in ('23', '22', '42') then raise; end if;
+              refused := refused || to_jsonb(k);
+            end;
+          end loop;
+          res := jsonb_build_object('ok', true, 'refused', refused);
+        end;
+      when 'restamp' then
+        -- Never inserts, never revives: a placement that's missing or deleted stays as it is.
+        update public.placements p set deleted_at = null
+          from (select distinct x.space_id, x.folder_id from jsonb_to_recordset(op->'rows') as x (space_id text, folder_id text)) as x
+          where p.owner_id = auth.uid() and p.space_id = x.space_id and p.folder_id = x.folder_id and p.deleted_at is null;
+        get diagnostics n = row_count;
+        res := jsonb_build_object('ok', true, 'count', n);
+      when 'unplace' then
+        update public.placements p set deleted_at = now()
+          where p.space_id = any (array(select jsonb_array_elements_text(op->'space_ids')))
+            and p.folder_id = any (array(select jsonb_array_elements_text(op->'folder_ids')));
+        get diagnostics n = row_count;
+        res := jsonb_build_object('ok', true, 'count', n);
+      else
+        raise exception 'push_batch: no op %', coalesce(kind, '(none)') using errcode = '22023';
+      end case;
+    exception when others then
+      if left(sqlstate, 2) not in ('23', '22', '42') then raise; end if;
+      res := jsonb_build_object('ok', false, 'code', sqlstate);
+    end;
+    results := results || jsonb_build_array(res);
+  end loop;
+  return jsonb_build_object('results', results);
+end $$;
+revoke execute on function public.push_batch(jsonb) from public, anon, authenticated;
+grant execute on function public.push_batch(jsonb) to authenticated;

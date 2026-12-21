@@ -214,3 +214,147 @@ insert into public.spaces (name, color, personal, client_ref) values ('Twin', 't
 select t.is((select count(*) from public.spaces where client_ref = 'wfphone0001' and personal), 1, 'someone else''s with the same tag is fine');
 reset role;
 select t.is((select count(*) from public.spaces where client_ref = 'wfphone0001' and personal), 2, 'one each');
+
+-- ── Each batch of changes in one transaction (push_batch) ──────────────────────────────────────────────────────────
+-- Olive's shared Space Batch, with Ed in it, and her own personal Space, which Ed can't write to.
+select t.is(has_function_privilege('authenticated', 'public.push_batch(jsonb)', 'execute')::int, 1, 'push_batch: authenticated');
+select t.is(has_function_privilege('anon', 'public.push_batch(jsonb)', 'execute')::int, 0, 'push_batch: not anon');
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into public.spaces (id, name, color) values ('wfbatchsh01', 'Batch', 't');
+insert into public.spaces (id, name, color, personal) values ('wfbatchpo01', 'Olive own', 't', true);
+insert into public.members (space_id, user_id, role) values ('wfbatchsh01', :ed, 'editor');
+-- What each call answered, kept for the checks below (they run as the database).
+create temp table wfd (step text primary key, r jsonb);
+grant select, insert on wfd to authenticated;
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+-- A folder and its line in one call.
+insert into wfd select 'one call', public.push_batch($$[
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "wfbatchsh01", "id": "folder0wfd1", "title": "Batch", "created_at": 1, "touched_at": 1, "deleted_at": null}]},
+  {"op": "upsert", "table": "blocks", "rows": [{"space_id": "wfbatchsh01", "id": "block0wfd01", "folder_id": "folder0wfd1", "kind": "text", "body": "one", "position": 1, "deleted_at": null}]}
+]$$);
+reset role;
+select t.is((select count(*) from wfd where step = 'one call' and r = '{"results": [{"ok": true}, {"ok": true}]}'), 1, 'one call: both ops ok');
+select t.is((select count(*) from public.folders f join public.blocks b on b.space_id = f.space_id and b.folder_id = f.id
+  where f.id = 'folder0wfd1' and b.id = 'block0wfd01' and f.txid = b.txid and f.created_by = :ed), 1, '…the folder and its line landed, with one txid');
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+-- One op Ed can't do (a folder in Olive's personal Space), then one he can.
+insert into wfd select 'refused alone', public.push_batch($$[
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "wfbatchpo01", "id": "folder0wfd2", "title": "Not his", "created_at": 1, "touched_at": 1}]},
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "wfbatchsh01", "id": "folder0wfd3", "title": "After", "created_at": 1, "touched_at": 1}]}
+]$$);
+-- Patches: one for a row the server has (only its field changes), one for a row it doesn't.
+insert into wfd select 'patches', public.push_batch($$[
+  {"op": "patch", "table": "folders", "space_id": "wfbatchsh01", "id": "folder0wfd1", "fields": {"color": "red"}},
+  {"op": "patch", "table": "folders", "space_id": "wfbatchsh01", "id": "folder0wfd9", "fields": {"title": "Nowhere"}}
+]$$);
+-- An upsert of a row that's there changes only the keys it has: color, not sent, stays red.
+insert into wfd select 'upsert keeps', public.push_batch($$[
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "wfbatchsh01", "id": "folder0wfd1", "title": "Batch again", "created_at": 1, "touched_at": 2}]}
+]$$);
+-- A tombstone; a place then an unplace of the same link.
+insert into wfd select 'tombstone and placements', public.push_batch($$[
+  {"op": "tombstone", "table": "blocks", "space_id": "wfbatchsh01", "ids": ["block0wfd01"]},
+  {"op": "place", "rows": [{"space_id": "wfbatchsh01", "folder_id": "folder0wfd1"}]},
+  {"op": "unplace", "space_ids": ["wfbatchsh01"], "folder_ids": ["folder0wfd1"]}
+]$$);
+-- Refused: a table that isn't content, a column that isn't in the table, an op there's no such thing as, and a
+-- Space's field other than its name, color and symbol. The rename after them lands.
+insert into wfd select 'refusals', public.push_batch($$[
+  {"op": "upsert", "table": "members", "rows": [{"space_id": "wfbatchsh01", "user_id": "00000000-0000-0000-0000-000000000004", "role": "editor"}]},
+  {"op": "patch", "table": "history", "space_id": "wfbatchsh01", "id": "1", "fields": {"old": {}}},
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "wfbatchsh01", "id": "folder0wfd4", "title": "Odd", "created_at": 1, "touched_at": 1, "bogus": 1}]},
+  {"op": "patch", "table": "folders", "space_id": "wfbatchsh01", "id": "folder0wfd1", "fields": {"bogus": 1}},
+  {"op": "drop"},
+  {"op": "space", "id": "wfbatchsh01", "fields": {"personal": true}},
+  {"op": "space", "id": "wfbatchsh01", "fields": {"name": "Batch renamed", "symbol": "star"}}
+]$$);
+-- Three lines, the middle one breaking a check: the other two land.
+insert into wfd select 'row by row', public.push_batch($$[
+  {"op": "upsert", "table": "blocks", "rows": [
+    {"space_id": "wfbatchsh01", "id": "block0wfd11", "folder_id": "folder0wfd1", "kind": "text", "body": "first", "position": 1},
+    {"space_id": "wfbatchsh01", "id": "block0wfd12", "folder_id": "folder0wfd1", "kind": "nonsense", "body": "second", "position": 2},
+    {"space_id": "wfbatchsh01", "id": "block0wfd13", "folder_id": "folder0wfd1", "kind": "text", "body": "third", "position": 3}]},
+  {"op": "place", "rows": [{"space_id": "wfbatchpo01", "folder_id": "folder0wfd6"}, {"space_id": "wfbatchsh01", "folder_id": "folder0wfd6"}]}
+]$$);
+reset role;
+select t.is((select count(*) from wfd where step = 'refused alone' and r = '{"results": [{"ok": false, "code": "42501"}, {"ok": true}]}'), 1,
+  'an op Ed can''t do comes back refused (42501), the next one ok');
+select t.is((select count(*) from public.folders where id = 'folder0wfd2'), 0, '…the refused folder isn''t there');
+select t.is((select count(*) from public.folders where id = 'folder0wfd3' and title = 'After'), 1, '…the one after it landed');
+select t.is((select count(*) from wfd where step = 'patches' and r = '{"results": [{"ok": true, "count": 1}, {"ok": true, "count": 0}]}'), 1,
+  'a patch counts the row it changed; one for a row the server doesn''t have counts 0');
+select t.is((select count(*) from public.folders where id = 'folder0wfd9'), 0, '…and makes nothing');
+select t.is((select count(*) from public.folders where id = 'folder0wfd1' and title = 'Batch again' and color = 'red' and touched_at = 2), 1,
+  'an upsert never overwrites a column it didn''t send');
+select t.is((select count(*) from wfd where step = 'tombstone and placements' and r->'results'->0 = '{"ok": true, "count": 1}'
+  and r->'results'->1 = '{"ok": true}' and r->'results'->2 = '{"ok": true, "count": 1}'), 1, 'tombstone, place, unplace: ok');
+select t.is((select count(*) from public.blocks where id = 'block0wfd01' and deleted_at is not null), 1, 'a tombstone sets deleted_at');
+select t.is((select count(*) from public.placements where owner_id = :ed and space_id = 'wfbatchsh01' and folder_id = 'folder0wfd1'
+  and deleted_at is not null), 1, 'place, then unplace: the placement is tombstoned');
+select t.is((select count(*) from wfd where step = 'refusals' and r = '{"results": [{"ok": false, "code": "42501"}, {"ok": false, "code": "42501"},
+  {"ok": false, "code": "42703"}, {"ok": false, "code": "42703"}, {"ok": false, "code": "22023"}, {"ok": false, "code": "42501"},
+  {"ok": true, "count": 1}]}'), 1, 'refused: another table (twice), an unknown column (twice), an unknown op, a Space''s personal flag');
+select t.is((select count(*) from public.members where space_id = 'wfbatchsh01' and user_id = :mal), 0, '…nobody was let in');
+select t.is((select count(*) from public.folders where id = 'folder0wfd4'), 0, '…the row with an unknown column isn''t there');
+select t.is((select count(*) from public.spaces where id = 'wfbatchsh01' and name = 'Batch renamed' and symbol = 'star' and color = 't' and not personal), 1,
+  '…the rename after them landed, and the Space is still shared');
+select t.is((select count(*) from wfd where step = 'row by row' and r = '{"results": [{"ok": true, "refused": [1]}, {"ok": true, "refused": [0]}]}'), 1,
+  'three lines, the middle one breaking a check: refused [1]; two placements, one in a Space Ed isn''t in: refused [0]');
+select t.is((select count(*) from public.blocks where id in ('block0wfd11', 'block0wfd13')), 2, '…the first and third landed');
+select t.is((select count(*) from public.blocks where id = 'block0wfd12'), 0, '…the middle one didn''t');
+select t.is((select count(*) from public.placements where folder_id = 'folder0wfd6' and space_id = 'wfbatchsh01' and owner_id = :ed and deleted_at is null), 1,
+  '…the placement he can make landed');
+select t.is((select count(*) from public.placements where folder_id = 'folder0wfd6' and space_id = 'wfbatchpo01'), 0, '…the other didn''t');
+
+-- Any other error (not a rule or a constraint) undoes the whole call: nothing lands, and the phone keeps it queued.
+create function t.boom() returns trigger language plpgsql as $$
+begin
+  if new.body = 'boom' then raise exception 'boom' using errcode = 'P0001'; end if;
+  return new;
+end $$;
+create trigger boom before insert or update on public.blocks for each row execute function t.boom();
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+select t.refused($$select public.push_batch('[
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "wfbatchsh01", "id": "folder0wfd5", "title": "Half", "created_at": 1, "touched_at": 1}]},
+  {"op": "upsert", "table": "blocks", "rows": [{"space_id": "wfbatchsh01", "id": "block0wfd51", "folder_id": "folder0wfd5", "kind": "text", "body": "boom", "position": 1}]}
+]')$$, 'P0001', 'boom', 'an error that isn''t a refusal fails the call');
+reset role;
+drop trigger boom on public.blocks;
+select t.is((select count(*) from public.folders where id = 'folder0wfd5'), 0, '…and the folder before it didn''t land');
+
+-- Signed out.
+set role authenticated;
+select set_config('request.jwt.claim.sub', '', false);
+select t.refused($$select public.push_batch('[]')$$, '28000', 'not signed in', 'push_batch signed out');
+reset role;
+
+-- ── A re-stamp never brings a placement back ──────────────────────────────────────────────────────────────────────
+-- Ed's placements: (Batch, folder0wfd3) live, (Batch, folder0wfd1) dead (above). Olive's own (Batch, folder0wfd3), live.
+set role authenticated;
+select set_config('request.jwt.claim.sub', :olive, false);
+insert into wfd select 'olive places', public.push_batch($$[{"op": "place", "rows": [{"space_id": "wfbatchsh01", "folder_id": "folder0wfd3"}]}]$$);
+select set_config('request.jwt.claim.sub', :ed, false);
+insert into wfd select 'ed places', public.push_batch($$[{"op": "place", "rows": [{"space_id": "wfbatchsh01", "folder_id": "folder0wfd3"}]}]$$);
+reset role;
+create temp table wfe_before as select owner_id, folder_id, txid, deleted_at from public.placements where space_id = 'wfbatchsh01';
+set role authenticated;
+select set_config('request.jwt.claim.sub', :ed, false);
+insert into wfd select 'restamp', public.push_batch($$[{"op": "restamp", "rows": [
+  {"space_id": "wfbatchsh01", "folder_id": "folder0wfd3"},
+  {"space_id": "wfbatchsh01", "folder_id": "folder0wfd1"},
+  {"space_id": "wfbatchsh01", "folder_id": "folder0wfd8"}]}]$$);
+reset role;
+select t.is((select count(*) from wfd where step = 'restamp' and r = '{"results": [{"ok": true, "count": 1}]}'), 1, 'restamp: one live placement re-stamped');
+select t.is((select count(*) from public.placements p join wfe_before b on b.owner_id = p.owner_id and b.folder_id = p.folder_id
+  where p.space_id = 'wfbatchsh01' and p.owner_id = :ed and p.folder_id = 'folder0wfd3' and p.deleted_at is null and p.txid > b.txid), 1,
+  '…Ed''s live one: still live, with a new txid');
+select t.is((select count(*) from public.placements p join wfe_before b on b.owner_id = p.owner_id and b.folder_id = p.folder_id
+  where p.space_id = 'wfbatchsh01' and p.owner_id = :ed and p.folder_id = 'folder0wfd1' and p.deleted_at is not null
+  and p.deleted_at = b.deleted_at and p.txid = b.txid), 1, '…his dead one: still dead, untouched');
+select t.is((select count(*) from public.placements where folder_id = 'folder0wfd8'), 0, '…a missing one isn''t made');
+select t.is((select count(*) from public.placements p join wfe_before b on b.owner_id = p.owner_id and b.folder_id = p.folder_id
+  where p.space_id = 'wfbatchsh01' and p.owner_id = :olive and p.folder_id = 'folder0wfd3' and p.txid = b.txid), 1,
+  '…Olive''s placement of the same idea isn''t his to touch');
