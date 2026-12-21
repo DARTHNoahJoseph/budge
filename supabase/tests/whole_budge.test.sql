@@ -458,8 +458,13 @@ select t.is((select count(*) from share_other, jsonb_array_elements(j->'folders'
   'Olive''s other phone gets the deleted idea''s tombstone');
 select t.is((select count(*) from share_other, jsonb_array_elements(j->'blocks') b where b->>'deleted_at' is not null and b->>'folder_id' = 'folder0keep'), 2,
   '…and the deleted lines'' (with their idea)');
-select t.is((select count(*) from jsonb_array_elements(public.pull_whole((select cur from share_c1))->'folders') f where f->>'space_id' = 'wbsharepers'), 0,
-  'one that already had them gets nothing again');
+-- (Sharing it in place sends its live rows to her phones once more, for one that skipped it: whole_followups.test.sql.)
+create temp table share_again as select public.pull_whole((select cur from share_c1)) as j;
+select t.is((select count(*) from share_again, jsonb_array_elements(j->'folders') r where r->>'space_id' = 'wbsharepers' and r->>'deleted_at' is not null)
+  + (select count(*) from share_again, jsonb_array_elements(j->'blocks') r where r->>'space_id' = 'wbsharepers' and r->>'deleted_at' is not null)
+  + (select count(*) from share_again, jsonb_array_elements(j->'schedules') r where r->>'space_id' = 'wbsharepers' and r->>'deleted_at' is not null)
+  + (select count(*) from share_again, jsonb_array_elements(j->'occurrences') r where r->>'space_id' = 'wbsharepers' and r->>'deleted_at' is not null), 0,
+  'one that already had them gets no tombstone again');
 insert into public.invites (space_id) values ('wbsharepers');
 reset role;
 create temp table share_codes as select code from public.invites where space_id = 'wbsharepers';

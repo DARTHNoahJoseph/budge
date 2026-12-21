@@ -19,6 +19,9 @@ import { createSync, deleteEverything, HOMES_KEY, readMembers, replaceEverything
  * one unsorted Space per person (a second is refused, 23505); only the owner changes `personal`, never to true while
  * anyone else is in it; placements are the owner's own; leaving or being removed takes that person's placements;
  * disable_whole() deletes all your placements and personal Spaces at once.
+ *
+ * Follow-ups (20261221000001_whole_followups.sql): one personal Space per owner and tag (`client_ref`, the phone Space
+ * it was made from); a second is refused, 23505.
  */
 class FakeServer {
   txid = 1;
@@ -124,6 +127,7 @@ class FakeServer {
         if ([...f.name].length > 200) throw refuse('23514', 'spaces_name_check'); // check (length(name) <= 200)
         if (f.unsorted && !f.personal) throw refuse('23514');
         if (f.unsorted && srv.own(me).some((s) => s.unsorted)) throw refuse('23505', 'spaces_one_unsorted');
+        if (f.personal && f.client_ref != null && srv.own(me).some((s) => s.personal && s.client_ref === f.client_ref)) throw refuse('23505', 'spaces_personal_ref');
         const id = `srv${++srv.n}`;
         srv.spaces.set(id, { id, ...f, personal: !!f.personal, unsorted: !!f.unsorted, owner_id: me });
         srv.members.push({ space_id: id, user_id: me, role: 'owner', display_name: '', joined: srv.txid++ });
@@ -1034,6 +1038,83 @@ test('whole: unsorted — a lost answer is adopted, and a duplicate (23505) is p
     assert.deepEqual(a.store.pendingPushes(10), [], how);
     everyLiveOnce(srv);
   }
+});
+
+test('two phones turning it on at once end with one personal Space, linked on both', async () => {
+  const srv = new FakeServer();
+  // Each phone's first pull finds the server empty; then both make what's missing. B's unsorted Space is made first
+  // (A finds it by its 23505); B's Work and Home are tried only once A has made them, so B is refused (23505) for each.
+  let bUnsortedMade!: () => void;
+  const bUnsorted = new Promise<void>((res) => (bUnsortedMade = res));
+  let aDone!: () => void;
+  const aFinished = new Promise<void>((res) => (aDone = res));
+  const spacesAtFirstPull: Record<string, number> = {};
+  const refusedB: string[] = [];
+  const ra = srv.remote('u-a');
+  const rb = srv.remote('u-a');
+  const [pullA, pullB, makeA, makeB] = [ra.pull, rb.pull, ra.createSpace, rb.createSpace];
+  ra.pull = async (c) => {
+    spacesAtFirstPull.a ??= srv.spaces.size;
+    return pullA(c);
+  };
+  rb.pull = async (c) => {
+    spacesAtFirstPull.b ??= srv.spaces.size;
+    return pullB(c);
+  };
+  ra.createSpace = async (f) => {
+    if (f.unsorted) await bUnsorted;
+    return makeA(f);
+  };
+  rb.createSpace = async (f) => {
+    if (!f.unsorted) await aFinished;
+    try {
+      return await makeB(f);
+    } catch (e) {
+      refusedB.push(`${f.name} ${(e as { code?: string }).code}`);
+      throw e;
+    } finally {
+      if (f.unsorted) bUnsortedMade();
+    }
+  };
+  const w = wholeSetup(srv, {}, ra);
+  const { a } = w;
+  // Phone B: the same Budge, Space ids and all (A's export, imported).
+  const b = phone(srv, 'u-a', rb);
+  assert.deepEqual(b.store.importAll(a.store.exportAll()), { ok: true });
+  assert.deepEqual(Object.keys(b.store.getState().spaces).sort(), [w.work.id, w.home.id].sort());
+
+  await Promise.all([a.sync.enableWhole().then(aDone), b.sync.enableWhole()]);
+  assert.deepEqual(spacesAtFirstPull, { a: 0, b: 0 }, 'both pulled before anything was made');
+  assert.ok(refusedB.includes('Work 23505'), 'B was refused a second Work');
+
+  const mine = srv.own('u-a');
+  assert.deepEqual(mine.map((s) => s.name).sort(), ['Home', 'Unsorted', 'Work'], 'one server copy of each');
+  for (const sp of [w.work, w.home]) {
+    const copies = mine.filter((s) => s.client_ref === sp.id);
+    assert.equal(copies.length, 1, `one server Space for ${sp.name}`);
+    assert.equal(serverOf(a.store, sp.id), String(copies[0].id), `A links ${sp.name}`);
+    assert.equal(serverOf(b.store, sp.id), String(copies[0].id), `B links ${sp.name}`);
+  }
+  assert.equal(serverOf(a.store, UNSORTED), serverOf(b.store, UNSORTED));
+  // Every idea is on the server once, where it lives.
+  assert.deepEqual(live(srv, w.homeOnly.id), [serverOf(a.store, w.home.id)]);
+  assert.equal(live(srv, w.both.id).length, 1);
+  assert.deepEqual(live(srv, w.loose.id), [serverOf(a.store, UNSORTED)]);
+  assert.deepEqual(livePlacements(srv, w.both.id), [serverOf(a.store, w.home.id), serverOf(a.store, w.work.id)].sort());
+  everyLiveOnce(srv);
+  for (const p of [a, b]) assert.deepEqual(p.store.pendingPushes(10), []);
+  // And it stays so.
+  for (let i = 0; i < 2; i++) {
+    await a.sync.now();
+    await b.sync.now();
+  }
+  assert.equal(srv.own('u-a').length, 3);
+  for (const p of [a, b]) {
+    assert.deepEqual(titles(p.store), ['Both', 'Home only', 'Loose']);
+    assert.deepEqual(Object.values(p.store.getState().spaces).map((s) => s.name).sort(), ['Home', 'Work']);
+    assert.deepEqual(p.store.pendingPushes(10), []);
+  }
+  everyLiveOnce(srv);
 });
 
 test('whole: killed halfway through turning on — the next sync finishes it, with no duplicates (Review Focus 5)', async () => {

@@ -176,12 +176,22 @@ export function createWhole(ctx: WholeContext) {
 
   /**
    * One of this phone's Spaces, as a personal server Space, tagged with its phone id: a lost answer is found by it, and
-   * every phone of yours links that Space to its own copy of it, or takes it with that id (incoming.ts).
+   * every phone of yours links that Space to its own copy of it, or takes it with that id (incoming.ts). The server
+   * keeps one per tag, so a duplicate means it's there.
    */
   async function makePersonal(id: string): Promise<void> {
     if (!store.queuePushes([], addTodo(id))) throw new Error('Couldn’t save');
     const sp = store.getState().spaces[id];
-    const server = await remote.createSpace({ name: fitName(sp.name), color: sp.color, symbol: sp.symbol, client_ref: id, personal: true });
+    let server: string;
+    try {
+      server = await remote.createSpace({ name: fitName(sp.name), color: sp.color, symbol: sp.symbol, client_ref: id, personal: true });
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code !== '23505') throw e;
+      // Already made (another phone of yours turning it on at the same time): fetch everything, which links it by its tag.
+      await pull(true);
+      if (!state().spaces[id]) throw e;
+      return;
+    }
     link(id, { server, owner: true, personal: true });
   }
 
