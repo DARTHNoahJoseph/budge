@@ -183,10 +183,11 @@ select t.is(has_function_privilege(r, f, 'execute')::int, case when r = 'authent
     ('public.connect_ai(text, text, text)', 1), ('public.rename_ai(uuid, text)', 1), ('public.disconnect_ai(uuid)', 1),
     ('public.set_ai_allowed(text, boolean)', 1), ('public.not_ai()', 0), ('public.me_conn()', 0),
     ('public.guard_activity()', 0), ('public.log_readable(text, uuid, timestamptz)', 1),
-    ('public.ai_claim(text)', 1), ('public.ai_release(text, text)', 1), ('public.ai_hand_off(text, text, uuid)', 1),
-    ('public.ai_ping(text, uuid, text)', 1), ('public.ai_mark_read(uuid)', 1), ('public.ai_mark_done(uuid)', 1),
-    ('public.task_row(text)', 0), ('public.task_work(public.folders)', 0), ('public.expire_claims()', 0),
-    ('public.drop_holds(uuid)', 0), ('public.actor_name(uuid, uuid, text)', 0),
+    ('public.ai_claim(text, text)', 1), ('public.ai_release(text, text, text)', 1),
+    ('public.ai_hand_off(text, text, uuid, text)', 1), ('public.ai_ping(text, uuid, text, text)', 1),
+    ('public.ai_mark_read(uuid)', 1), ('public.ai_mark_done(uuid)', 1),
+    ('public.task_row(text, text)', 0), ('public.task_work(public.folders)', 0), ('public.expire_claims()', 0),
+    ('public.drop_holds()', 0), ('public.can_work(text, uuid, uuid)', 0), ('public.actor_name(uuid, uuid, text)', 0),
     ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)', 0)) as v (f, want),
   (values ('anon'), ('authenticated')) as rr (r);
 select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
@@ -194,20 +195,21 @@ select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, aclde
   from (values ('public.is_ai()'), ('public.ai_conn()'), ('public.ai_can_see(text)'), ('public.connect_ai(text, text, text)'),
     ('public.rename_ai(uuid, text)'), ('public.disconnect_ai(uuid)'), ('public.set_ai_allowed(text, boolean)'),
     ('public.not_ai()'), ('public.me_conn()'), ('public.guard_activity()'), ('public.log_readable(text, uuid, timestamptz)'),
-    ('public.ai_claim(text)'), ('public.ai_release(text, text)'), ('public.ai_hand_off(text, text, uuid)'),
-    ('public.ai_ping(text, uuid, text)'), ('public.ai_mark_read(uuid)'), ('public.ai_mark_done(uuid)'),
-    ('public.task_row(text)'), ('public.task_work(public.folders)'), ('public.expire_claims()'), ('public.drop_holds(uuid)'),
-    ('public.actor_name(uuid, uuid, text)'), ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)')) as v (f);
+    ('public.ai_claim(text, text)'), ('public.ai_release(text, text, text)'), ('public.ai_hand_off(text, text, uuid, text)'),
+    ('public.ai_ping(text, uuid, text, text)'), ('public.ai_mark_read(uuid)'), ('public.ai_mark_done(uuid)'),
+    ('public.task_row(text, text)'), ('public.task_work(public.folders)'), ('public.expire_claims()'), ('public.drop_holds()'),
+    ('public.can_work(text, uuid, uuid)'), ('public.actor_name(uuid, uuid, text)'), ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)')) as v (f);
 -- What an AI works through: each notes its connection as seen (a write), so none may be marked stable, where Postgres
 -- could skip or reuse a call; each runs as the tables' owner, checking first.
 select t.is((select count(*) from pg_proc p where p.oid = f::regprocedure and p.provolatile = 'v' and p.prosecdef), 1,
   f || ': volatile, security definer')
-  from (values ('public.ai_claim(text)'), ('public.ai_release(text, text)'), ('public.ai_hand_off(text, text, uuid)'),
-    ('public.ai_ping(text, uuid, text)'), ('public.ai_mark_read(uuid)'), ('public.ai_mark_done(uuid)')) as v (f);
+  from (values ('public.ai_claim(text, text)'), ('public.ai_release(text, text, text)'),
+    ('public.ai_hand_off(text, text, uuid, text)'), ('public.ai_ping(text, uuid, text, text)'), ('public.ai_mark_read(uuid)'),
+    ('public.ai_mark_done(uuid)')) as v (f);
 -- An AI can never hard-delete anything: no function it works through, or that they call, has a delete in it.
 select t.is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = any (array['ai_claim',
     'ai_release', 'ai_hand_off', 'ai_ping', 'ai_mark_read', 'ai_mark_done', 'task_row', 'task_work', 'expire_claims',
-    'drop_holds', 'actor_name', 'log', 'me_conn']) and p.prosrc ~* '\mdelete\M'), 0, 'no AI function deletes');
+    'drop_holds', 'can_work', 'actor_name', 'log', 'me_conn']) and p.prosrc ~* '\mdelete\M'), 0, 'no AI function deletes');
 select t.is((has_any_column_privilege(r, tb, 'insert') or has_any_column_privilege(r, tb, 'update')
     or has_table_privilege(r, tb, 'delete') or has_table_privilege(r, tb, 'truncate'))::int, 0, tb || ': no writes for ' || r)
   from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox')) as v (tb),
@@ -635,7 +637,7 @@ update public.members set display_name = 'Olive' where space_id = 'aiwtasks001' 
 insert into public.folders (id, space_id, title, created_at, touched_at) values
   ('aiwtaska001', 'aiwtasks001', 'A', 1, 1), ('aiwtaskb001', 'aiwtasks001', 'B', 1, 1),
   ('aiwtaskc001', 'aiwtasks001', 'C', 1, 1), ('aiwtaskd001', 'aiwtasks001', 'D', 1, 1),
-  ('aiwtaske001', 'aiwtasks001', 'E', 1, 1);
+  ('aiwtaske001', 'aiwtasks001', 'E', 1, 1), ('aiwtaskf001', 'aiwtasks001', 'F', 1, 1);
 create temp table aiw_at (k text primary key, at timestamptz);
 
 -- cl claims A: it's cl's for 30 minutes.
@@ -991,6 +993,209 @@ reset role;
 select t.is((select count(*) from public.spaces where id = 'aiwgrows001' and not personal and not ai_allowed), 1,
   '…AIs can''t work there until Olive chooses again');
 
+-- ── A task is named by its Space and its idea ──────────────────────────────────────────────────────────────────────
+-- R: a Space Olive shares with Ed and Zed, AIs allowed. Ids are the phones' to choose, so one id can be live in two
+-- Spaces at once: Olive moves X out of R into T, her own; then Ed brings R's old row of it back to life (he's in R, so
+-- it's his to edit). Told only the idea, an AI must not be left to pick one: it would act, and log, where it shouldn't.
+select t.person(:olive);
+insert into public.spaces (id, name, color) values ('aiwrshare01', 'R', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('aiwrshare01', :ed, 'editor', 'Ed'),
+  ('aiwrshare01', :zed, 'editor', 'Zed');
+update public.members set display_name = 'Olive' where space_id = 'aiwrshare01' and user_id = :olive;
+insert into public.folders (id, space_id, title, created_at, touched_at) values
+  ('aiwprobex01', 'aiwrshare01', 'X', 1, 1), ('aiwrtasky01', 'aiwrshare01', 'Y', 1, 1),
+  ('aiwrtaskv01', 'aiwrshare01', 'V', 1, 1), ('aiwrtaskz01', 'aiwrshare01', 'Z', 1, 1),
+  ('aiwrtaskz02', 'aiwrshare01', 'Z2', 1, 1), ('aiwrtaskz03', 'aiwrshare01', 'Z3', 1, 1),
+  ('aiwrtaskk01', 'aiwrshare01', 'K1', 1, 1), ('aiwrtaskk02', 'aiwrshare01', 'K2', 1, 1),
+  ('aiwrtaskw01', 'aiwrshare01', 'W', 1, 1), ('aiwrtasky02', 'aiwrshare01', 'Y2', 1, 1),
+  ('aiwrtaskz04', 'aiwrshare01', 'Z4', 1, 1);
+set role authenticated;
+select t.person(:olive);
+select public.set_ai_allowed('aiwrshare01', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwprobex01', 'aiwtasks001', 'X', 1, 1);
+update public.folders set deleted_at = now() where space_id = 'aiwrshare01' and id = 'aiwprobex01';
+select t.person(:ed);
+update public.folders set deleted_at = null where space_id = 'aiwrshare01' and id = 'aiwprobex01';
+-- Told only X, cl is refused, whatever it asks.
+select t.ai(:olive, 'claude-test');
+select t.refused(stmt, '22023', 'this idea is in more than one Space, so say which', 'X is live in R and in T: ' || stmt)
+  from (values ($$select public.ai_claim('aiwprobex01')$$), ($$select public.ai_release('aiwprobex01', 'A note')$$),
+    ($$select public.ai_hand_off('aiwprobex01', 'Yours')$$), ($$select public.ai_ping('About X', null, 'aiwprobex01')$$)) as v (stmt);
+-- Told T, it acts in T.
+insert into aiw_res select 'claim X in T', public.ai_claim('aiwprobex01', 'aiwtasks001');
+insert into aiw_ids select 'ping X', public.ai_ping('About X', null, 'aiwprobex01', 'aiwtasks001');
+select public.ai_release('aiwprobex01', 'Done with X', 'aiwtasks001');
+select t.refused($$select public.ai_claim('aiwprobex01', 'aiwnowhere1')$$, 'P0002', 'no such idea', 'told a Space that isn''t there');
+select t.refused($$select public.ai_claim('aiwtaska001', 'aiwrshare01')$$, 'P0002', 'no such idea',
+  '…or one the idea isn''t in');
+reset role;
+select t.is((select count(*) from aiw_res where k = 'claim X in T' and r->>'space_id' = 'aiwtasks001'), 1, 'told T: the claim is in T');
+select t.is((select count(*) from public.activity where folder_id = 'aiwprobex01' and space_id = 'aiwtasks001'
+  and action in ('claim', 'ping', 'release')), 3, '…and so are its log lines');
+select t.is((select count(*) from public.inbox n, aiw_ids p where p.k = 'ping X' and n.id = p.id and n.space_id = 'aiwtasks001'), 1,
+  '…and the ping names T');
+select t.is((select count(*) from public.activity where folder_id = 'aiwprobex01' and space_id = 'aiwrshare01'), 0,
+  'nothing about X is logged in R');
+select t.is((select count(*) from public.work where folder_id = 'aiwprobex01' and space_id = 'aiwrshare01'), 0, '…or held there');
+set role authenticated;
+select t.person(:ed);
+select t.is((select count(*) from public.activity where folder_id = 'aiwprobex01'), 0, 'Ed reads nothing about X');
+reset role;
+
+-- ── No hold is ever stuck where nobody can free it ─────────────────────────────────────────────────────────────────
+-- Every call first frees each hold whose holder can't work in its Space any more. G was shared again, so it's closed to
+-- AIs: cl's hold there (it claimed G's idea while G was Olive's alone) went with the calls above, and Olive can take it.
+select t.is((select count(*) from public.work where folder_id = 'aiwgrowf001' and state = 'open' and holder_user is null
+  and holder_conn is null), 1, 'G shared again: cl''s hold there is gone');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'cl' and a.space_id = 'aiwgrows001'
+  and a.folder_id = 'aiwgrowf001' and a.action = 'dropped' and a.actor_user is null and a.actor_conn is null
+  and a.summary = 'Claude can''t work here any more, so nobody is on this'
+  and a.ref = jsonb_build_object('user', :olive, 'connection', i.id)), 1, '…logged in G');
+set role authenticated;
+select t.person(:olive);
+select public.ai_claim('aiwgrowf001');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwgrowf001' and state = 'claimed' and holder_user = :olive
+  and holder_conn is null), 1, '…and Olive takes it');
+-- A person may take over, or let go of, what their own AI holds. No other person may, and no AI.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwrtaskz02');
+select public.ai_claim('aiwrtaskz03');
+select t.ai(:olive, 'gpt-test');
+select t.refused($$select public.ai_claim('aiwrtaskz02')$$, 'P0001', 'Claude is on this', 'gp can''t take over cl''s claim');
+select t.refused($$select public.ai_release('aiwrtaskz02')$$, 'P0001', 'Claude is on this', '…or let it go');
+select t.person(:ed);
+select t.refused($$select public.ai_claim('aiwrtaskz02')$$, 'P0001', 'Claude is on this', 'Ed can''t take over Olive''s AI''s claim');
+select t.refused($$select public.ai_release('aiwrtaskz02')$$, 'P0001', 'Claude is on this', '…or let it go');
+select t.person(:olive);
+select public.ai_claim('aiwrtaskz02');
+select public.ai_release('aiwrtaskz03', 'Not needed');
+-- Ed doesn't own R: what his own AI holds he may let go of all the same.
+select t.ai(:ed, 'chatgpt-test');
+select public.ai_claim('aiwrtaskz04');
+select t.person(:ed);
+select public.ai_release('aiwrtaskz04');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwrtaskz04' and state = 'open' and holder_user is null), 1,
+  'Ed lets go of his AI''s claim on Z4');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'ed' and a.folder_id = 'aiwrtaskz04'
+  and a.action = 'release' and a.actor_user = :ed and a.actor_conn is null and a.summary = 'Ed took ChatGPT off this'
+  and a.ref = jsonb_build_object('from_user', :ed, 'from_conn', i.id)), 1, '…logged');
+select t.is((select count(*) from public.work where folder_id = 'aiwrtaskz02' and state = 'claimed' and holder_user = :olive
+  and holder_conn is null and claim_expires_at is null), 1, 'Olive takes over cl''s claim on Z2');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'cl' and a.folder_id = 'aiwrtaskz02'
+  and a.action = 'claim' and a.actor_user = :olive and a.actor_conn is null and a.summary = 'Olive took this over from Claude'
+  and a.ref = jsonb_build_object('from_user', :olive, 'from_conn', i.id)), 1, '…logged');
+select t.is((select count(*) from public.work where folder_id = 'aiwrtaskz03' and state = 'open' and holder_user is null
+  and holder_conn is null), 1, 'Olive lets go of cl''s claim on Z3');
+select t.is((select count(*) from public.activity where folder_id = 'aiwrtaskz03' and action = 'release' and actor_user = :olive
+  and actor_conn is null and summary = 'Olive took Claude off this: Not needed'), 1, '…logged');
+-- The owner of a shared Space may let go of any hold in it. Ed's AI hands Z to Ed, who stays; Olive frees it and takes
+-- it. Ed, not the owner, can't free hers. (It hands him Y2 too, for when he leaves, below.)
+set role authenticated;
+select t.ai(:ed, 'chatgpt-test');
+select public.ai_hand_off('aiwrtaskz01', 'Yours, Ed');
+select public.ai_hand_off('aiwrtasky02', 'This one too');
+select t.person(:olive);
+select public.ai_release('aiwrtaskz01');
+select public.ai_claim('aiwrtaskz01');
+select t.person(:ed);
+select t.refused($$select public.ai_release('aiwrtaskz01')$$, 'P0001', 'Olive is on this', 'Ed, not the owner, can''t free Olive''s hold');
+reset role;
+select t.is((select count(*) from public.activity where folder_id = 'aiwrtaskz01' and action = 'release' and actor_user = :olive
+  and summary = 'Olive took Ed off this' and ref = jsonb_build_object('from_user', :ed, 'from_conn', null)), 1,
+  'R''s owner frees Ed''s hold on Z, logged');
+select t.is((select count(*) from public.work where folder_id = 'aiwrtaskz01' and state = 'claimed' and holder_user = :olive), 1,
+  '…and takes Z');
+-- cl hands V to gp; then Olive turns AIs off in R. gp's hold goes with the next call, and Olive can take V.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_hand_off('aiwrtaskv01', 'Over to you', (select id from aiw_ids where k = 'gp'));
+select t.person(:olive);
+select public.set_ai_allowed('aiwrshare01', false);
+select public.ai_claim('aiwrtaskv01');
+reset role;
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'gp' and a.folder_id = 'aiwrtaskv01'
+  and a.action = 'dropped' and a.summary = 'GPT can''t work here any more, so nobody is on this'
+  and a.ref = jsonb_build_object('user', :olive, 'connection', i.id)), 1, 'AIs off in R: gp''s hold on V goes, logged');
+select t.is((select count(*) from public.work where folder_id = 'aiwrtaskv01' and state = 'claimed' and holder_user = :olive
+  and holder_conn is null), 1, '…and Olive takes V');
+-- Nobody can hand a task to an AI that couldn't work on it (AIs are off in R), or to themself (that would turn a
+-- 30-minute claim into a hold with no end).
+set role authenticated;
+select t.person(:olive);
+select t.refused($$select public.ai_hand_off('aiwrtaskw01', 'Yours', (select id from aiw_ids where k = 'cl'))$$, '22023',
+  'that AI can''t work here', 'Olive can''t hand W to cl: AIs are off in R');
+select t.refused($$select public.ai_hand_off('aiwrtaskw01', 'Mine')$$, '22023', 'you can''t hand this to yourself',
+  '…or to herself');
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_hand_off('aiwtaskd001', 'Mine', (select id from aiw_ids where k = 'cl'))$$, '22023',
+  'you can''t hand this to yourself', 'cl can''t hand D to itself');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwrtaskw01'), 0, 'W: nothing happened');
+select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.folder_id = 'aiwtaskd001'
+  and w.state = 'claimed' and w.holder_conn = i.id and w.claim_expires_at is not null), 1, '…D is still cl''s claim, with its end');
+-- Ed claims Y, and Y2 waits on him (his AI handed it to him); then he leaves R. Both holds go, and Olive can take
+-- them. Ed, gone, can't reach them.
+set role authenticated;
+select t.person(:ed);
+select public.ai_claim('aiwrtasky01');
+delete from public.members where space_id = 'aiwrshare01' and user_id = :ed;
+select t.refused($$select public.ai_claim('aiwrtasky01')$$, 'P0002', 'no such idea', 'Ed, gone from R, can''t reach Y');
+select t.person(:olive);
+select public.ai_claim('aiwrtasky01');
+select public.ai_claim('aiwrtasky02');
+reset role;
+select t.is((select count(*) from public.activity where folder_id in ('aiwrtasky01', 'aiwrtasky02') and action = 'dropped'
+  and user_id = :ed and space_id = 'aiwrshare01' and summary = 'Someone can''t work here any more, so nobody is on this'
+  and ref = jsonb_build_object('user', :ed, 'connection', null)), 2, 'Ed left R: his holds on Y and Y2 go, logged');
+select t.is((select count(*) from public.work where folder_id in ('aiwrtasky01', 'aiwrtasky02') and state = 'claimed'
+  and holder_user = :olive), 2, '…and Olive takes them');
+-- Zed claims K1, and Olive removes him from R: the same.
+set role authenticated;
+select t.person(:zed);
+select public.ai_claim('aiwrtaskk01');
+select t.person(:olive);
+delete from public.members where space_id = 'aiwrshare01' and user_id = :zed;
+select public.ai_claim('aiwrtaskk01');
+reset role;
+select t.is((select count(*) from public.activity where folder_id = 'aiwrtaskk01' and action = 'dropped'
+  and ref = jsonb_build_object('user', :zed, 'connection', null)), 1, 'Zed removed from R: his hold on K1 goes, logged');
+select t.is((select count(*) from public.work where folder_id = 'aiwrtaskk01' and state = 'claimed' and holder_user = :olive), 1,
+  '…and Olive takes K1');
+
+-- ── A work row moves only out of a Space the caller may see ────────────────────────────────────────────────────────
+-- Olive's AI claims X3 in Q, her own; X3 is deleted there. Ed makes an idea of his own with X3's id and claims it.
+-- Q's work row stays in Q: Ed can't pull it out of a Space of Olive's.
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal) values ('aiwqspace01', 'Q', 't', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwmovex003', 'aiwqspace01', 'X3', 1, 1);
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwmovex003');
+select t.person(:olive);
+update public.folders set deleted_at = now() where space_id = 'aiwqspace01' and id = 'aiwmovex003';
+reset role;
+select t.person(:ed);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwmovex003', 'aiwedspace1', 'Mine', 1, 1);
+set role authenticated;
+select t.person(:ed);
+select public.ai_claim('aiwmovex003');
+reset role;
+select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.folder_id = 'aiwmovex003'
+  and w.space_id = 'aiwqspace01' and w.state = 'claimed' and w.holder_conn = i.id), 1, 'Q''s work row stays in Q, still cl''s');
+select t.is((select count(*) from public.work where folder_id = 'aiwmovex003' and space_id = 'aiwedspace1' and holder_user = :ed), 1,
+  '…and Ed''s idea gets its own');
+
+-- ── A task that's done is done: no claiming it, letting it go or handing it on ─────────────────────────────────────
+update public.work set state = 'done' where folder_id = 'aiwtaske001';
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused(stmt, 'P0001', 'this is done', 'E is done: ' || stmt) from (values ($$select public.ai_claim('aiwtaske001')$$),
+  ($$select public.ai_release('aiwtaske001')$$), ($$select public.ai_hand_off('aiwtaske001', 'Yours')$$)) as v (stmt);
+reset role;
+
 -- gp is on B, and C waits on it (cl handed it on). Disconnecting gp leaves both with nobody on them.
 set role authenticated;
 select t.ai(:olive, 'gpt-test');
@@ -999,6 +1204,7 @@ select t.refused($$update public.activity set summary = 'x'$$, '42501', 'permiss
 select t.refused($$delete from public.activity$$, '42501', 'permission denied for table activity', '…or delete from it');
 select t.ai(:olive, 'claude-test');
 select public.ai_hand_off('aiwtaskc001', 'Over to you', (select id from aiw_ids where k = 'gp'));
+select public.ai_claim('aiwtaskf001');
 reset role;
 select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'gp' and w.holder_conn = i.id
   and ((w.folder_id = 'aiwtaskb001' and w.state = 'claimed') or (w.folder_id = 'aiwtaskc001' and w.state = 'waiting'))), 2,
@@ -1008,6 +1214,8 @@ select t.is((select count(*) from public.inbox n, aiw_ids i where i.k = 'gp' and
 select t.is((select count(*) from public.activity where action = 'hand_off' and folder_id = 'aiwtaskc001'
   and summary = 'Claude handed this to GPT'), 1, '…logged');
 insert into aiw_log select 'held', max(id), t.log_upto(max(id)) from public.activity;
+-- cl's claim on F falls due just before: the disconnect lets it run out first, as every call does.
+update public.work set claim_expires_at = now() - interval '1 second' where folder_id = 'aiwtaskf001';
 set role authenticated;
 select t.person(:olive);
 select public.disconnect_ai((select id from aiw_ids where k = 'gp'));
@@ -1017,8 +1225,12 @@ select t.is((select count(*) from public.work where folder_id in ('aiwtaskb001',
   'disconnect_ai(gp): B and C have nobody on them');
 select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'gp' and a.action = 'dropped'
   and a.space_id = 'aiwtasks001' and a.folder_id in ('aiwtaskb001', 'aiwtaskc001') and a.user_id = :olive
-  and a.actor_user is null and a.actor_conn is null and a.summary = 'GPT was disconnected, so nobody is on this'
-  and a.ref = jsonb_build_object('connection', i.id)), 2, '…each logged in T');
+  and a.actor_user is null and a.actor_conn is null and a.summary = 'GPT can''t work here any more, so nobody is on this'
+  and a.ref = jsonb_build_object('user', :olive, 'connection', i.id)), 2, '…each logged in T');
+select t.is((select count(*) from public.work where folder_id = 'aiwtaskf001' and state = 'open' and holder_user is null
+  and holder_conn is null and expired_at is not null), 1, '…and cl''s claim on F, due, ran out in the same call');
+select t.is((select count(*) from public.activity where folder_id = 'aiwtaskf001' and action = 'claim_ran_out'
+  and summary = 'Claude''s claim ran out'), 1, '…logged');
 select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'gp' and a.action = 'disconnected'
   and a.space_id is null and a.ref = jsonb_build_object('connection', i.id)), 1, '…and the disconnect in Olive''s own log');
 -- A handoff to gp that raced its disconnect (committing just after it) would leave a task waiting on it. The next call
@@ -1060,6 +1272,25 @@ select t.unchanged((select d from aiw_digest), 'revoked cl''s calls changed noth
 -- The log only grew: every row from before these calls, and every row they wrote, is as it was.
 select t.is((select count(*) from aiw_log where t.log_upto(upto) = d), 2, 'not one row of the log changed, through any of it');
 select t.is(((select max(id) from public.activity) > (select upto from aiw_log where k = 'held'))::int, 1, '…while it grew');
+
+-- Zed, back in R, claims K2; then his account is deleted. His hold goes with the next call, logged in R in its owner's
+-- log (his own is gone), and Olive can take K2.
+select t.person(:olive);
+insert into public.members (space_id, user_id, role, display_name) values ('aiwrshare01', :zed, 'editor', 'Zed');
+set role authenticated;
+select t.person(:zed);
+select public.ai_claim('aiwrtaskk02');
+reset role;
+delete from auth.users where id = :zed;
+set role authenticated;
+select t.person(:olive);
+select public.ai_claim('aiwrtaskk02');
+reset role;
+select t.is((select count(*) from public.activity where folder_id = 'aiwrtaskk02' and action = 'dropped' and user_id = :olive
+  and space_id = 'aiwrshare01' and summary = 'Someone can''t work here any more, so nobody is on this'
+  and ref = jsonb_build_object('user', :zed, 'connection', null)), 1, 'Zed''s account deleted: his hold on K2 goes, logged');
+select t.is((select count(*) from public.work where folder_id = 'aiwrtaskk02' and state = 'claimed' and holder_user = :olive), 1,
+  '…and Olive takes K2');
 
 -- ── Leave nothing behind ───────────────────────────────────────────────────────────────────────────────────────────
 -- Deleting the accounts deletes everything of theirs, connections and log included.

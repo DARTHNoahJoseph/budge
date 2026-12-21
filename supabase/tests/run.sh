@@ -111,3 +111,33 @@ wait
 n=$(psql -X -At -c "select count(*) from public.activity where action = 'disconnected' and ref = jsonb_build_object('connection', '$six'::uuid)")
 [ "$n" = 1 ] || fail "two disconnects at once: logged $n times, want 1"
 echo "ok disconnect race: two disconnects at once cut it off once"
+# 5) A disconnect, and a call that frees a due claim of that AI's, at once: Seven's claim on Late is due, and Hand waits
+#    on Seven (Cleo handed it to it). Cleo claims Hand, as Seven is disconnected. Both take the tasks they lock in
+#    one order (claims that ran out first, then the rest), so neither waits on the other in a circle: Cleo takes Hand
+#    over, and the disconnect goes through. A third session holds Late for a moment so the two meet there.
+seven=$(conn race-seven Seven)
+psql -c "select set_config('request.jwt.claim.sub', '$u', false); insert into public.folders (id, space_id, title, created_at, touched_at) values ('claimhand01', 'spaceclaims', 'Hand', 1, 1), ('claimlate01', 'spaceclaims', 'Late', 1, 1)" >/dev/null
+psql -X -c "$(ai race-seven)" -c "select public.ai_claim('claimlate01')" >/dev/null
+psql -X -c "$person" -c "select public.ai_hand_off('claimhand01', 'Yours', '$seven')" >/dev/null
+psql -c "update public.work set claim_expires_at = now() - interval '1 second' where folder_id = 'claimlate01'" >/dev/null
+# Waits until n sessions wait on a lock.
+locked() {
+  n=0
+  until [ "$(psql -X -At -c "select count(*) from pg_stat_activity where wait_event_type = 'Lock'")" = "$1" ]; do
+    n=$((n + 1)); [ $n -lt 200 ] || fail "$1 sessions never got to wait on a lock"; sleep 0.05
+  done
+}
+psql -X -c "begin; select 1 from public.work where folder_id = 'claimlate01' for update; select pg_sleep(2); commit;" >/dev/null &
+sleeping
+psql -X -v VERBOSITY=verbose -c "$person" -c "select public.ai_claim('claimhand01')" >"$dir/claim.out" 2>&1 &
+claim=$!
+locked 1
+psql -X -v VERBOSITY=verbose -c "$person" -c "select public.disconnect_ai('$seven')" >"$dir/disconnect.out" 2>&1 &
+cut=$!
+locked 2
+wait $claim || fail "a claim beside a disconnect: $(cat "$dir/claim.out")"
+wait $cut || fail "a disconnect beside a claim: $(cat "$dir/disconnect.out")"
+wait
+r=$(psql -X -At -c "select string_agg(w.folder_id || ' ' || w.state || ' ' || (w.holder_conn is null), ', ' order by w.folder_id) || ' ' || (c.revoked_at is not null) from public.work w, public.connections c where w.folder_id in ('claimhand01', 'claimlate01') and c.id = '$seven' group by c.revoked_at")
+[ "$r" = "claimhand01 claimed true, claimlate01 open true true" ] || fail "a claim beside a disconnect left '$r'"
+echo "ok disconnect race: a disconnect and a call that frees its due claim don't deadlock"
