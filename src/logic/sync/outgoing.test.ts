@@ -136,8 +136,8 @@ test('removing it from the Space: a placement tombstone, and the folder moves ba
 test('adding to a shared Space: the personal home gives way, and a placement is written', () => {
   const rows = { folders: [folder('f1')] };
   const out = outgoing([fs('f1', 't')], view(rows, { f1: ['p'] }), view(rows, { f1: ['p', 't'] }), on, new Map([['f1', 'p']]), personal);
-  // a personal home gives way to the shared Space: moves there
-  assert.deepEqual(kinds(out), ['tombstone folders:f1@p', 'whole folders:f1@t', 'whole placements:f1@t']);
+  // a personal home gives way to the shared Space: moves there (still in p: your placement there goes again)
+  assert.deepEqual(kinds(out), ['tombstone folders:f1@p', 'whole placements:f1@p', 'whole folders:f1@t', 'whole placements:f1@t']);
 });
 
 test('with this off (no unsorted), the same change is exactly today’s output and has no placements', () => {
@@ -168,10 +168,11 @@ test('rehome: a Space that stops being personal (same server id) takes its ideas
   const v = view(rows, { f1: ['p', 'q'] });
   const m = new Map([['p', 'a1'], ['q', 'a2'], [UNSORTED, 'u1']]);
   const homes = new Map([['f1', 'p']]);
-  // q is shared now (it was personal): the idea leaves p for q, with its lines.
+  // q is shared now (it was personal): the idea leaves p for q, with its lines (still in p: its placement goes again).
   assert.deepEqual(kinds(rehome(v, ['f1'], m, m, homes, new Set(['p', UNSORTED]), new Set(['p', 'q', UNSORTED]))), [
     'tombstone folders:f1@p',
     'tombstone blocks:b1@p',
+    'whole placements:f1@p',
     'whole folders:f1@q',
     'whole blocks:b1@q',
   ]);
@@ -219,15 +220,15 @@ test('an idea whose own home holds against a shared Space: edits go there; put i
   assert.deepEqual(kinds(outgoing([{ table: 'blocks', key: 'b1' }], view(rows, { f1: ['p', 's'] }), view(edited, { f1: ['p', 's'] }), on, homes, personal)), ['patch blocks:b1@p']);
   // Taken out of the shared Space: just the placement.
   assert.deepEqual(kinds(outgoing([fs('f1', 's')], view(rows, { f1: ['p', 's'] }), view(rows, { f1: ['p'] }), on, homes, personal)), ['tombstone placements:f1@s']);
-  // Put into another shared Space: it moves there (gone from p, with its line).
+  // Put into another shared Space: it moves there (gone from p, with its line; still in p, so its placement goes again).
   assert.deepEqual(kinds(outgoing([fs('f1', 't')], view(rows, { f1: ['p', 's'] }), view(rows, { f1: ['p', 's', 't'] }), on, homes, personal)), [
-    'tombstone folders:f1@p', 'tombstone blocks:b1@p', 'whole folders:f1@t', 'whole blocks:b1@t', 'whole placements:f1@t',
+    'tombstone folders:f1@p', 'tombstone blocks:b1@p', 'whole placements:f1@p', 'whole folders:f1@t', 'whole blocks:b1@t', 'whole placements:f1@t',
   ]);
   // A sync that changes nothing about its Spaces leaves it; a Space of it becoming shared takes it there.
   assert.deepEqual(rehome(view(rows, { f1: ['p', 's'] }), ['f1'], on, on, homes, personal), []);
   const q = new Map([...on, ['q', 'a5']]);
   assert.deepEqual(kinds(rehome(view(rows, { f1: ['p', 'q'] }), ['f1'], q, q, homes, personal, new Set(['p', 'q']))), [
-    'tombstone folders:f1@p', 'tombstone blocks:b1@p', 'whole folders:f1@q', 'whole blocks:b1@q',
+    'tombstone folders:f1@p', 'tombstone blocks:b1@p', 'whole placements:f1@p', 'whole folders:f1@q', 'whole blocks:b1@q',
   ]);
 });
 
@@ -251,4 +252,49 @@ test('leaving its shared home while staying in a personal Space: the idea and it
   assert.deepEqual(kinds(out), [
     'tombstone folders:f1@t', 'tombstone blocks:b1@t', 'whole folders:f1@p', 'whole blocks:b1@p', 'tombstone placements:f1@t',
   ]);
+});
+
+// When an idea's home moves and its row there is tombstoned, your other phones read that tombstone as the idea leaving
+// the Space — unless your placement there arrives with it. Where the idea stays, the same writes re-send it.
+test('a home moving into a shared Space re-sends your placement where the idea stays', () => {
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
+  // Whole on, f1 in your personal p (its home); you add it to s, shared: its home moves to s, and it stays in p.
+  const added = kinds(outgoing([fs('f1', 's')], view(rows, { f1: ['p'] }), view(rows, { f1: ['p', 's'] }), on, new Map([['f1', 'p']]), personal));
+  assert.ok(added.includes('tombstone folders:f1@p'));
+  assert.ok(added.includes('whole folders:f1@s'));
+  assert.ok(added.includes('whole placements:f1@p'), 'your placement in p, sent again');
+  assert.ok(added.includes('whole placements:f1@s'));
+  assert.ok(!added.includes('tombstone placements:f1@p'));
+  // Moved, not added (it leaves p at the same time): only the tombstone of its placement there.
+  const moved = kinds(outgoing([fs('f1', 'p'), fs('f1', 's')], view(rows, { f1: ['p'] }), view(rows, { f1: ['s'] }), on, new Map([['f1', 'p']]), personal));
+  assert.ok(moved.includes('tombstone folders:f1@p'));
+  assert.ok(moved.includes('tombstone placements:f1@p'));
+  assert.ok(!moved.includes('whole placements:f1@p'));
+  // A home in a Space shared with others that gives way (no home on record, and the new Space's server id sorts
+  // first): your placement there is sent again too — with whole off, there are no placements at all.
+  const toTrip = (m: Map<string, string>) =>
+    kinds(outgoing([fs('f1', 'trip')], view(rows, { f1: ['home'] }), view(rows, { f1: ['home', 'trip'] }), m));
+  assert.deepEqual(toTrip(shared), ['tombstone folders:f1@home', 'tombstone blocks:b1@home', 'whole folders:f1@trip', 'whole blocks:b1@trip']);
+  assert.ok(toTrip(new Map([...shared, [UNSORTED, 'u1']])).includes('whole placements:f1@home'));
+  // Out of unsorted there's nothing to send again (it has no placements).
+  const fromNone = kinds(outgoing([fs('f1', 's')], view(rows, {}), view(rows, { f1: ['s'] }), on, new Map([['f1', UNSORTED]]), personal));
+  assert.ok(fromNone.includes(`tombstone folders:f1@${UNSORTED}`));
+  assert.deepEqual(fromNone.filter((k) => k.includes('placements')), ['whole placements:f1@s']);
+});
+
+test('rehome: a home moving to a Space just shared re-sends your placement where the idea stays', () => {
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
+  const m = new Map([['p', 'a1'], ['q', 'a2'], [UNSORTED, 'u1']]);
+  // q is shared now (it was personal): f1 leaves p for q, and it's still in p.
+  const out = kinds(rehome(view(rows, { f1: ['p', 'q'] }), ['f1'], m, m, new Map([['f1', 'p']]), new Set(['p', UNSORTED]), new Set(['p', 'q', UNSORTED])));
+  assert.ok(out.includes('tombstone folders:f1@p'));
+  assert.ok(out.includes('whole folders:f1@q'));
+  assert.ok(out.includes('whole placements:f1@p'));
+  // With whole off, none.
+  const off = kinds(rehome(view(rows, { f1: ['p', 's'] }), ['f1'], new Map([['p', 'a1']]), new Map([['p', 'a1'], ['s', 'b9']]), new Map([['f1', 'p']]), personal));
+  assert.deepEqual(off.filter((k) => k.includes('placements')), []);
+  // From unsorted (q just shared, not synced before), none.
+  const fromNone = kinds(rehome(view(rows, { f1: ['q'] }), ['f1'], new Map([['p', 'a1'], [UNSORTED, 'u1']]), m, new Map([['f1', UNSORTED]]), new Set(['p', UNSORTED])));
+  assert.ok(fromNone.includes(`tombstone folders:f1@${UNSORTED}`));
+  assert.deepEqual(fromNone.filter((k) => k.includes('placements')), []);
 });

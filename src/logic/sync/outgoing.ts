@@ -16,7 +16,8 @@
  * Space go to one hidden "unsorted" server Space (`UNSORTED`, a virtual id with no Space row on the phone). It's on
  * when `shared` has `UNSORTED`; with it absent, nothing here differs from before. A folder's home prefers a Space
  * that's really shared over a personal one (so others see it), then a personal one, then `UNSORTED`. Every Space an
- * idea is in is also written as a *placement* (phone Space id, folder id), so the whole phone can be rebuilt.
+ * idea is in is also written as a *placement* (phone Space id, folder id), so the whole phone can be rebuilt. A home that
+ * moves away from a Space the idea stays in sends that placement again with the move (`stillIn`).
  *
  * Pure: it's given the rows before and after one action, and returns the writes for the server.
  */
@@ -124,6 +125,17 @@ function folderOf(table: SyncTable, row: Row): string {
 }
 
 /**
+ * An idea whose home moved away from a Space it's still in (whole-Budge sync on): your placement there is sent again.
+ * Your other phones (and this one, when its own writes come back) read the tombstone of its row in that Space as the
+ * idea leaving it, and your placement there, written long before, isn't pulled again with it. Sent again with the
+ * move, it is (with the tombstone, or in the next pull), and the idea stays in that Space everywhere.
+ */
+function stillIn(f: string, from: string | null, spaces: readonly string[], shared: SharedMap): Push[] {
+  if (!shared.has(UNSORTED) || from === null || from === UNSORTED || !spaces.includes(from)) return [];
+  return [{ kind: 'whole', table: 'placements', id: f, spaceId: from, row: { folder_id: f } }];
+}
+
+/**
  * What one action sends. `changed` is every row the action touched (the store's snapshots); `before` and `after` are
  * the phone before and after it.
  */
@@ -158,6 +170,7 @@ export function outgoing(
     if (was !== null) put({ kind: 'tombstone', table: 'folders', id: f, spaceId: was, row: null });
     // Moving (not leaving): its lines go from the old home too, so no old copy is left there to come back.
     if (was !== null && now !== null) for (const ch of before.childrenOf(f)) put({ kind: 'tombstone', table: ch.table, id: String(ch.row.id), spaceId: was, row: null });
+    for (const p of stillIn(f, was, after.spacesOf(f), shared)) put(p);
     const folder = after.get('folders', f);
     if (now !== null && folder) {
       put({ kind: 'whole', table: 'folders', id: f, spaceId: now, row: serverRow('folders', folder) });
@@ -235,6 +248,7 @@ export function rehome(
     if (from !== null && now.has(from) && from !== to) {
       out.push({ kind: 'tombstone', table: 'folders', id: f, spaceId: from, row: null });
       if (to !== null) for (const ch of view.childrenOf(f)) out.push({ kind: 'tombstone', table: ch.table, id: String(ch.row.id), spaceId: from, row: null });
+      out.push(...stillIn(f, from, spaces, now));
     }
     const folder = view.get('folders', f);
     if (to === null || !folder) continue;

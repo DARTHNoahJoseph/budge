@@ -2531,3 +2531,123 @@ test('whole: a Space the server refuses for good is left on the phone — the ot
   assert.equal(await w.a.sync.now(), true);
   assert.equal(srv.spaces.has(homeServer), false, 'a deleted Space’s server copy still goes');
 });
+
+// ── An idea whose home moves while it stays in your own Space ────────────────────────────────────────────────────
+
+/** The names of the Spaces an idea is in on a phone. */
+const spaceNames = (st: Store, id: string) => (st.getState().folderSpaces[id] ?? []).map((i) => st.getState().spaces[i]?.name).sort();
+
+/**
+ * Olive's phones A and B (whole on): X in her own Work, then put in S, which she shares with Ed. `remote`: A's own.
+ */
+async function intoShared(srv: FakeServer, remote?: Remote) {
+  const olive = phone(srv, 'u-olive', remote ?? srv.remote('u-olive'));
+  const ed = phone(srv, 'u-ed');
+  const s = olive.store.createSpace('S', '#111111')!;
+  const work = olive.store.createSpace('Work', '#222222')!;
+  const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'x' }], spaceIds: [work.id] }, 'Made')!;
+  await olive.sync.enableWhole();
+  await olive.sync.now();
+  const b = phone(srv, 'u-olive');
+  await b.sync.enableWhole();
+  await b.sync.now();
+  assert.deepEqual(live(srv, x.id), [serverOf(olive.store, work.id)], 'X lives in Work');
+  const edS = await ed.sync.join(await olive.sync.share(s.id), 'Ed');
+  olive.store.addToSpace([x.id], s.id);
+  await olive.sync.now();
+  await b.sync.now();
+  await ed.sync.now();
+  return { olive, b, ed, s, work, x, edS };
+}
+
+test('whole: your other phone keeps an idea in your own Space when its home moves to a shared Space', async () => {
+  const srv = new FakeServer();
+  const { olive, b, ed, s, work, x, edS } = await intoShared(srv);
+  assert.deepEqual(live(srv, x.id), [serverOf(olive.store, s.id)], 'X lives in S now');
+  assert.deepEqual(livePlacements(srv, x.id), [serverOf(olive.store, s.id), serverOf(olive.store, work.id)].sort(), 'your placement in Work is live');
+  assert.deepEqual(spaceNames(b.store, x.id), ['S', 'Work'], 'B');
+  assert.deepEqual(spaceNames(olive.store, x.id), ['S', 'Work'], 'A');
+  assert.deepEqual(ed.store.getState().folderSpaces[x.id], [edS]);
+  // A pulls its own writes back (the tombstone in Work among them), and B syncs again: still in Work on both.
+  for (let i = 0; i < 2; i++) {
+    await olive.sync.now();
+    await b.sync.now();
+  }
+  assert.deepEqual(spaceNames(olive.store, x.id), ['S', 'Work'], 'A, after its own writes come back');
+  assert.deepEqual(spaceNames(b.store, x.id), ['S', 'Work'], 'B, a round later');
+  assert.deepEqual(Object.values(b.store.getState().blocks).filter((l) => l.folderId === x.id).map((l) => l.body), ['x'], 'with its line');
+  // A fresh phone agrees.
+  const c = phone(srv, 'u-olive');
+  await c.sync.enableWhole();
+  await c.sync.now();
+  assert.deepEqual(spaceNames(c.store, x.id), ['S', 'Work'], 'a fresh phone');
+  assert.deepEqual(live(srv, x.id), [serverOf(olive.store, s.id)]);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
+});
+
+test('whole: … and when a Space it’s in becomes shared (shared in place), your other phone keeps it in your own Space', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const work = olive.store.createSpace('Work', '#222222')!;
+  const p2 = olive.store.createSpace('P2', '#333333')!;
+  const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'x' }], spaceIds: [work.id, p2.id] }, 'Made')!;
+  await olive.sync.enableWhole();
+  await olive.sync.now();
+  const b = phone(srv, 'u-olive');
+  await b.sync.enableWhole();
+  await b.sync.now();
+  assert.ok(serverOf(olive.store, work.id)! < serverOf(olive.store, p2.id)!);
+  assert.deepEqual(live(srv, x.id), [serverOf(olive.store, work.id)], 'X lives in Work (lower server id)');
+  assert.deepEqual(spaceNames(b.store, x.id), ['P2', 'Work']);
+  // Sharing P2 in place moves X's home there (a Space others see comes first).
+  await ed.sync.join(await olive.sync.share(p2.id), 'Ed');
+  await olive.sync.now();
+  await b.sync.now();
+  await ed.sync.now();
+  assert.deepEqual(live(srv, x.id), [serverOf(olive.store, p2.id)], 'X lives in P2 now');
+  assert.deepEqual(livePlacements(srv, x.id), [serverOf(olive.store, p2.id), serverOf(olive.store, work.id)].sort());
+  assert.deepEqual(titles(ed.store), ['X']);
+  for (let i = 0; i < 2; i++) {
+    await olive.sync.now();
+    await b.sync.now();
+    assert.deepEqual(spaceNames(olive.store, x.id), ['P2', 'Work'], `A, round ${i}`);
+    assert.deepEqual(spaceNames(b.store, x.id), ['P2', 'Work'], `B, round ${i}`);
+  }
+  assert.deepEqual(Object.values(b.store.getState().blocks).filter((l) => l.folderId === x.id).map((l) => l.body), ['x']);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
+});
+
+test('whole: sharing your own Space in place doesn’t take ideas out of it on your other phones', async () => {
+  // FakeServer doesn't re-send a Space shared in place; the real server sends its live rows and your live placements
+  // in it once to each of your phones (shared_txid). `resend` stands in for that by stamping them again.
+  for (const resend of [false, true]) {
+    const srv = new FakeServer();
+    const r = srv.remote('u-olive');
+    const sharePersonal = r.sharePersonal.bind(r);
+    r.sharePersonal = async (id) => {
+      await sharePersonal(id);
+      if (!resend) return;
+      for (const t of Object.values(srv.rows)) for (const [k, row] of t) if (row.space_id === id && row.deleted_at === null) t.set(k, { ...row, txid: srv.txid++ });
+      for (const [k, p] of srv.placements) if (p.space_id === id && p.deleted_at === null) srv.placements.set(k, { ...p, txid: srv.txid++ });
+    };
+    const { olive, b, s, work, x } = await intoShared(srv, r);
+    const tag = resend ? 'with the re-send' : 'FakeServer as is';
+    await olive.sync.share(work.id);
+    assert.equal(srv.spaces.get(serverOf(olive.store, work.id)!)!.personal, false, tag);
+    for (let i = 0; i < 2; i++) {
+      await olive.sync.now();
+      await b.sync.now();
+    }
+    assert.deepEqual(spaceNames(olive.store, x.id), ['S', 'Work'], `A, ${tag}`);
+    assert.deepEqual(spaceNames(b.store, x.id), ['S', 'Work'], `B, ${tag}`);
+    assert.deepEqual(live(srv, x.id), [serverOf(olive.store, s.id)], `${tag}: still one live copy, in S`);
+    assert.deepEqual(livePlacements(srv, x.id), [serverOf(olive.store, s.id), serverOf(olive.store, work.id)].sort(), tag);
+    assert.deepEqual(b.store.pendingPushes(10), [], tag);
+    everyLiveOnce(srv);
+  }
+});
