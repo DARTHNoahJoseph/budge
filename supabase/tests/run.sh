@@ -141,3 +141,21 @@ wait
 r=$(psql -X -At -c "select string_agg(w.folder_id || ' ' || w.state || ' ' || (w.holder_conn is null), ', ' order by w.folder_id) || ' ' || (c.revoked_at is not null) from public.work w, public.connections c where w.folder_id in ('claimhand01', 'claimlate01') and c.id = '$seven' group by c.revoked_at")
 [ "$r" = "claimhand01 claimed true, claimlate01 open true true" ] || fail "a claim beside a disconnect left '$r'"
 echo "ok disconnect race: a disconnect and a call that frees its due claim don't deadlock"
+
+# Undoing what an AI logged, as another phone of Cleo's changes it: the undo waits for that change to land, sees it, and
+# is refused, so the change isn't lost. The same for an edit of a line, and for a line that's new or brought back.
+for change in "update public.blocks set body = 'mine' where folder_id = 'IDEA' and body = 'one'" \
+  "insert into public.blocks (space_id, id, folder_id, kind, body, position) values ('spaceclaims', 'undoracenew', 'IDEA', 'text', 'mine', 9000)" \
+  "update public.blocks set deleted_at = null where folder_id = 'IDEA' and body = 'dead'"; do
+  idea=$(psql -X -At -c "$(ai race-one)" -c "select public.ai_log_task('Undo me', 'spaceclaims', '{one}')->>'folder_id'" | tail -1)
+  psql -X -c "$person" -c "insert into public.blocks (space_id, id, folder_id, kind, body, position, deleted_at) values ('spaceclaims', 'dead' || left('$idea', 20), '$idea', 'text', 'dead', 9, now())" >/dev/null
+  entry=$(psql -X -At -c "select id from public.activity where folder_id = '$idea' and action = 'log_task'")
+  psql -X -c "$person" -c "begin; $(echo "$change" | sed "s/IDEA/$idea/"); select pg_sleep(1); commit;" >/dev/null &
+  sleeping
+  out=$(psql -X -c "$person" -c "select public.undo_ai($entry)" 2>&1) && { wait; fail "undo race: undone over: $change"; }
+  wait
+  case "$out" in *"this has changed since"*) ;; *) fail "undo race: got $out for: $change" ;; esac
+  n=$(psql -X -At -c "select count(*) from public.folders where id = '$idea' and deleted_at is null")
+  [ "$n" = 1 ] || fail "undo race: the idea is gone after: $change"
+done
+echo "ok undo race: a change landing at the same moment isn't lost"

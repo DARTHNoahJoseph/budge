@@ -138,6 +138,9 @@ create table public.activity (
 create index activity_space on public.activity (space_id, at);
 create index activity_user on public.activity (user_id, at);
 create index activity_conn on public.activity (actor_conn);
+-- What an AI added lately (check_pace), and what was done on an idea (last_print).
+create index activity_adds on public.activity (actor_conn, at) where action in ('log_task', 'add_note', 'ping');
+create index activity_idea on public.activity (space_id, folder_id, id);
 
 -- Refuses every change to a row of the log, and emptying it, from anyone, the table's owner included. Only a cascade
 -- from a foreign key gets through, as it must: deleting a Space or an account takes its log with it ("Delete
@@ -256,11 +259,11 @@ end $$;
 create index folders_by_id on public.folders (id);
 
 -- Who holds a task, and since when. One row per idea the AI layer has touched (a claim, a handoff, a logged task
--- makes one), in each Space it was worked on in: a row never moves with its idea. Holder is an actor: holder_user with holder_conn is that person's AI,
--- holder_user alone is the person, neither is nobody. A claim runs out at claim_expires_at; a person's never does,
--- and a handoff waits on its receiver with no end until they claim it. expired_at says the last claim ran out (until
--- it's claimed again). since is when it took its current state and holder. Read by whoever may read its Space; only
--- the functions below write it.
+-- makes one), in each Space it was worked on in: a row never moves with its idea. Holder is an actor: holder_user
+-- with holder_conn is that person's AI, holder_user alone is the person, neither is nobody. A claim runs out at
+-- claim_expires_at; a person's never does, and a handoff waits on its receiver with no end until they claim it.
+-- expired_at says the last claim ran out (until it's claimed again). since is when it took its current state and
+-- holder. Read by whoever may read its Space; only the functions below write it.
 create table public.work (
   space_id text not null references public.spaces (id) on delete cascade,
   folder_id text not null,
@@ -593,6 +596,7 @@ begin
       where x.id = ai_ping.to_conn and x.user_id = auth.uid() and x.revoked_at is null) then
     raise exception 'no such connection' using errcode = '22023';
   end if;
+  perform public.check_pace(c);
   if ai_ping.folder_id is not null then f := public.task_row(ai_ping.folder_id, ai_ping.space); end if;
   insert into public.inbox (user_id, to_conn, from_user, from_conn, space_id, folder_id, message)
     values (auth.uid(), ai_ping.to_conn, auth.uid(), c, f.space_id, f.id, m)
@@ -656,9 +660,9 @@ create trigger keep_author before insert or update on public.blocks for each row
 
 -- An author being cleared is never an edit: it's the connection going with its person's account (or share_personal
 -- blanking a deleted line, which keeps its stamp and no history anyway). So it gets no new stamp, which would say
--- nobody changed the line last and send it to every phone again, and no history, which would also stop the account's
--- deletion: by then the line's Space can be gone. Every other write is stamped and kept exactly as before (keep_author
--- has already put back what a person sent for the author, since triggers run in name order).
+-- nobody changed the line last and send it to every phone again, and no history of an edit nobody made. Every other
+-- write is stamped and kept exactly as before (keep_author has already put back what a person sent for the author,
+-- since triggers run in name order).
 drop trigger stamp on public.blocks;
 create trigger stamp before insert on public.blocks for each row execute function public.stamp();
 create trigger stamp_update before update on public.blocks for each row
@@ -666,6 +670,54 @@ create trigger stamp_update before update on public.blocks for each row
 drop trigger keep_history on public.blocks;
 create trigger keep_history after update on public.blocks for each row
   when (old.author_conn is null or new.author_conn is not null) execute function public.keep_history();
+
+-- keep_history() as before (20261221000001_whole_followups.sql), plus: a row whose Space is being deleted keeps none.
+-- Deleting a Space (or its owner's account) also unassigns the times and check-ins in it as its members go, which is an
+-- update of rows whose Space is already gone; history for it has nowhere to be, and trying stopped the deletion.
+create or replace function public.keep_history() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if current_setting('budge.sharing_personal', true) is not distinct from old.space_id
+     or current_setting('budge.blanking', true) is not distinct from old.space_id then
+    return new;
+  end if;
+  -- Only when someone else's edit is replaced; your own edits in a row don't pile up history.
+  if old.updated_by is distinct from auth.uid() and exists (select 1 from public.spaces s where s.id = old.space_id) then
+    insert into public.history (space_id, tbl, row_id, old, replaced_by)
+    values (old.space_id, tg_table_name, old.id, to_jsonb(old), auth.uid());
+  end if;
+  return new;
+end $$;
+
+-- Refuses AI c when it has added 300 things (tasks, notes, pings) in the last hour. An AI has its own token and can
+-- call these functions as fast as it likes, and what it adds is sent to every phone in the Space, so only the database
+-- can hold it back. A person (c null) has no limit. Two calls at once may slip past it by one or two. Internal.
+create function public.check_pace(c uuid) returns void
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if c is not null and (select count(*) from public.activity a where a.actor_conn = c
+      and a.action in ('log_task', 'add_note', 'ping') and a.at > now() - interval '1 hour') >= 300 then
+    raise exception 'that''s a lot at once: wait a little and try again' using errcode = 'P0001';
+  end if;
+end $$;
+
+-- A row's fingerprint, by what it says: the row without when it was opened (touched_at, which a phone changes just by
+-- opening an idea) and without its stamp. Nulls are left out, so a column added later changes none that doesn't use
+-- it. Whatever an AI writes, its log row records, in ref->'prints', as {"<table>:<id>": fingerprint} (a placement goes
+-- by its idea's id); while a row's fingerprint is still that one, nobody has changed it. Internal.
+create function public.row_print(r jsonb) returns text
+language sql immutable set search_path = '' as $$
+  select md5(jsonb_strip_nulls(r - array['touched_at', 'created_by', 'updated_by', 'updated_at', 'txid'])::text)
+$$;
+
+-- The latest fingerprint AI c recorded for a row (key "<table>:<id>") of idea fid in Space sid; null if it never wrote
+-- that row. Internal.
+create function public.last_print(c uuid, sid text, fid text, key text) returns text
+language sql stable security definer set search_path = '' as $$
+  select a.ref->'prints'->>last_print.key from public.activity a
+    where a.space_id = sid and a.folder_id = fid and a.actor_conn = c and a.ref->'prints' ? last_print.key
+    order by a.id desc limit 1
+$$;
 
 -- Adds a note to idea f, written by c (null: the person), and logs it; returns the line's id. The row is the one a
 -- phone writes for a note dated now: first after the pinned notes when the person keeps their own order, and last by
@@ -680,9 +732,9 @@ declare
   first public.blocks; -- the note it goes before, in the person's own order
   before double precision;
   place double precision;
-  bid text;
-  tx text;
+  b public.blocks;
 begin
+  perform public.check_pace(c);
   update public.folders r set touched_at = t where r.space_id = f.space_id and r.id = f.id and r.deleted_at is null
     returning r.notes_custom into custom;
   if not found then raise exception 'no such idea' using errcode = 'P0002'; end if;
@@ -696,12 +748,13 @@ begin
   place := case when first.id is null then coalesce(before, 0) + 1024
     when before is null then first.position - 1024
     else (before + first.position) / 2 end;
-  insert into public.blocks as b (space_id, id, folder_id, kind, body, checked, position, created_at, edited_at, pinned, author_conn)
+  insert into public.blocks (space_id, id, folder_id, kind, body, checked, position, created_at, edited_at, pinned, author_conn)
     values (f.space_id, encode(extensions.gen_random_bytes(12), 'hex'), f.id, 'text', add_note_line.body, 0, place, t, null, 0, c)
-    returning b.id, b.txid::text into bid, tx;
+    returning * into b;
   perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'add_note', 'added a note',
-    jsonb_build_object('block_id', bid, 'space_id', f.space_id, 'txid', tx));
-  return bid;
+    jsonb_build_object('block_id', b.id, 'space_id', f.space_id, 'txid', b.txid::text,
+      'prints', jsonb_build_object('blocks:' || b.id, public.row_print(to_jsonb(b)))));
+  return b.id;
 end $$;
 
 -- Adds a note to idea folder_id (in Space `space`, as ai_claim), labelled with the AI that wrote it, and returns
@@ -728,7 +781,9 @@ end $$;
 -- tick off for each point, then the note, and maybe a time: {recur: "once", date} or {recur: "weekly", days}, with
 -- start_minute and duration_minutes if it has them. Every row is the one a phone writes for a new idea, so phones take
 -- it like any other; only the lines say which AI wrote them. A time a phone would never write is refused here, since
--- the tables would take it and a phone could then not show it. Returns {folder_id, space_id}.
+-- the tables would take it and a phone could then not show it. A task holds at most 200 points and 100,000 characters:
+-- it's sent whole to every phone in the Space, and enough huge ones would stop them all pulling. Returns
+-- {folder_id, space_id}.
 create function public.ai_log_task(title text, space text default null, points text[] default '{}', note text default null,
   schedule jsonb default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -747,6 +802,7 @@ declare
   f public.folders;
   ids text[];
   sched text;
+  prints jsonb;
 begin
   c := public.me_conn();
   if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
@@ -759,6 +815,10 @@ begin
   end if;
   if length(n) > 20000 or exists (select 1 from unnest(pts) p (v) where length(p.v) > 20000) then
     raise exception 'a line is up to 20,000 characters' using errcode = '22023';
+  end if;
+  if cardinality(pts) > 200 then raise exception 'a task has up to 200 points' using errcode = '22023'; end if;
+  if length(ttl) + coalesce(length(n), 0) + (select coalesce(sum(length(p.v)), 0) from unnest(pts) p (v)) > 100000 then
+    raise exception 'a task is up to 100,000 characters in all' using errcode = '22023';
   end if;
   if s is not null then
     if (case when jsonb_typeof(s) = 'object' then s - array['recur', 'date', 'days', 'start_minute', 'duration_minutes'] <> '{}' else true end) then
@@ -789,7 +849,8 @@ begin
     else
       raise exception 'a time repeats once or weekly' using errcode = '22023';
     end if;
-    -- (Cases in brackets: plpgsql would take a bare THEN for the if's own.) Each number is checked as text before it's read as one: "and" doesn't promise which side runs first.
+    -- Each number is checked as text before it's read as one, in a case: "and" doesn't promise which side runs first.
+    -- (In brackets, or plpgsql would take the case's THEN for the if's own.)
     if s ? 'start_minute' and not (case when s->>'start_minute' ~ '^\d{1,4}$' and jsonb_typeof(s->'start_minute') = 'number'
         then (s->>'start_minute')::integer <= 1439 else false end) then
       raise exception 'start_minute is 0 to 1439' using errcode = '22023';
@@ -808,6 +869,7 @@ begin
   end if;
   if not public.ai_can_see(sid) then raise exception 'you can''t work in that Space' using errcode = '42501'; end if;
   select x.unsorted into loose from public.spaces x where x.id = sid;
+  perform public.check_pace(c);
 
   insert into public.folders (space_id, id, title, color, symbol, gravity, created_at, touched_at, completed_at, kind, notes_custom)
     values (sid, encode(extensions.gen_random_bytes(12), 'hex'), ttl, null, null, null, t, t, null, null, 0)
@@ -829,8 +891,15 @@ begin
   -- A phone keeps an idea in no Space without a placement, and one in a Space with its person's own.
   if not loose then insert into public.placements (owner_id, space_id, folder_id) values (auth.uid(), sid, f.id); end if;
   perform public.task_work(f);
+  select jsonb_object_agg(x.k, public.row_print(x.r)) into prints from (
+    select 'folders:' || r.id, to_jsonb(r) from public.folders r where r.space_id = sid and r.id = f.id
+    union all select 'blocks:' || r.id, to_jsonb(r) from public.blocks r where r.space_id = sid and r.folder_id = f.id
+    union all select 'schedules:' || r.id, to_jsonb(r) from public.schedules r where r.space_id = sid and r.folder_id = f.id
+    union all select 'placements:' || r.folder_id, to_jsonb(r) from public.placements r
+      where r.owner_id = auth.uid() and r.space_id = sid and r.folder_id = f.id) x (k, r);
   perform public.log(auth.uid(), sid, f.id, auth.uid(), c, 'log_task', 'logged this',
-    jsonb_build_object('folder_id', f.id, 'space_id', sid, 'block_ids', to_jsonb(ids), 'schedule_id', sched, 'txid', f.txid::text));
+    jsonb_build_object('folder_id', f.id, 'space_id', sid, 'block_ids', to_jsonb(ids), 'schedule_id', sched, 'txid', f.txid::text,
+      'prints', prints));
   return jsonb_build_object('folder_id', f.id, 'space_id', sid);
 end $$;
 
@@ -839,16 +908,26 @@ create unique index activity_undo_once on public.activity (((ref->>'activity_id'
 
 -- Undoes what one of the person's own AIs added freely, by its row in the person's log: a logged task (the idea, the
 -- lines and time it came with, and the person's placement), a note, or a ping (done in the inbox). Only a person, and
--- an AI that has since been disconnected can still be undone. It takes back exactly the rows the log names, each as
--- the ordinary delete a phone makes (a tombstone), so phones hear of it; an idea that has moved since, or a line added
--- later, is left alone. A task undone is left with nobody on it. Undoing again does nothing. Anything else an AI does
--- has its own way back (letting go, handing back).
+-- what an AI that has since been disconnected added can still be undone. Anything else an AI does has its own way back
+-- (letting go, handing back).
+-- It never takes back anything of a person's, or of another AI's: every row must be live and as the AI left it (by
+-- fingerprint, so opening the idea is no change), and a task must have nothing else on it. That AI's own later notes on
+-- a task go with it. Otherwise it's refused and nothing is logged, so it can be tried again; a task filed elsewhere is
+-- never said to be undone when it isn't. What goes is deleted as a phone deletes (a tombstone), so phones hear of it,
+-- and a task is left with nobody on it. Undoing what's undone, on its own or with its task, does nothing.
+-- The idea is locked first, then what's in it, deleted rows too (one could be coming back), in the order phones write
+-- them; adding to an idea needs its row, so a new line waits as well. Only then is anything checked.
 create function public.undo_ai(activity_id bigint) returns void
 language plpgsql security definer set search_path = '' as $$
 #variable_conflict use_column
 declare
   a public.activity;
   sid text;
+  fid text;
+  lines text[]; -- what goes: every line recorded, and the AI's later notes
+  notes jsonb; -- the log rows of those later notes
+  changed constant text := 'this has changed since, so delete it on the idea instead';
+  gone constant text := 'this has moved or is already gone';
 begin
   perform public.not_ai();
   if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
@@ -859,23 +938,79 @@ begin
   if a.actor_conn is null or a.action not in ('log_task', 'add_note', 'ping') then
     raise exception 'can''t be undone here' using errcode = '22023';
   end if;
-  if exists (select 1 from public.activity x where x.action = 'undo' and (x.ref->>'activity_id')::bigint = a.id) then return; end if;
-  sid := a.ref->>'space_id';
+  sid := a.space_id;
+  fid := a.folder_id;
+  if a.action <> 'ping' then
+    perform 1 from public.work x where x.space_id = sid and x.folder_id = fid for update;
+    perform 1 from public.folders x where x.space_id = sid and x.id = fid for update;
+    perform 1 from public.placements x where x.owner_id = auth.uid() and x.folder_id = fid order by x.space_id for update;
+    perform 1 from public.schedules x where x.space_id = sid and x.folder_id = fid order by x.id for update;
+    perform 1 from public.blocks x where x.space_id = sid and (x.folder_id = fid
+        or x.id in (select jsonb_array_elements_text(a.ref->'block_ids')) or x.id = a.ref->>'block_id') order by x.id for update;
+    perform 1 from public.occurrences x where x.space_id = sid and x.folder_id = fid order by x.id for update;
+  end if;
+  if exists (select 1 from public.activity x where x.action = 'undo' and x.user_id = auth.uid()
+      and ((x.ref->>'activity_id')::bigint = a.id
+        or (x.space_id = sid and x.folder_id = fid and x.ref->'also' @> to_jsonb(a.id)))) then
+    return;
+  end if;
+
+  if a.action <> 'ping' then
+    -- Moving to another Space is a new row there and this one deleted, not always in one go: either says it moved.
+    if not exists (select 1 from public.folders x where x.space_id = sid and x.id = fid and x.deleted_at is null)
+       or exists (select 1 from public.folders x where x.id = fid and x.space_id <> sid and x.deleted_at is null
+         and public.ai_can_see(x.space_id)) then
+      raise exception '%', gone using errcode = 'P0001';
+    end if;
+  end if;
+
   if a.action = 'log_task' then
+    if exists (select 1 from jsonb_array_elements_text(a.ref->'block_ids') l (id) where not exists (
+          select 1 from public.blocks x where x.space_id = sid and x.id = l.id and x.deleted_at is null))
+       or (a.ref->>'schedule_id' is not null and not exists (select 1 from public.schedules x
+          where x.space_id = sid and x.id = a.ref->>'schedule_id' and x.deleted_at is null))
+       or (a.ref->'prints' ? ('placements:' || fid) and not exists (select 1 from public.placements x
+          where x.owner_id = auth.uid() and x.space_id = sid and x.folder_id = fid and x.deleted_at is null)) then
+      raise exception '%', gone using errcode = 'P0001';
+    end if;
+    -- Every live row of the idea must be one this AI wrote, as it last left it. A row it never wrote has no fingerprint
+    -- of its, so it's distinct too. Placements are the person's own: whether someone else in a shared Space also keeps
+    -- the idea elsewhere is theirs, isn't told, and isn't lost.
+    if exists (select 1 from (
+        select 'folders:' || x.id, to_jsonb(x) from public.folders x where x.space_id = sid and x.id = fid
+        union all select 'blocks:' || x.id, to_jsonb(x) from public.blocks x where x.space_id = sid and x.deleted_at is null
+          and (x.folder_id = fid or x.id in (select jsonb_array_elements_text(a.ref->'block_ids')))
+        union all select 'schedules:' || x.id, to_jsonb(x) from public.schedules x where x.space_id = sid and x.deleted_at is null
+          and (x.folder_id = fid or x.id = a.ref->>'schedule_id')
+        union all select 'placements:' || x.folder_id, to_jsonb(x) from public.placements x
+          where x.owner_id = auth.uid() and x.folder_id = fid and x.deleted_at is null) l (k, r)
+        where public.last_print(a.actor_conn, sid, fid, l.k) is distinct from public.row_print(l.r))
+       or exists (select 1 from public.occurrences x where x.space_id = sid and x.folder_id = fid and x.deleted_at is null) then
+      raise exception '%', changed using errcode = 'P0001';
+    end if;
+    select coalesce(array_agg(x.id), '{}') into lines from public.blocks x
+      where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
+    select jsonb_agg(x.id order by x.id) into notes from public.activity x where x.space_id = sid and x.folder_id = fid
+      and x.actor_conn = a.actor_conn and x.action = 'add_note' and x.ref->>'block_id' = any (lines);
     update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
       since = now(), updated_at = now()
-      where x.space_id = sid and x.folder_id = a.ref->>'folder_id' and (x.state <> 'open' or x.holder_user is not null);
-    update public.folders x set deleted_at = now()
-      where x.space_id = sid and x.id = a.ref->>'folder_id' and x.deleted_at is null;
-    update public.blocks x set deleted_at = now()
-      where x.space_id = sid and x.id in (select jsonb_array_elements_text(a.ref->'block_ids')) and x.deleted_at is null;
-    update public.schedules x set deleted_at = now()
-      where x.space_id = sid and x.id = a.ref->>'schedule_id' and x.deleted_at is null;
+      where x.space_id = sid and x.folder_id = fid and (x.state <> 'open' or x.holder_user is not null);
+    update public.folders x set deleted_at = now() where x.space_id = sid and x.id = fid;
     update public.placements x set deleted_at = now()
-      where x.owner_id = auth.uid() and x.space_id = sid and x.folder_id = a.ref->>'folder_id' and x.deleted_at is null;
+      where x.owner_id = auth.uid() and x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
+    update public.schedules x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
+    update public.blocks x set deleted_at = now() where x.space_id = sid and x.id = any (lines);
   elsif a.action = 'add_note' then
-    update public.blocks x set deleted_at = now()
-      where x.space_id = sid and x.id = a.ref->>'block_id' and x.deleted_at is null;
+    if not exists (select 1 from public.blocks x where x.space_id = sid and x.id = a.ref->>'block_id' and x.deleted_at is null) then
+      raise exception '%', gone using errcode = 'P0001';
+    end if;
+    if exists (select 1 from public.blocks x where x.space_id = sid and x.id = a.ref->>'block_id'
+          and public.last_print(a.actor_conn, sid, fid, 'blocks:' || x.id) is distinct from public.row_print(to_jsonb(x)))
+       or exists (select 1 from public.schedules x where x.space_id = sid and x.folder_id = fid
+          and x.block_id = a.ref->>'block_id' and x.deleted_at is null) then
+      raise exception '%', changed using errcode = 'P0001';
+    end if;
+    update public.blocks x set deleted_at = now() where x.space_id = sid and x.id = a.ref->>'block_id';
   else
     update public.inbox x set read_at = coalesce(x.read_at, now()), done_at = coalesce(x.done_at, now())
       where x.id = (a.ref->>'inbox_id')::uuid and x.user_id = auth.uid();
@@ -883,7 +1018,7 @@ begin
   perform public.log(auth.uid(), a.space_id, a.folder_id, auth.uid(), null, 'undo',
     'undid ' || public.actor_name(a.actor_user, a.actor_conn, a.space_id) || '''s '
       || case a.action when 'log_task' then 'task' when 'add_note' then 'note' else 'ping' end,
-    jsonb_build_object('activity_id', a.id));
+    jsonb_strip_nulls(jsonb_build_object('activity_id', a.id, 'also', notes)));
 end $$;
 
 -- ── Who reads and writes the new tables ─────────────────────────────────────────────────────────────────────────
@@ -1046,8 +1181,8 @@ begin
   perform set_config('budge.sharing_personal', '', true);
 end $$;
 
--- join_space() as before (20261221000001_whole_followups.sql), plus: an AI can't join, with any code. It's security
--- definer, so the rules above don't reach it.
+-- join_space() as before (20261221000001_whole_followups.sql), plus: an AI can't join, with any code (it's security
+-- definer, so the rules above don't reach it), and the lines it blanks lose which AI wrote them.
 create or replace function public.join_space(invite_code text, name text default '') returns text
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -1070,6 +1205,10 @@ begin
   select count(*) into n from public.members where space_id = inv.space_id;
   if n >= 10 then raise exception 'space full' using errcode = 'P0001'; end if;
   perform public.blank_orphans(inv.space_id);
+  -- After it, not in it: clearing an author alone isn't stamped, and the delete itself must be, for phones to hear it.
+  -- A blanked line is one with no created_at (every line an AI writes has one).
+  update public.blocks b set author_conn = null
+    where b.space_id = inv.space_id and b.deleted_at is not null and b.created_at is null and b.author_conn is not null;
   insert into public.members (space_id, user_id, role, display_name)
   values (inv.space_id, auth.uid(), 'editor', left(coalesce(name, ''), 80));
   update public.invites set used_by = auth.uid(), used_at = now() where code = invite_code;
@@ -1086,7 +1225,8 @@ revoke execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(t
   public.ai_claim(text, text), public.ai_release(text, text, text), public.ai_hand_off(text, text, uuid, text),
   public.ai_ping(text, uuid, text, text), public.ai_mark_read(uuid), public.ai_mark_done(uuid),
   public.ai_log_task(text, text, text[], text, jsonb), public.ai_add_note(text, text, text),
-  public.add_note_line(public.folders, uuid, text), public.keep_author(), public.undo_ai(bigint)
+  public.add_note_line(public.folders, uuid, text), public.check_pace(uuid), public.row_print(jsonb),
+  public.last_print(uuid, text, text, text), public.keep_author(), public.undo_ai(bigint)
   from public, anon, authenticated;
 -- The rules above call these as the caller.
 grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(text),

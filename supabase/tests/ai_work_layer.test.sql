@@ -187,7 +187,8 @@ select t.is(has_function_privilege(r, f, 'execute')::int, case when r = 'authent
     ('public.ai_hand_off(text, text, uuid, text)', 1), ('public.ai_ping(text, uuid, text, text)', 1),
     ('public.ai_mark_read(uuid)', 1), ('public.ai_mark_done(uuid)', 1),
     ('public.ai_log_task(text, text, text[], text, jsonb)', 1), ('public.ai_add_note(text, text, text)', 1),
-    ('public.undo_ai(bigint)', 1), ('public.add_note_line(public.folders, uuid, text)', 0), ('public.keep_author()', 0),
+    ('public.undo_ai(bigint)', 1), ('public.row_print(jsonb)', 0),
+    ('public.last_print(uuid, text, text, text)', 0), ('public.check_pace(uuid)', 0), ('public.add_note_line(public.folders, uuid, text)', 0), ('public.keep_author()', 0),
     ('public.task_row(text, text)', 0), ('public.task_work(public.folders)', 0), ('public.expire_claims()', 0),
     ('public.drop_holds()', 0), ('public.can_work(text, uuid, uuid)', 0), ('public.actor_name(uuid, uuid, text)', 0),
     ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)', 0)) as v (f, want),
@@ -202,7 +203,8 @@ select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, aclde
     ('public.task_row(text, text)'), ('public.task_work(public.folders)'), ('public.expire_claims()'), ('public.drop_holds()'),
     ('public.can_work(text, uuid, uuid)'), ('public.actor_name(uuid, uuid, text)'), ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)'),
     ('public.ai_log_task(text, text, text[], text, jsonb)'), ('public.ai_add_note(text, text, text)'), ('public.undo_ai(bigint)'),
-    ('public.add_note_line(public.folders, uuid, text)'), ('public.keep_author()')) as v (f);
+    ('public.add_note_line(public.folders, uuid, text)'), ('public.keep_author()'), ('public.row_print(jsonb)'),
+    ('public.last_print(uuid, text, text, text)'), ('public.check_pace(uuid)')) as v (f);
 -- What an AI works through: each notes its connection as seen (a write), so none may be marked stable, where Postgres
 -- could skip or reuse a call; each runs as the tables' owner, checking first. The person's undo writes too.
 select t.is((select count(*) from pg_proc p where p.oid = f::regprocedure and p.provolatile = 'v' and p.prosecdef), 1,
@@ -211,12 +213,12 @@ select t.is((select count(*) from pg_proc p where p.oid = f::regprocedure and p.
     ('public.ai_hand_off(text, text, uuid, text)'), ('public.ai_ping(text, uuid, text, text)'), ('public.ai_mark_read(uuid)'),
     ('public.ai_mark_done(uuid)'), ('public.ai_log_task(text, text, text[], text, jsonb)'), ('public.ai_add_note(text, text, text)'),
     ('public.add_note_line(public.folders, uuid, text)'), ('public.undo_ai(bigint)')) as v (f);
--- An AI can never hard-delete anything: no function it works through, or that they call, has a delete in it. Nor does
--- the person's undo: what it takes back is a tombstone, as a phone's delete is.
+-- An AI can never hard-delete anything: no function it works through, or that they call, has a delete from a table in
+-- it. Nor does the person's undo: what it takes back is a tombstone, as a phone's delete is.
 select t.is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = any (array['ai_claim',
     'ai_release', 'ai_hand_off', 'ai_ping', 'ai_mark_read', 'ai_mark_done', 'task_row', 'task_work', 'expire_claims',
     'drop_holds', 'can_work', 'actor_name', 'log', 'me_conn', 'ai_log_task', 'ai_add_note', 'add_note_line', 'undo_ai',
-    'keep_author']) and p.prosrc ~* '\mdelete\M'), 0, 'no AI function deletes');
+    'keep_author', 'row_print', 'last_print', 'check_pace']) and p.prosrc ~* '\mdelete\s+from\M'), 0, 'no AI function deletes');
 select t.is((has_any_column_privilege(r, tb, 'insert') or has_any_column_privilege(r, tb, 'update')
     or has_table_privilege(r, tb, 'delete') or has_table_privilege(r, tb, 'truncate'))::int, 0, tb || ': no writes for ' || r)
   from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox')) as v (tb),
@@ -1325,13 +1327,20 @@ select t.is((select count(*) from public.work w, aiw_k k where k.k = 'sink' and 
 select t.is((select count(*) from public.activity a, public.folders f, aiw_k k, aiw_ids i where k.k = 'sink' and i.k = 'cl'
   and f.space_id = 'aiwaddhome1' and f.id = k.v and a.action = 'log_task' and a.user_id = :olive and a.space_id = 'aiwaddhome1'
   and a.folder_id = k.v and a.actor_user = :olive and a.actor_conn = i.id and a.summary = 'Claude logged this'
-  and a.ref = jsonb_build_object('folder_id', k.v, 'space_id', 'aiwaddhome1', 'block_ids',
+  and a.ref - 'prints' = jsonb_build_object('folder_id', k.v, 'space_id', 'aiwaddhome1', 'block_ids',
     (select jsonb_agg(b.id order by b.position) from public.blocks b where b.space_id = 'aiwaddhome1' and b.folder_id = k.v),
     'schedule_id', null, 'txid', f.txid::text)), 1, '…logged, naming Claude and every row it made');
 select t.is((select count(*) from public.activity a, aiw_k k where k.k = 'sink' and a.action = 'log_task' and a.folder_id = k.v
   and (select count(*) from public.blocks b where b.folder_id = k.v and b.txid::text = a.ref->>'txid')
     + (select count(*) from public.placements p where p.folder_id = k.v and p.txid::text = a.ref->>'txid') = 4), 1,
   '…all in the transaction it records');
+-- …with a fingerprint of each row, so undo can tell later whether it's still as cl left it.
+select t.is((select count(*) from public.activity a, aiw_k k where k.k = 'sink' and a.action = 'log_task' and a.folder_id = k.v
+  and a.ref->'prints' = (select jsonb_object_agg(x.k, x.v) from (
+    select 'folders:' || f.id, public.row_print(to_jsonb(f)) from public.folders f where f.id = k.v
+    union all select 'blocks:' || b.id, public.row_print(to_jsonb(b)) from public.blocks b where b.folder_id = k.v
+    union all select 'placements:' || p.folder_id, public.row_print(to_jsonb(p)) from public.placements p where p.folder_id = k.v) x (k, v))),
+  1, '…and the fingerprint of each');
 insert into aiw_k select 'sink log', a.id::text from public.activity a, aiw_k k where k.k = 'sink' and a.action = 'log_task'
   and a.folder_id = k.v;
 -- Olive's phone pulls all of it, the lines with their author (a phone that doesn't know the key ignores it).
@@ -1395,7 +1404,10 @@ select t.refused(stmt, '22023', msg, 'not a task: ' || stmt) from (values
   ($$select public.ai_log_task('  ', 'aiwaddhome1', '{" ", ""}', '  ')$$, 'a task needs a title, a line or a time'),
   ($$select public.ai_log_task(null, 'aiwaddhome1')$$, 'a task needs a title, a line or a time'),
   ($$select public.ai_log_task('X', 'aiwaddhome1', array[repeat('x', 20001)])$$, 'a line is up to 20,000 characters'),
-  ($$select public.ai_log_task('X', 'aiwaddhome1', '{}', repeat('x', 20001))$$, 'a line is up to 20,000 characters')) as v (stmt, msg);
+  ($$select public.ai_log_task('X', 'aiwaddhome1', '{}', repeat('x', 20001))$$, 'a line is up to 20,000 characters'),
+  ($$select public.ai_log_task('X', 'aiwaddhome1', array_fill('p'::text, array[201]))$$, 'a task has up to 200 points'),
+  ($$select public.ai_log_task('X', 'aiwaddhome1', array_fill(repeat('p', 20000), array[4]), repeat('n', 20000))$$,
+    'a task is up to 100,000 characters in all')) as v (stmt, msg);
 select t.refused(format('select public.ai_log_task(''X'', ''aiwaddhome1'', schedule => %L)', s), '22023', msg, 'not a time: ' || s)
   from (values
   ('"weekly"', 'a time is {recur, date, days, start_minute, duration_minutes}'),
@@ -1471,7 +1483,8 @@ select t.is((select count(*) from public.folders where id = 'aiwnotesc01' and t.
 select t.is((select count(*) from public.activity a, public.blocks b, aiw_k k, aiw_ids i where k.k = 'notes note' and i.k = 'cl'
   and b.id = k.v and a.action = 'add_note' and a.user_id = :olive and a.space_id = 'aiwaddhome1' and a.folder_id = 'aiwnotesc01'
   and a.actor_user = :olive and a.actor_conn = i.id and a.summary = 'Claude added a note'
-  and a.ref = jsonb_build_object('block_id', b.id, 'space_id', 'aiwaddhome1', 'txid', b.txid::text)), 1, '…and logged, naming Claude');
+  and a.ref = jsonb_build_object('block_id', b.id, 'space_id', 'aiwaddhome1', 'txid', b.txid::text,
+    'prints', jsonb_build_object('blocks:' || b.id, public.row_print(to_jsonb(b))))), 1, '…and logged, naming Claude');
 insert into aiw_k select 'sink note log', a.id::text from public.activity a, aiw_k k where k.k = 'sink note' and a.action = 'add_note'
   and a.ref->>'block_id' = k.v;
 insert into aiw_k select 'notes note log', a.id::text from public.activity a, aiw_k k where k.k = 'notes note' and a.action = 'add_note'
@@ -1573,8 +1586,29 @@ select t.is((select count(*) from public.blocks b, aiw_tick x, aiw_ids i where i
   and b.txid > x.txid and b.updated_by = :olive and b.author_conn = i.id), 1, 'a person''s edit of an AI''s line lands whole, and stamped');
 
 -- ── The person undoes what her AI added ────────────────────────────────────────────────────────────────────────────
--- cl is on Fix the sink. Olive undoes cl's logging it: the idea, its lines and her placement go, as tombstones (each
--- row stays, marked deleted, as a phone's delete leaves it), and nobody is left on it.
+-- Olive's phone changed three of cl's lines on Fix the sink, so it isn't undone: that would lose what she did. Nothing
+-- changes and nothing is logged. Once they're back as cl left them, it works.
+create function t.undo_refused(id bigint, msg text, what text) returns void language plpgsql as $$
+declare
+  before text := t.digest();
+begin
+  perform t.refused(format('select public.undo_ai(%s)', id), 'P0001', msg, what);
+  perform t.unchanged(before, what || ': nothing changed, nothing logged');
+end $$;
+grant execute on function t.undo_refused(bigint, text, text) to authenticated;
+set role authenticated;
+select t.person(:olive);
+select t.undo_refused((select v::bigint from aiw_k where k = 'sink log'),
+  'this has changed since, so delete it on the idea instead', 'Olive changed lines of Fix the sink');
+select t.undo_refused((select v::bigint from aiw_k where k = 'sink note log'),
+  'this has changed since, so delete it on the idea instead', '…and cl''s later note');
+update public.blocks set body = 'Washer size: 1/2 inch', edited_at = null where id = (select v from aiw_k where k = 'sink note');
+update public.blocks set checked = 0 where folder_id = (select v from aiw_k where k = 'sink') and body = 'buy washer';
+update public.blocks b set kind = 'check', body = 'call Ed', checked = 0, position = 2048, created_at = f.created_at, edited_at = null,
+  pinned = 0 from public.folders f where b.id = (select id from aiw_tick) and f.id = b.folder_id;
+reset role;
+-- cl is on Fix the sink. Olive undoes cl's logging it: the idea, its lines, the note cl added later and her
+-- placement go, as tombstones (each row stays, marked deleted, as a phone's delete leaves it), and nobody is left on it.
 create temp table aiw_rows as select (select count(*) from public.folders) f, (select count(*) from public.blocks) b,
   (select count(*) from public.schedules) s, (select count(*) from public.placements) p;
 set role authenticated;
@@ -1597,23 +1631,22 @@ select t.is((select count(*) from public.work w, aiw_k k where k.k = 'sink' and 
   '…and nobody is left on it');
 select t.is((select count(*) from public.activity a, aiw_k k, aiw_k s where k.k = 'sink log' and s.k = 'sink' and a.action = 'undo'
   and a.user_id = :olive and a.space_id = 'aiwaddhome1' and a.folder_id = s.v and a.actor_user = :olive and a.actor_conn is null
-  and a.summary = 'Olive undid Claude''s task' and a.ref = jsonb_build_object('activity_id', k.v::bigint)), 1, '…logged');
+  and a.summary = 'Olive undid Claude''s task' and a.ref = jsonb_build_object('activity_id', k.v::bigint, 'also',
+    (select jsonb_build_array(n.v::bigint) from aiw_k n where n.k = 'sink note log'))), 1, '…logged, with the note that went too');
 select t.is((select count(*) from aiw_rows r where r.f = (select count(*) from public.folders) and r.b = (select count(*) from public.blocks)
   and r.s = (select count(*) from public.schedules) and r.p = (select count(*) from public.placements)), 1,
   '…and nothing is deleted');
--- The note cl added later is an addition of its own: it stays until that's undone too. Undoing again does nothing.
-select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'sink note' and b.id = k.v and b.deleted_at is null), 1,
-  'cl''s later note on it is undone on its own');
+-- cl's later note went with its task, so undoing that, or either again, does nothing.
+select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'sink note' and b.id = k.v and b.deleted_at is not null), 1,
+  'cl''s later note on it goes with it');
+delete from aiw_digest;
+insert into aiw_digest select t.digest();
 set role authenticated;
 select t.person(:olive);
 select public.undo_ai((select v::bigint from aiw_k where k = 'sink note log'));
 select public.undo_ai((select v::bigint from aiw_k where k = 'sink log'));
-select public.undo_ai((select v::bigint from aiw_k where k = 'sink note log'));
 reset role;
-select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'sink note' and b.id = k.v and b.deleted_at is not null), 1,
-  '…and is: a tombstone');
-select t.is((select count(*) from public.activity a, aiw_k k where k.k in ('sink log', 'sink note log') and a.action = 'undo'
-  and a.ref = jsonb_build_object('activity_id', k.v::bigint)), 2, 'undoing twice does nothing more');
+select t.unchanged((select d from aiw_digest), 'undoing what''s undone does nothing');
 -- A task with a time: its time goes too.
 set role authenticated;
 select t.person(:olive);
@@ -1658,6 +1691,97 @@ reset role;
 select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'notes note' and b.id = k.v and b.deleted_at is null), 1,
   '…cl''s note on Notes is still there');
 
+-- Undo takes back only what's still exactly as the AI left it. Each time below, cl logs a task in Desk (Olive's own)
+-- with a time and two lines, and adds a note; Olive then does something to it, as a phone would. Undoing the task is
+-- refused, with nothing changed or logged; where what she did can be put back, undoing it then works.
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal) values ('aiwunddesk1', 'Desk', 't', true), ('aiwunddesk2', 'Den', 't', true);
+create function t.undo_case(what text, act text, msg text, back text default null, note_too boolean default false) returns void
+language plpgsql as $$
+declare
+  f text;
+  n text;
+  a bigint;
+  an bigint;
+  olive constant text := '00000000-0000-0000-0000-0000000000a1';
+begin
+  perform t.ai(olive, 'claude-test');
+  f := public.ai_log_task(what, 'aiwunddesk1', '{one, two}', null, '{"recur": "once", "date": "2026-12-30", "start_minute": 540}')->>'folder_id';
+  n := public.ai_add_note(f, 'a note')->>'block_id';
+  perform t.person(olive);
+  select x.id into a from public.activity x where x.folder_id = f and x.action = 'log_task';
+  select x.id into an from public.activity x where x.folder_id = f and x.action = 'add_note';
+  execute replace(replace(act, '$f', quote_literal(f)), '$n', quote_literal(n));
+  if msg is not null then
+    perform t.undo_refused(a, msg, what);
+    if note_too then perform t.undo_refused(an, msg, what || ' (the note)'); end if;
+    if back is null then return; end if;
+    execute replace(replace(back, '$f', quote_literal(f)), '$n', quote_literal(n));
+  end if;
+  perform public.undo_ai(a);
+  perform t.is((select count(*) from public.folders x where x.id = f and x.deleted_at is null)
+    + (select count(*) from public.blocks x where x.folder_id = f and x.deleted_at is null)
+    + (select count(*) from public.schedules x where x.folder_id = f and x.deleted_at is null)
+    + (select count(*) from public.placements x where x.folder_id = f and x.deleted_at is null), 0, what || ': undone, all of it');
+end $$;
+grant execute on function t.undo_case(text, text, text, text, boolean) to authenticated;
+\set changed '\'this has changed since, so delete it on the idea instead\''
+\set gone '\'this has moved or is already gone\''
+set role authenticated;
+select t.undo_case('she only opens it', $$update public.folders set touched_at = touched_at + 60000 where id = $f$$, null);
+select t.undo_case('she changes the title', $$update public.folders set title = 'Mine' where id = $f$$, :changed,
+  $$update public.folders set title = 'she changes the title' where id = $f$$);
+select t.undo_case('she finishes it', $$update public.folders set completed_at = 5 where id = $f$$, :changed,
+  $$update public.folders set completed_at = null where id = $f$$);
+select t.undo_case('she edits a line', $$update public.blocks set body = 'mine' where folder_id = $f and body = 'one'$$, :changed,
+  $$update public.blocks set body = 'one' where folder_id = $f and body = 'mine'$$);
+select t.undo_case('she ticks a line', $$update public.blocks set checked = 1 where folder_id = $f and body = 'one'$$, :changed,
+  $$update public.blocks set checked = 0 where folder_id = $f$$);
+select t.undo_case('she deletes a line', $$update public.blocks set deleted_at = now() where folder_id = $f and body = 'one'$$, :gone,
+  $$update public.blocks set deleted_at = null where folder_id = $f$$);
+select t.undo_case('she adds a line', $$insert into public.blocks (space_id, id, folder_id, kind, body, position)
+  values ('aiwunddesk1', 'aiwundline1', $f, 'text', 'mine', 9000)$$, :changed,
+  $$update public.blocks set deleted_at = now() where id = 'aiwundline1'$$);
+select t.undo_case('she changes its time', $$update public.schedules set start_minute = 600 where folder_id = $f$$, :changed,
+  $$update public.schedules set start_minute = 540 where folder_id = $f$$);
+select t.undo_case('she adds a time', $$insert into public.schedules (space_id, id, folder_id, recur, days, date)
+  values ('aiwunddesk1', 'aiwundtime1', $f, 'once', '', '2026-12-31')$$, :changed,
+  $$update public.schedules set deleted_at = now() where id = 'aiwundtime1'$$);
+select t.undo_case('she checks in on it', $$insert into public.occurrences (space_id, id, folder_id, date, start_minute, duration_minutes,
+  origin, status) values ('aiwunddesk1', 'aiwundocc01', $f, '2026-12-30', 540, 30, 'user', 'done')$$, :changed,
+  $$update public.occurrences set deleted_at = now() where id = 'aiwundocc01'$$);
+select t.undo_case('she puts it in Den too', $$insert into public.placements (space_id, folder_id) values ('aiwunddesk2', $f)$$, :changed,
+  $$update public.placements set deleted_at = now() where space_id = 'aiwunddesk2' and folder_id = $f$$);
+select t.undo_case('its new home came first', $$insert into public.folders (id, space_id, title, created_at, touched_at)
+  values ($f, 'aiwunddesk2', 'its new home came first', 1, 1)$$, :gone);
+select t.undo_case('she deletes it', $$update public.folders set deleted_at = now() where id = $f$$, :gone, null, true);
+select t.undo_case('she makes the note a subtask', $$update public.blocks set kind = 'check' where id = $n$$, :changed,
+  $$update public.blocks set kind = 'text' where id = $n$$, true);
+select t.undo_case('she gives the note a time', $$insert into public.schedules (space_id, id, folder_id, recur, days, date, block_id)
+  values ('aiwunddesk1', 'aiwundtime2', $f, 'once', '', '2026-12-31', $n)$$, :changed,
+  $$update public.schedules set deleted_at = now() where id = 'aiwundtime2'$$, true);
+select t.undo_case('she deletes the note', $$update public.blocks set deleted_at = now() where id = $n$$, null);
+-- Logged in no Space, then filed into Den as a phone files it: a new home row there with its lines and placement, and
+-- the old rows deleted.
+select t.ai(:olive, 'claude-test');
+insert into aiw_res select 'log filed', public.ai_log_task('Filed', null, '{one}');
+reset role;
+insert into aiw_k select 'filed', r->>'folder_id' from aiw_res where k = 'log filed';
+insert into aiw_k select 'filed log', a.id::text from public.activity a, aiw_k k where k.k = 'filed' and a.folder_id = k.v and a.action = 'log_task';
+set role authenticated;
+select t.person(:olive);
+insert into public.folders (space_id, id, title, created_at, touched_at) select 'aiwunddesk2', id, title, created_at, touched_at
+  from public.folders where id = (select v from aiw_k where k = 'filed');
+insert into public.placements (space_id, folder_id) select 'aiwunddesk2', v from aiw_k where k = 'filed';
+insert into public.blocks (space_id, id, folder_id, kind, body, position, created_at)
+  select 'aiwunddesk2', id, folder_id, kind, body, position, created_at from public.blocks where folder_id = (select v from aiw_k where k = 'filed');
+update public.folders set deleted_at = now() where space_id = 'aiwunsort01' and id = (select v from aiw_k where k = 'filed');
+update public.blocks set deleted_at = now() where space_id = 'aiwunsort01' and folder_id = (select v from aiw_k where k = 'filed');
+select t.undo_refused((select v::bigint from aiw_k where k = 'filed log'), :gone, 'she filed it into Den');
+select t.is((select count(*) from public.folders f, aiw_k k where k.k = 'filed' and f.id = k.v and f.space_id = 'aiwunddesk2'
+  and f.deleted_at is null), 1, '…and it''s still there');
+reset role;
+
 -- In Shared, once Olive lets AIs work there: cl logs a task, and Ed's AI adds a note to it. Ed sees both, each with its
 -- author (but not Olive's placement); each person undoes only what their own AI did.
 set role authenticated;
@@ -1681,6 +1805,8 @@ select t.person(:olive);
 select t.refused(format('select public.undo_ai(%s)', (select a.id from public.activity a, aiw_res r where r.k = 'ed note'
   and a.action = 'add_note' and a.ref->>'block_id' = r.r->>'block_id')), 'P0002', 'nothing to undo',
   'Olive can''t undo what Ed''s AI added');
+select t.undo_refused((select a.id from public.activity a, aiw_k k where k.k = 'fence' and a.folder_id = k.v and a.action = 'log_task'),
+  :changed, 'another AI added a note to cl''s task');
 select t.person(:ed);
 select public.undo_ai((select a.id from public.activity a, aiw_res r where r.k = 'ed note' and a.action = 'add_note'
   and a.ref->>'block_id' = r.r->>'block_id'));
@@ -1689,6 +1815,47 @@ select t.is((select count(*) from public.blocks b, aiw_res r where r.k = 'ed not
   and b.deleted_at is not null), 1, 'Ed undoes his AI''s note');
 select t.is((select count(*) from public.activity where action = 'undo' and user_id = :ed and space_id = 'aiwaddshr01'
   and summary = 'Ed undid ChatGPT''s note'), 1, '…logged in his log, in Shared');
+
+-- ── An AI can't flood a Space ──────────────────────────────────────────────────────────────────────────────────────
+-- As much as a task may hold: 200 points, or 100,000 characters in all.
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal) values ('aiwflood001', 'Flood', 't', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwfloodi01', 'aiwflood001', 'I', 1, 1);
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_log_task('Many', 'aiwflood001', array_fill('p'::text, array[200]));
+select public.ai_log_task('', 'aiwflood001', array_fill(repeat('p', 20000), array[4]), repeat('n', 20000));
+reset role;
+select t.is((select count(*) from public.blocks where space_id = 'aiwflood001'), 205, '200 points, and 100,000 characters, are fine');
+-- And at most 300 additions an hour from one AI. Busy added 299 in the last hour (and one before that).
+set role authenticated;
+select t.person(:olive);
+insert into aiw_ids select 'busy', public.connect_ai('busy-test', 'Busy', 'local');
+reset role;
+insert into public.activity (user_id, space_id, folder_id, actor_user, actor_conn, action, summary, at)
+  select :olive, 'aiwflood001', 'aiwfloodi01', :olive, i.id, (array['log_task', 'add_note', 'ping'])[1 + n % 3], 'Busy',
+    now() - case when n = 0 then interval '61 minutes' else interval '59 minutes' end
+  from generate_series(0, 299) n, aiw_ids i where i.k = 'busy';
+set role authenticated;
+select t.ai(:olive, 'busy-test');
+select public.ai_claim('aiwfloodi01');
+select public.ai_add_note('aiwfloodi01', 'the 300th');
+select t.refused(stmt, 'P0001', 'that''s a lot at once: wait a little and try again', 'the 301st: ' || stmt) from (values
+  ($$select public.ai_add_note('aiwfloodi01', 'one more')$$), ($$select public.ai_log_task('One more', 'aiwflood001')$$),
+  ($$select public.ai_ping('One more', null, 'aiwfloodi01')$$), ($$select public.ai_release('aiwfloodi01', 'one more')$$)) as v (stmt);
+select t.is((select count(*) from public.work where folder_id = 'aiwfloodi01' and state = 'claimed'), 1, '…the refused release let nothing go');
+select public.ai_release('aiwfloodi01');
+select t.ai(:olive, 'claude-test');
+select public.ai_add_note('aiwfloodi01', 'from cl');
+reset role;
+insert into public.activity (user_id, space_id, folder_id, actor_user, action, summary)
+  select :olive, 'aiwflood001', 'aiwfloodi01', :olive, 'add_note', 'Olive' from generate_series(1, 300);
+set role authenticated;
+select t.person(:olive);
+select public.ai_add_note('aiwfloodi01', 'from Olive');
+reset role;
+select t.is((select count(*) from public.blocks where folder_id = 'aiwfloodi01'), 3,
+  'the 300th lands, and another AI and a person aren''t held back by it');
 
 -- gp is on B, and C waits on it (cl handed it on). Disconnecting gp leaves both with nobody on them.
 set role authenticated;
@@ -1806,6 +1973,71 @@ select t.is((select count(*) from public.activity where folder_id = 'aiwrtaskk02
   and ref = jsonb_build_object('user', :zed, 'connection', null)), 1, 'Zed''s account deleted: his hold on K2 goes, logged');
 select t.is((select count(*) from public.work where folder_id = 'aiwrtaskk02' and state = 'claimed' and holder_user = :olive), 1,
   '…and Olive takes K2');
+
+-- ── Leaving, joining and deleting a Space ──────────────────────────────────────────────────────────────────────────
+-- Ana shares Boat with Ben, AIs allowed. Ben's AI logs a task and adds a note.
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000a4'), ('00000000-0000-0000-0000-0000000000a5');
+\set ana '\'00000000-0000-0000-0000-0000000000a4\''
+\set ben '\'00000000-0000-0000-0000-0000000000a5\''
+select t.person(:ana);
+insert into public.spaces (id, name, color) values ('aiwboat0001', 'Boat', 't'), ('aiwboat0002', 'Sail', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('aiwboat0001', :ben, 'editor', 'Ben'),
+  ('aiwboat0002', :ben, 'editor', 'Ben');
+set role authenticated;
+select t.person(:ana);
+select public.set_ai_allowed('aiwboat0001', true);
+select t.person(:ben);
+insert into aiw_ids select 'ben', public.connect_ai('ben-test', 'Bot', 'other');
+select t.ai(:ben, 'ben-test');
+insert into aiw_res select 'log hull', public.ai_log_task('Paint the hull', 'aiwboat0001', '{sand it}');
+insert into aiw_res select 'log mast', public.ai_log_task('Fix the mast', 'aiwboat0001', '{climb it}');
+select public.ai_add_note((select r->>'folder_id' from aiw_res where k = 'log hull'), 'two coats');
+-- Ben leaves. What his AI did there isn't his to undo any more.
+reset role;
+delete from public.members where space_id = 'aiwboat0001' and user_id = :ben;
+insert into aiw_k select 'hull log', a.id::text from public.activity a, aiw_res r where r.k = 'log hull' and a.action = 'add_note'
+  and a.folder_id = r.r->>'folder_id';
+set role authenticated;
+select t.person(:ben);
+select t.refused(format('select public.undo_ai(%s)', (select v from aiw_k where k = 'hull log')), 'P0002', 'nothing to undo',
+  'Ben left Boat: he can''t undo there');
+-- Ana deletes the mast idea with its line still live, and Olive joins: the line is deleted and blanked for her, who
+-- wrote it too, and stamped, so every phone hears of the delete. A live line keeps its author.
+select t.person(:ana);
+update public.folders set deleted_at = now() where title = 'Fix the mast' and space_id = 'aiwboat0001';
+insert into public.invites (space_id) values ('aiwboat0001');
+reset role;
+create temp table aiw_mast as select b.id, b.txid, (select code from public.invites where space_id = 'aiwboat0001') as code
+  from public.blocks b, aiw_res r where r.k = 'log mast' and b.folder_id = r.r->>'folder_id';
+grant select on aiw_mast to authenticated;
+set role authenticated;
+select t.person(:olive);
+select public.join_space((select code from aiw_mast), 'Olive');
+reset role;
+select t.is((select count(*) from public.blocks b, aiw_mast m where b.id = m.id and b.deleted_at is not null and b.body = ''
+  and b.author_conn is null and b.txid > m.txid), 1, 'Olive joins Boat: the orphaned line is blank, its author too, and stamped');
+select t.is((select count(*) from public.blocks b, aiw_ids i where i.k = 'ben' and b.body = 'sand it' and b.author_conn = i.id), 1,
+  '…and a live one still says who wrote it');
+-- A time assigned to someone (as Ben's in Sail, last changed by him) is unassigned as its Space is deleted, and that
+-- keeps no history: there's no Space left to keep it in. Else neither the Space nor its owner's account could go.
+select t.person(:ana);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwboatfol1', 'aiwboat0001', 'F', 1, 1),
+  ('aiwboatfol2', 'aiwboat0002', 'F', 1, 1);
+insert into public.schedules (id, space_id, folder_id, recur, date, assigned_to) values
+  ('aiwboatsch1', 'aiwboat0001', 'aiwboatfol1', 'once', '2026-12-30', :olive), ('aiwboatsch2', 'aiwboat0002', 'aiwboatfol2', 'once', '2026-12-30', :ben);
+set role authenticated;
+select t.person(:ben);
+update public.schedules set date = '2026-12-31' where id = 'aiwboatsch2';
+select t.is((select count(*) from public.history where row_id = 'aiwboatsch2' and old->>'date' = '2026-12-30'), 1,
+  'someone else''s edit still keeps history');
+select t.person(:ana);
+delete from public.spaces where id = 'aiwboat0002';
+reset role;
+select t.is((select count(*) from public.spaces where id = 'aiwboat0002'), 0, 'Ana stops sharing Sail: it''s deleted');
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+delete from auth.users where id = :ana;
+select t.is((select count(*) from public.spaces where id = 'aiwboat0001'), 0, 'Ana''s account is deleted, and Boat with it');
+delete from auth.users where id = :ben;
 
 -- ── Leave nothing behind ───────────────────────────────────────────────────────────────────────────────────────────
 -- Deleting the accounts deletes everything of theirs, connections and log included.
