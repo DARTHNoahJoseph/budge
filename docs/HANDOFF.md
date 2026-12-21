@@ -1,6 +1,6 @@
 # Budge 2 — handoff
 
-Last updated: 2026-10-23. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+Last updated: 2026-12-21. Start a new session with: **"Read docs/HANDOFF.md and continue."**
 What changed lately, and what is waiting on the founder at the computer: **`docs/UPDATES.md`**.
 
 Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own, X, Facebook,
@@ -53,6 +53,49 @@ dev server (below). Run `npx expo-doctor` there too: the cloud sessions couldn't
 21 checks went unchecked (19 passed). (`expo-calendar` was installed with `EXPO_OFFLINE=1 npx expo install`, which
 uses the SDK's own bundled version list: `~57.0.5`.)
 
+### Whole-Budge sync follow-ups (2026-12-21; branch `feat/station-2`, not merged, not on the server)
+
+Plan (every decision made during the build is listed at its end):
+`docs/superpowers/plans/2026-12-21-whole-budge-followups.md`. It clears part 1's known issues before part 2.
+
+**Server** (`supabase/migrations/20261221000001_whole_followups.sql`, one migration, not applied):
+- `blank_orphans(sid)` (internal): lines, times and check-ins left live under a deleted idea are deleted and blanked,
+  with their history, when a Space is shared in place (`share_personal`) or someone joins (`join_space`).
+- `spaces.shared_txid`: a Space shared in place sends all its live rows once to every phone of yours (`pull` and
+  `pull_whole`), older builds and switch-off phones included. Tombstones still go only by their own stamp.
+- `spaces_personal_ref`: one personal Space per owner and phone Space; a second is refused (23505), and `makePersonal`
+  then finds the first by its tag.
+- `push_batch(ops)`: a phone's batch of writes in one transaction (security invoker: row-level security, grants and
+  triggers apply as to the table API). A write refused for good (23…, 22…, 42…) is undone alone and reported; any
+  other error fails the call and the phone keeps the batch. Something the server doesn't know yet (an op, a table, a
+  column) fails the call too (0A000): it's held on the phone, not dropped. `restamp` re-stamps your placement only
+  while it's live (never makes one, never brings one back).
+
+**Phone:** `src/sync/whole.ts` (whole-Budge parts of the engine) and `src/sync/state.ts` (shared kv helpers, so the
+two never import each other); `src/logic/sync/homes.ts` (`nextHomes`, pure); `push()` sends each batch of 200 with
+`remote.pushBatch` (one call; misses and strays in a second); the store queues each write's pushes in `ORDER`
+(`inOrder`), so a batch boundary inside one change can't bring a deleted idea back; an idea moved into a shared Space
+re-stamps your placement in the Space it stays in, so your other phones keep it there.
+
+**Reviews:** every task reviewed (Task 2b needed one fix round); the final whole-branch review found no Critical and
+one Important (a column the server didn't have yet was dropped from the queue for good). It and three Minors are fixed
+(`3ea4d05`, `c6ea06f`, `e5c95aa`); the other findings are known issues below, or were judged polish. 846 tests; tsc
+clean; server tests (shared_spaces, whole_budge, whole_followups, overlapping commits) and the iOS export pass. Known
+issues it leaves: in part 1's list below, "Found while building the follow-ups".
+
+**Deploy rule:** add a new server column (a migration) before any phone build sends it. A build that sends one too
+early loses nothing (the server holds the whole batch and the phone keeps it queued), but that phone's sync stalls
+until the server catches up.
+
+**Apply note (follow-ups):** at the end of part 2, in the same sitting as part 2's migration, with the founder at the
+Mac (the connector's confirmation, part 1's "Apply note" below):
+1. Before applying `20261221000001_whole_followups.sql` to `budge-2`, run
+   `select owner_id, client_ref, count(*) from public.spaces where client_ref is not null group by 1,2 having count(*) > 1`.
+   It must return no rows. Any duplicates are the founder's call.
+2. Apply the migration (one transaction, so nothing is half-applied).
+3. Only then merge and publish. This build needs `push_batch` on the server; without it, every push stalls (nothing
+   is lost).
+
 ### Whole-Budge sync — AI station part 1 (2026-12-19/21; merged into `main` 2026-12-21 at `7488e3a`, published as EAS update group `3f39af62-7a72-4d18-842d-ec1fbccc38a5`) — 0.13.0
 
 Spec: `docs/superpowers/specs/2026-12-19-budge-ai-station-design.md` (part 1). Plan:
@@ -84,23 +127,47 @@ deleted content shown to a new member, older builds showing the copy, a split pu
 re-reviewed. 820 tests; tsc clean; iOS export ok.
 
 **Known issues (fix before sharing in place reaches many people, or before part 3):**
-- A live line under a deleted idea (left by switch-off/old builds leaving a Space, or a push that failed halfway) still
+
+Fixed by the follow-ups (`docs/superpowers/plans/2026-12-21-whole-budge-followups.md`, section below; built on
+`feat/station-2`, not on the server or the phone yet):
+- ~~A live line under a deleted idea (left by switch-off/old builds leaving a Space, or a push that failed halfway) still
   reaches someone who joins that Space later — true of shared Spaces before this work too; `share_personal` doesn't
-  blank it. Follow-up migration (`create or replace share_personal`).
-- A Space shared in place reaches your own phones that have the switch off, or are on an old build, without its earlier
-  ideas (they're not "fresh" joiners). Follow-up: a `shared_txid` that `pull` treats as a fresh join.
-- Two phones turning it on in the same moment can each make the same Space once. Follow-up: unique index
-  `spaces(owner_id, client_ref) where personal`.
-- Split pulls: each table goes up as its own request, so another phone can pull between them (narrow windows: a line
-  edit lost during someone's move, a split delete). Before part 3 (AIs editing at once): one atomic batch-push RPC.
+  blank it. Follow-up migration (`create or replace share_personal`).~~ `blank_orphans`, on share and on join.
+- ~~A Space shared in place reaches your own phones that have the switch off, or are on an old build, without its earlier
+  ideas (they're not "fresh" joiners). Follow-up: a `shared_txid` that `pull` treats as a fresh join.~~ `shared_txid`
+  (live rows only).
+- ~~Two phones turning it on in the same moment can each make the same Space once. Follow-up: unique index
+  `spaces(owner_id, client_ref) where personal`.~~ `spaces_personal_ref`; the second phone finds the first by its tag.
+- ~~Split pulls: each table goes up as its own request, so another phone can pull between them (narrow windows: a line
+  edit lost during someone's move, a split delete). Before part 3 (AIs editing at once): one atomic batch-push RPC.~~
+  `push_batch`: one transaction per batch of 200, and each change's writes queued in the server's order.
+
+Still open:
 - A time's assignment is checked against the last pulled member list (someone who just joined or left is a window).
 - Sharing in place races a delete committing at the same moment; a deleted check-in's id keeps its date.
 - Restoring the before-the-copy backup replaces what's there without saving it first (like Restore before import).
 - The sweep of stray server rows retries forever on a permanent refusal.
 - Status line says only On/Off (no "last synced").
 
-**Before part 2:** move the whole-Budge parts of `engine.ts` (about 800 lines) into `src/sync/whole.ts`, and make
-`pull()`'s homes calculation a pure tested function.
+Found while building the follow-ups (open; none loses anything):
+- **Stop sharing can keep failing.** If a Space you share also has a personal twin on the server (the same phone Space
+  made twice), "Stop sharing" fails every time (23505 in `leave()`). Everyone else has already been removed by then;
+  nothing is lost.
+- **A full pull every sync.** If `makePersonal` hits a 23505 that the pull can't resolve (the twin is linked under
+  another phone id), that phone runs a full pull on every sync. It costs battery and data only.
+- **Big batches.** A batch of over 64 writes takes more than 64 savepoints, which briefly slows other sessions on the
+  server. Two of one person's phones can deadlock each other (40P01); that error isn't a refusal, so the batch stays
+  queued and goes next time.
+- **Older builds.** A build that still writes over REST (table by table) keeps the split-pull race, and the "leaves
+  your own Space" bug, for its own writes until it updates.
+- **A pulled home wins over writes still queued here.** `nextHomes` takes a pulled home even when this phone has writes
+  for that idea queued. This race was already there; the `shared_txid` re-send adds one more way to hit it.
+- **Rolling back an update.** If an over-the-air rollback goes back to the part-1 bundle while re-stamps are queued, a
+  re-stamp could be sent as a `place` (and could bring back a link you took away on another phone).
+
+**Before part 2:** ~~move the whole-Budge parts of `engine.ts` (about 800 lines) into `src/sync/whole.ts`, and make
+`pull()`'s homes calculation a pure tested function.~~ Done 2026-12-21 (follow-ups, Task 1): `src/sync/whole.ts`,
+`src/logic/sync/homes.ts`.
 
 **Apply note:** the Supabase connector's `apply_migration` asks for a confirmation (the function bodies contain
 `delete`) that shows only in the Claude window on the Mac and expires after 10 minutes — apply migrations while the

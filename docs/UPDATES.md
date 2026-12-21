@@ -12,6 +12,14 @@ Do these in order; tick them off by deleting the line.
 - **Check whole-Budge sync on the phone** (published 2026-12-21; open Budge twice to get it): Settings → Your data →
   Keep a copy on Budge's server, then go through `docs/PHONE-CHECK-WHOLE.md` with a second sign-in (the Simulator
   works).
+- **When part 2 is built: one sitting at the Mac with Claude.** The follow-ups (2026-12-21) and part 2 go to the
+  server and your phone together, in this order:
+  1. The duplicate check (Claude runs it; it must find nothing):
+     `select owner_id, client_ref, count(*) from public.spaces where client_ref is not null group by 1,2 having count(*) > 1`.
+     If it finds any, you decide what happens to them.
+  2. Apply the follow-ups migration (`20261221000001_whole_followups.sql`). It goes in whole or not at all.
+  3. Apply part 2's migration, then merge and publish. The new app needs the server steps first; without them, its
+     changes wait on the phone (nothing is lost).
 00. **Don't pull or push in `~/Documents/budge-app`.** Its remote now leads to the Budge 2 code (see 2026-11-04). Budge 1's
     old GitHub history is in `~/Documents/budge-app-github-backup-2026-11-04.bundle`; keep that file.
     `~/Documents/budge-2` itself already points at the new repo. Any cloud environment still set to `budge-2` should be
@@ -37,6 +45,22 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-12-21
 
+- **Whole-Budge follow-ups: built and reviewed** (branch `feat/station-2`; not on the server or your phone yet). What
+  changes for you once it's out:
+  - Someone who joins a Space you share never gets lines from ideas you deleted there.
+  - A Space you share from your own reaches all your phones whole, older ones too.
+  - Two phones turning on "Keep a copy" at the same moment no longer make the same Space twice.
+  - Your phone sends its changes in batches that land all at once, so your other phone never sees half a change.
+  - An idea you also put in a shared Space stays in your own Space on your other phones.
+  - If the app sends something the server doesn't know yet, it waits on your phone instead of being thrown away.
+  - Inside: the whole-Budge part of the sync engine has its own file (`src/sync/whole.ts`).
+  - The final review found nothing Critical; its one Important and three Minor findings are fixed. 846 tests, type
+    check, server tests and the iOS export pass.
+  - Known issues: `docs/HANDOFF.md` → "Whole-Budge sync" → "Found while building the follow-ups". None loses
+    anything.
+  - It goes out with part 2, in one sitting at the Mac ("Waiting on you").
+  - Commits: `2ef38e5`, `0ed22d5`, `9f2558f`, `f127692`, `197799b`, `168b4ac`, `3ea4d05`, `c6ea06f`, `e5c95aa`, and
+    this log's.
 - **Moving forward on everything (founder, 2026-12-21).** Plan for the whole-Budge follow-ups the handoff listed
   before AI station part 2: `docs/superpowers/plans/2026-12-21-whole-budge-followups.md` (engine split, lines under
   deleted ideas blanked on share/join, a Space shared in place reaching every phone whole, no duplicate personal

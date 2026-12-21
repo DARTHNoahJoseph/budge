@@ -171,6 +171,47 @@ sync — AI station part 1" → "Known issues" and "Before part 2". Rulings from
   passes.
 - [ ] **Step 7: Commit** `Server: lines under deleted ideas blanked on share and join; a Space shared in place reaches every phone whole; one personal Space per phone Space`.
 
+### Task 2b: An idea moved into a shared Space stays in your own Space on your other phones
+
+(Added after Task 2's implementer found the bug: ruling R5. Built after Task 2, with its own review.)
+
+**The bug (part 1):**
+- Whole-Budge sync is on. Olive's idea X is in her personal Space Work (its home). She adds X to Space S, which she
+  shares with Ed.
+- X's home moves to S. Phone A queues a tombstone of X's row in Work (`outgoing.ts`, the `moved` loop) and the row
+  whole in S. X is still in Work on phone A, and Olive's server placement (Work, X) is still live.
+- Olive's second phone B pulls the tombstone in Work and the live row in S, but not the placement, whose stamp is old.
+  `incoming.ts` treats the tombstone as X leaving Work (`dropFolder` unlinks it). So B shows X only in S, while A
+  shows S and Work, and a fresh phone would show S and Work (from the placement).
+
+**The fix:** whenever a push tombstones an idea's row in a Space because its home moved, and the idea is still in that
+Space on this phone, with whole-Budge sync on and that Space not `UNSORTED`, the same push also sends Olive's placement
+for that Space again. That re-stamps it, so every phone pulls the live placement with the tombstone and keeps the
+link. `incoming.ts` already lets a live placement put back a link for an idea that is arriving elsewhere.
+
+Every path that moves a home this way: the `moved` loop in `outgoing.ts` (a link change by the person) and `rehome()`
+(the shared Spaces changed, for example a Space shared or left). `leftBehind` and `revived` move ideas out of Spaces
+they've left, so they don't need it.
+
+**Fix round (ruling R6):** `rehome()` works from the phone as it was before the pull, so it could re-send a placement
+for a link the same pull takes away (taken out on another phone) and bring it back. `pull()` now drops rehome's
+placement pushes for links that pull unlinks. The other window (a re-send landing after the removal) is closed in
+Task 3 by `restamp`.
+
+**Files:** `src/logic/sync/outgoing.ts`; tests in `src/logic/sync/outgoing.test.ts` and `src/sync/engine.test.ts`.
+
+**Tests:**
+- `outgoing.test.ts`: `a home moving into a shared Space re-sends your placement where the idea stays` (and none when
+  the idea leaves Work, or with whole off); `rehome: a home moving to a Space just shared re-sends your placement where
+  the idea stays`.
+- `engine.test.ts`: `your other phone keeps an idea in your own Space when its home moves to a shared Space`; `… and
+  when a Space it's in becomes shared (shared in place)`; `sharing in place a Space an idea stays in after its home
+  moved — the server sending that Space again does no harm`; `an idea taken out of my own Space on my other phone
+  stays out when a Space shared there moves its home in the same pull` (the fix round).
+
+**Commits:** `Sync: an idea moved into a shared Space stays in your own Space on your other phones` (9f2558f); fix
+round `Sync: a re-sent placement never brings back a link the same pull took away` (f127692).
+
 ### Task 3: Send each batch in one transaction — `push_batch`
 
 **Files:**
@@ -190,8 +231,8 @@ sync — AI station part 1" → "Known issues" and "Before part 2". Rulings from
     - `{ "op": "space", "id": s, "fields": {...} }`: update the Space's name, color and symbol.
     - `{ "op": "place", "rows": [{ "space_id", "folder_id" }, ...] }`: upsert placements with `deleted_at = null`.
     - `{ "op": "unplace", "space_ids": [...], "folder_ids": [...] }`.
-  - `T` is one of `folders`, `blocks`, `schedules` or `occurrences`. Any other table, or a column that isn't in the
-    table, refuses that op with `42501` or `42703`.
+  - `T` is one of `folders`, `blocks`, `schedules` or `occurrences`. ~~Any other table, or a column that isn't in the
+    table, refuses that op with `42501` or `42703`.~~ Held instead (ruling R9, below).
   - Each op runs in its own `begin … exception` block. An error whose SQLSTATE starts with `23`, `22` or `42` (the
     phone's `isPermanent`) is recorded for that op, and the call carries on. Any other error is re-raised, so nothing
     lands.
@@ -238,6 +279,26 @@ sync — AI station part 1" → "Known issues" and "Before part 2". Rulings from
   `npm run test:server`. Expected: all pass.
 - [ ] **Step 6: Commit** `Sync: each batch of changes goes up in one transaction (push_batch); a refused write is dropped alone`.
 
+**Added during the build (binding):**
+- **`restamp` (ruling R6).** `push_batch` takes one more op,
+  `{ "op": "restamp", "rows": [{ "space_id", "folder_id" }] }`. It re-stamps the caller's placement only while it's
+  live: never inserts, never revives (`count` = rows touched). The placement Task 2b re-sends goes as `restamp`
+  (marked `row: { folder_id, restamp: 1 }` in the queue), so a re-send that lands after the person took the idea out of
+  that Space on another phone can't bring it back. `fold()` never lets a re-stamp replace a placement or a placement
+  tombstone queued for the same link; a later real one replaces a re-stamp. A re-stamp never makes a missing placement
+  (ruling R8).
+- **One transaction per batch (ruling R7).** Each batch of 200 goes in one `push_batch` call, so another phone's pull
+  sees all of it or none of it: it can't land between an idea's new home row and its old home's tombstone. Engine test:
+  `a pull can't land between an idea's new home row and its old home's tombstone`.
+- **Held, not refused (ruling R9).** An op kind the server doesn't know, a table not on its list, or a key that isn't a
+  column of the table it's for (Spaces and placements included) fails the whole call with `0A000`, outside the
+  23/22/42 classes. The phone keeps the whole batch queued, as the table API's PGRST204 did, until the server is
+  migrated. Refusals by row-level security or a column grant (`42501`) are still reported per op. FakeServer mirrors it.
+- **Queued in the server's order (ruling R10).** One action's writes can fall in two batches. The store queues each
+  write's pushes stable-sorted by `ORDER` (`inOrder`, `outgoing.ts`), so a phone pulling between two batches never sees
+  an idea's row deleted while its placements still say it's in another Space. Engine test: `my other phone syncing
+  between two batches of my delete of an idea in two of my Spaces doesn't bring it back`.
+
 ### Task 4: Final review and hand-off notes
 
 **Files:**
@@ -248,9 +309,47 @@ sync — AI station part 1" → "Known issues" and "Before part 2". Rulings from
 - [ ] **Step 2: Update HANDOFF.** In "Known issues", strike the three fixed items and the split-pulls item, and point
   to this plan. Under "Before part 2", note that it's done. Add an "Apply note": before applying
   `20261221000001_whole_followups.sql`, run
-  `select owner_id, client_ref, count(*) from public.spaces where personal and client_ref is not null group by 1,2 having count(*) > 1`
-  on `budge-2`. It must return no rows, or the unique index fails, and any duplicates are then the founder's call.
+  `select owner_id, client_ref, count(*) from public.spaces where client_ref is not null group by 1,2 having count(*) > 1`
+  on `budge-2` (every Space with a tag, not only personal ones: ruling R13). It must return no rows, or the unique
+  index fails, and any duplicates are then the founder's call.
 - [ ] **Step 3:** Add a log entry to `docs/UPDATES.md`. Applying the migration, merging and publishing happen at the
   end of part 2's plan, in one sitting with the founder, and the app needs `push_batch` on the server before the
   update ships.
 - [ ] **Step 4: Commit** `Docs: whole-Budge follow-ups`.
+
+## Decisions made during the build
+
+Each with what it costs if it's wrong. All binding.
+
+- **P1.** Applying, merging and publishing wait until part 2's plan is built, so the founder approves both migrations
+  in one sitting. The app needs `push_batch` on the server before the update ships. Cost: the follow-ups reach the
+  phone later.
+- **R1.** `src/sync/state.ts` holds the sync kv keys and the shared helpers; `engine.ts` re-exports them, so
+  `engine.ts` and `whole.ts` never import each other (no Metro "Require cycle" warning). Cost: one more small file.
+- **R2.** `deleteEverything` and `replaceEverything` move to `whole.ts`; `engine.ts` stays about 540 lines (the 500 was
+  a target). Cost: `engine.ts` a little longer than planned.
+- **R3.** `WholeContext` carries only what the moved code reads. Cost: none.
+- **R4.** A Space shared in place sends only its live rows by `shared_txid`; tombstones go only by their own stamp.
+  Cost: a switch-off phone that shares Space ids with the owner's keeps local copies of ideas deleted elsewhere.
+- **R5.** The "leaves your own Space" bug is fixed here, as Task 2b. Cost: a task's worth of rework.
+- **R6.** Task 2b's fix round guards `rehome`'s re-sends in `pull()`; the late re-send is closed by `restamp` (Task 3).
+  Cost: a removed link comes back on all phones in a rare two-phone race.
+- **R7.** One transaction per batch closes the older split race; Task 3 adds its test. Cost: duplicate live rows in a
+  rare race.
+- **R8.** A re-stamp never makes a missing placement. Cost: in a rare edge, an idea drops out of one Space on your
+  other phones (add it back).
+- **R9.** Something the server doesn't know yet (an op, a table, a column) is held, not dropped: the whole call fails
+  with `0A000`. Row-level security refusals stay permanent. Cost: one phone's sync stalls until the server is migrated
+  (nothing lost).
+- **R10.** Each write's pushes are queued stable-sorted by `ORDER`, with a test across a 200-write boundary. Cost: a
+  deleted idea comes back on another phone in a rare race.
+- **R11.** The `whole.ts` header and the skipped-tombstone `homes` test are fixed; four other minor findings are
+  dropped as polish. Cost: none.
+- **R12.** Six issues found in the build are listed as known issues in `docs/HANDOFF.md`, not fixed here. Cost: they
+  stay until someone hits one.
+- **R13.** The apply note's duplicate check covers every Space with a tag, not only personal ones (a shared/personal
+  pair passes the narrow check but breaks "Stop sharing"). Cost: a false alarm on two shared Spaces sharing a random
+  tag (effectively impossible).
+- **R14.** Items the final review declined to judge are outside this plan (deleted ideas' own rows reaching later
+  joiners, which was already so; the joiner shown as `updated_by`; lock-table use; FakeServer's re-send scope; request
+  size of 200 rows). Cost: none now.
