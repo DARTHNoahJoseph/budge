@@ -37,6 +37,11 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-12-21
 
+- **Moving forward on everything (founder, 2026-12-21).** Plan for the whole-Budge follow-ups the handoff listed
+  before AI station part 2: `docs/superpowers/plans/2026-12-21-whole-budge-followups.md` (engine split, lines under
+  deleted ideas blanked on share/join, a Space shared in place reaching every phone whole, no duplicate personal
+  Spaces, each batch of changes sent in one transaction). Then part 2 (the AI work layer). Built on branch
+  `feat/station-2`; nothing reaches the server or your phone until you approve the migrations at the Mac.
 - **Whole-Budge sync is on your phone.** `feat/whole-budge` merged into `main` (fast-forward to `7488e3a`; 820 tests,
   type check, server tests and the iOS export all pass on main) and pushed. **Published** (EAS Update, channel
   `preview`, iOS, runtime 0.1.1, group `3f39af62-7a72-4d18-842d-ec1fbccc38a5`). Open Budge twice to get it. The
