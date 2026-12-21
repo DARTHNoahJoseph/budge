@@ -27,6 +27,10 @@
 --
 -- Adding freely. An AI logs a task and adds a note without asking. Each line says which AI wrote it, each addition is
 -- in the log, and the person can undo it from there.
+--
+-- Edits ask. Changing, finishing or deleting something that exists is a suggestion: nothing changes until the person
+-- approves it, and one about something that has changed meanwhile is out of date and changes nothing. Only what an AI
+-- added itself, moments ago, and nobody has touched, may it fix at once.
 
 -- ── Who's asking ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -139,7 +143,8 @@ create index activity_space on public.activity (space_id, at);
 create index activity_user on public.activity (user_id, at);
 create index activity_conn on public.activity (actor_conn);
 -- What an AI added lately (check_pace), and what was done on an idea (last_print).
-create index activity_adds on public.activity (actor_conn, at) where action in ('log_task', 'add_note', 'ping');
+create index activity_adds on public.activity (actor_conn, at)
+  where action in ('log_task', 'add_note', 'ping', 'hand_off', 'edit_own', 'propose');
 create index activity_idea on public.activity (space_id, folder_id, id);
 
 -- Refuses every change to a row of the log, and emptying it, from anyone, the table's owner included. Only a cascade
@@ -204,8 +209,9 @@ begin
 end $$;
 
 -- Cuts an AI off: its connection is marked revoked, so from now on it reads nothing and does nothing, even with a token
--- that hasn't run out yet, and the person's log says so. Every task it held is left with nobody on it, so nothing waits
--- on an AI that's gone. The row stays, so the log still names it. Disconnecting one that already is changes nothing.
+-- that hasn't run out yet, and the person's log says so. Every task it held is left with nobody on it, and every
+-- suggestion of its still waiting is withdrawn, so nothing waits on an AI that's gone, or because of it. The row stays,
+-- so the log still names it. Disconnecting one that already is changes nothing.
 -- Its row is locked first, so nothing it does can slip in between: the lock is the one each of its calls takes
 -- (me_conn), so a call under way finishes first and one that starts meanwhile waits, then is refused. It's not the
 -- strongest lock, which would also hold up every write that merely points at the connection (a log line naming it, a
@@ -385,12 +391,15 @@ $$;
 -- take what someone holds, and a handoff waits with no end. Each is open with nobody on it, logged in its Space (in
 -- its owner's log if the holder's account is gone). Every call runs this (through expire_claims), so a hold outlives
 -- its holder's right to work there only until the next call by anyone; it reads only what's held (work_held). Tasks
--- are locked in key order, as expire_claims locks them, so two calls never wait on each other in a circle. Internal.
+-- are locked in key order, as expire_claims locks them, so two calls never wait on each other in a circle.
+-- Then, the same way, it withdraws every suggestion still waiting whose AI can't work in its Space any more, so nothing
+-- from an AI that was shut out waits on a person. Internal.
 create function public.drop_holds() returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   w public.work;
   able boolean;
+  p record;
 begin
   for w in select * from public.work x
       where x.state in ('claimed', 'waiting') and (not public.can_work(x.space_id, x.holder_user, x.holder_conn)
@@ -405,6 +414,13 @@ begin
         || case when able then ' can''t work here any more: the idea left this Space, so nobody is on this'
           else ' can''t work here any more, so nobody is on this' end,
       jsonb_build_object('user', w.holder_user, 'connection', w.holder_conn));
+  end loop;
+  for p in select * from public.proposals x where x.status = 'pending' and not public.can_work(x.space_id, x.user_id, x.conn_id)
+      order by x.id for update loop
+    perform public.end_proposal(p.id, 'withdrawn');
+    perform public.log(p.user_id, p.space_id, p.folder_id, null, null, 'withdraw',
+      public.actor_name(p.user_id, p.conn_id, p.space_id) || ' can''t work here any more, so its suggestion was withdrawn',
+      jsonb_build_object('proposal_id', p.id, 'connection', p.conn_id));
   end loop;
 end $$;
 
@@ -552,6 +568,7 @@ begin
   if ai_hand_off.to_conn is not distinct from c then
     raise exception 'you can''t hand this to yourself' using errcode = '22023';
   end if;
+  perform public.check_pace(c, octet_length(m));
   f := public.task_row(ai_hand_off.folder_id, ai_hand_off.space);
   if not public.can_work(f.space_id, auth.uid(), ai_hand_off.to_conn) then
     raise exception 'that AI can''t work here' using errcode = '22023';
@@ -570,7 +587,7 @@ begin
     returning id into item;
   perform public.log(auth.uid(), w.space_id, w.folder_id, auth.uid(), c, 'hand_off',
     'handed this to ' || public.actor_name(auth.uid(), ai_hand_off.to_conn, w.space_id),
-    jsonb_build_object('inbox_id', item, 'to_conn', ai_hand_off.to_conn));
+    jsonb_build_object('inbox_id', item, 'to_conn', ai_hand_off.to_conn, 'bytes', octet_length(m)));
 end $$;
 
 -- Pings the person (to_conn null) or another of their live AIs, maybe about an idea (in Space `space`, as ai_claim);
@@ -596,13 +613,14 @@ begin
       where x.id = ai_ping.to_conn and x.user_id = auth.uid() and x.revoked_at is null) then
     raise exception 'no such connection' using errcode = '22023';
   end if;
-  perform public.check_pace(c);
+  perform public.check_pace(c, octet_length(m));
   if ai_ping.folder_id is not null then f := public.task_row(ai_ping.folder_id, ai_ping.space); end if;
   insert into public.inbox (user_id, to_conn, from_user, from_conn, space_id, folder_id, message)
     values (auth.uid(), ai_ping.to_conn, auth.uid(), c, f.space_id, f.id, m)
     returning id into item;
   perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'ping',
-    'pinged ' || public.actor_name(auth.uid(), ai_ping.to_conn, f.space_id), jsonb_build_object('inbox_id', item));
+    'pinged ' || public.actor_name(auth.uid(), ai_ping.to_conn, f.space_id),
+    jsonb_build_object('inbox_id', item, 'bytes', octet_length(m)));
   return item;
 end $$;
 
@@ -689,22 +707,33 @@ begin
   return new;
 end $$;
 
--- Refuses AI c when it has added 300 things (tasks, notes, pings) in the last hour. An AI has its own token and can
--- call these functions as fast as it likes, and what it adds is sent to every phone in the Space, so only the database
--- can hold it back. A person (c null) has no limit. Two calls at once may slip past it by one or two. Internal.
-create function public.check_pace(c uuid) returns void
+-- Refuses AI c, about to write `bytes` of text, when it has done 300 things in the last hour (tasks, notes, pings,
+-- handoffs, suggestions, fixes to its own), or when this would make more than 1,000,000 bytes of text in that hour. An
+-- AI has its own token and can call these functions as fast as it likes, and what it adds is sent to every phone in the
+-- Space, so only the database can hold it back. What each call wrote is in its log row, in ref->'bytes'; a row that says
+-- none counts for none. A person (c null) has no limit. One AI's calls run one after another (me_conn holds its
+-- connection until each ends), so calls made at once can't slip past it together. Internal.
+create function public.check_pace(c uuid, bytes bigint) returns void
 language plpgsql stable security definer set search_path = '' as $$
+declare
+  done bigint;
+  written bigint;
 begin
-  if c is not null and (select count(*) from public.activity a where a.actor_conn = c
-      and a.action in ('log_task', 'add_note', 'ping') and a.at > now() - interval '1 hour') >= 300 then
+  if c is null then return; end if;
+  select count(*), coalesce(sum((a.ref->>'bytes')::bigint), 0) into done, written from public.activity a
+    where a.actor_conn = c and a.action in ('log_task', 'add_note', 'ping', 'hand_off', 'edit_own', 'propose')
+      and a.at > now() - interval '1 hour';
+  if done >= 300 or written + bytes > 1000000 then
     raise exception 'that''s a lot at once: wait a little and try again' using errcode = 'P0001';
   end if;
 end $$;
 
 -- A row's fingerprint, by what it says: the row without when it was opened (touched_at, which a phone changes just by
 -- opening an idea) and without its stamp. Nulls are left out, so a column added later changes none that doesn't use
--- it. Whatever an AI writes, its log row records, in ref->'prints', as {"<table>:<id>": fingerprint} (a placement goes
--- by its idea's id); while a row's fingerprint is still that one, nobody has changed it. Internal.
+-- it. But a column added later as not null, with a default, puts a value in every row, and so would change every
+-- fingerprint there is: such a column must be left out here, with the others below. Whatever an AI writes, its log row
+-- records, in ref->'prints', as {"<table>:<id>": fingerprint} (a placement goes by its idea's id); while a row's
+-- fingerprint is still that one, nobody has changed it. Internal.
 create function public.row_print(r jsonb) returns text
 language sql immutable set search_path = '' as $$
   select md5(jsonb_strip_nulls(r - array['touched_at', 'created_by', 'updated_by', 'updated_at', 'txid'])::text)
@@ -717,6 +746,20 @@ language sql stable security definer set search_path = '' as $$
   select a.ref->'prints'->>last_print.key from public.activity a
     where a.space_id = sid and a.folder_id = fid and a.actor_conn = c and a.ref->'prints' ? last_print.key
     order by a.id desc limit 1
+$$;
+
+-- The fingerprints, as above, of idea fid in Space sid and of every live line and time on it; or, given a line of it
+-- (bid), of just that line's own times. It's what goes, besides itself, when a phone deletes the idea or the line (with
+-- check-ins, which hold no words). Internal.
+create function public.live_prints(sid text, fid text, bid text default null) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_object_agg(x.k, public.row_print(x.r)), '{}') from (
+    select 'folders:' || r.id, to_jsonb(r) from public.folders r
+      where bid is null and r.space_id = sid and r.id = fid and r.deleted_at is null
+    union all select 'blocks:' || r.id, to_jsonb(r) from public.blocks r
+      where bid is null and r.space_id = sid and r.folder_id = fid and r.deleted_at is null
+    union all select 'schedules:' || r.id, to_jsonb(r) from public.schedules r
+      where (bid is null or r.block_id = bid) and r.space_id = sid and r.folder_id = fid and r.deleted_at is null) x (k, r)
 $$;
 
 -- Adds a note to idea f, written by c (null: the person), and logs it; returns the line's id. The row is the one a
@@ -734,7 +777,7 @@ declare
   place double precision;
   b public.blocks;
 begin
-  perform public.check_pace(c);
+  perform public.check_pace(c, octet_length(add_note_line.body));
   update public.folders r set touched_at = t where r.space_id = f.space_id and r.id = f.id and r.deleted_at is null
     returning r.notes_custom into custom;
   if not found then raise exception 'no such idea' using errcode = 'P0002'; end if;
@@ -752,7 +795,7 @@ begin
     values (f.space_id, encode(extensions.gen_random_bytes(12), 'hex'), f.id, 'text', add_note_line.body, 0, place, t, null, 0, c)
     returning * into b;
   perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'add_note', 'added a note',
-    jsonb_build_object('block_id', b.id, 'space_id', f.space_id, 'txid', b.txid::text,
+    jsonb_build_object('block_id', b.id, 'space_id', f.space_id, 'txid', b.txid::text, 'bytes', octet_length(b.body),
       'prints', jsonb_build_object('blocks:' || b.id, public.row_print(to_jsonb(b)))));
   return b.id;
 end $$;
@@ -777,12 +820,65 @@ begin
   return jsonb_build_object('block_id', public.add_note_line(f, c, n));
 end $$;
 
+-- Checks a time as an AI gives it, {recur: "once", date} or {recur: "weekly", days: [0 to 6, Sunday first]}, with
+-- start_minute and duration_minutes if it has them (null is the same as not there), and returns it as its row keeps it:
+-- those five columns, days as "1,5". A time a phone would never write is refused here (22023), since the table would
+-- take it and a phone could then not show it. Internal.
+create function public.check_time(given jsonb) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare
+  s jsonb := jsonb_strip_nulls(check_time.given);
+  days text := '';
+  date text;
+begin
+  if (case when jsonb_typeof(s) = 'object' then s - array['recur', 'date', 'days', 'start_minute', 'duration_minutes'] <> '{}' else true end) then
+    raise exception 'a time is {recur, date, days, start_minute, duration_minutes}' using errcode = '22023';
+  end if;
+  if s->'recur' = '"once"' then
+    begin
+      if jsonb_typeof(s->'date') = 'string' and s->>'date' ~ '^\d{4}-\d{2}-\d{2}$' and coalesce(s->'days', '[]') = '[]' then
+        date := (s->>'date')::date::text;
+      end if;
+    exception when datetime_field_overflow or invalid_datetime_format then
+      null; -- not a day there is: refused below
+    end;
+    if date is null then
+      raise exception 'a one-time time has a date (YYYY-MM-DD), and no days' using errcode = '22023';
+    end if;
+  elsif s->'recur' = '"weekly"' then
+    -- Asked in steps: a value that isn't an array has no elements to look at.
+    if jsonb_typeof(s->'days') = 'array' and not s ? 'date' then
+      if not exists (select 1 from jsonb_array_elements(s->'days') d (v) where jsonb_typeof(d.v) <> 'number' or d.v::text !~ '^[0-6]$') then
+        select coalesce(string_agg(x.v, ',' order by x.v), '') into days
+          from (select distinct d.v from jsonb_array_elements_text(s->'days') d (v)) x;
+      end if;
+    end if;
+    if days = '' then
+      raise exception 'a weekly time has days (0 to 6, Sunday first), and no date' using errcode = '22023';
+    end if;
+  else
+    raise exception 'a time repeats once or weekly' using errcode = '22023';
+  end if;
+  -- Each number is checked as text before it's read as one, in a case: "and" doesn't promise which side runs first.
+  -- (In brackets, or plpgsql would take the case's THEN for the if's own.)
+  if s ? 'start_minute' and not (case when s->>'start_minute' ~ '^\d{1,4}$' and jsonb_typeof(s->'start_minute') = 'number'
+      then (s->>'start_minute')::integer <= 1439 else false end) then
+    raise exception 'start_minute is 0 to 1439' using errcode = '22023';
+  end if;
+  if s ? 'duration_minutes' and not (case when s ? 'start_minute' and s->>'duration_minutes' ~ '^\d{1,4}$'
+      and jsonb_typeof(s->'duration_minutes') = 'number'
+      then (s->>'duration_minutes')::integer between 1 and 1440 else false end) then
+    raise exception 'duration_minutes is 1 to 1440, with a start_minute' using errcode = '22023';
+  end if;
+  return jsonb_build_object('recur', s->'recur', 'days', days, 'date', date, 'start_minute', s->'start_minute',
+    'duration_minutes', s->'duration_minutes');
+end $$;
+
 -- Logs a task: a new idea in Space `space` (null: the person's unsorted Space, for ideas in no Space), with a line to
 -- tick off for each point, then the note, and maybe a time: {recur: "once", date} or {recur: "weekly", days}, with
--- start_minute and duration_minutes if it has them. Every row is the one a phone writes for a new idea, so phones take
--- it like any other; only the lines say which AI wrote them. A time a phone would never write is refused here, since
--- the tables would take it and a phone could then not show it. A task holds at most 200 points and 100,000 characters:
--- it's sent whole to every phone in the Space, and enough huge ones would stop them all pulling. Returns
+-- start_minute and duration_minutes if it has them (check_time). Every row is the one a phone writes for a new idea, so
+-- phones take it like any other; only the lines say which AI wrote them. A task holds at most 200 points and 100,000
+-- characters: it's sent whole to every phone in the Space, and enough huge ones would stop them all pulling. Returns
 -- {folder_id, space_id}.
 create function public.ai_log_task(title text, space text default null, points text[] default '{}', note text default null,
   schedule jsonb default null) returns jsonb
@@ -795,8 +891,8 @@ declare
   n text := nullif(btrim(ai_log_task.note, E' \t\r\n'), '');
   pts text[];
   s jsonb := nullif(jsonb_strip_nulls(ai_log_task.schedule), 'null');
-  days text := '';
-  date text;
+  tm jsonb;
+  bytes bigint;
   sid text;
   loose boolean;
   f public.folders;
@@ -820,47 +916,7 @@ begin
   if length(ttl) + coalesce(length(n), 0) + (select coalesce(sum(length(p.v)), 0) from unnest(pts) p (v)) > 100000 then
     raise exception 'a task is up to 100,000 characters in all' using errcode = '22023';
   end if;
-  if s is not null then
-    if (case when jsonb_typeof(s) = 'object' then s - array['recur', 'date', 'days', 'start_minute', 'duration_minutes'] <> '{}' else true end) then
-      raise exception 'a time is {recur, date, days, start_minute, duration_minutes}' using errcode = '22023';
-    end if;
-    if s->'recur' = '"once"' then
-      begin
-        if jsonb_typeof(s->'date') = 'string' and s->>'date' ~ '^\d{4}-\d{2}-\d{2}$' and coalesce(s->'days', '[]') = '[]' then
-          date := (s->>'date')::date::text;
-        end if;
-      exception when datetime_field_overflow or invalid_datetime_format then
-        null; -- not a day there is: refused below
-      end;
-      if date is null then
-        raise exception 'a one-time time has a date (YYYY-MM-DD), and no days' using errcode = '22023';
-      end if;
-    elsif s->'recur' = '"weekly"' then
-      -- Asked in steps: a value that isn't an array has no elements to look at.
-      if jsonb_typeof(s->'days') = 'array' and not s ? 'date' then
-        if not exists (select 1 from jsonb_array_elements(s->'days') d (v) where jsonb_typeof(d.v) <> 'number' or d.v::text !~ '^[0-6]$') then
-          select coalesce(string_agg(x.v, ',' order by x.v), '') into days
-            from (select distinct d.v from jsonb_array_elements_text(s->'days') d (v)) x;
-        end if;
-      end if;
-      if days = '' then
-        raise exception 'a weekly time has days (0 to 6, Sunday first), and no date' using errcode = '22023';
-      end if;
-    else
-      raise exception 'a time repeats once or weekly' using errcode = '22023';
-    end if;
-    -- Each number is checked as text before it's read as one, in a case: "and" doesn't promise which side runs first.
-    -- (In brackets, or plpgsql would take the case's THEN for the if's own.)
-    if s ? 'start_minute' and not (case when s->>'start_minute' ~ '^\d{1,4}$' and jsonb_typeof(s->'start_minute') = 'number'
-        then (s->>'start_minute')::integer <= 1439 else false end) then
-      raise exception 'start_minute is 0 to 1439' using errcode = '22023';
-    end if;
-    if s ? 'duration_minutes' and not (case when s ? 'start_minute' and s->>'duration_minutes' ~ '^\d{1,4}$'
-        and jsonb_typeof(s->'duration_minutes') = 'number'
-        then (s->>'duration_minutes')::integer between 1 and 1440 else false end) then
-      raise exception 'duration_minutes is 1 to 1440, with a start_minute' using errcode = '22023';
-    end if;
-  end if;
+  if s is not null then tm := public.check_time(s); end if;
   if ai_log_task.space is null then
     select x.id into sid from public.spaces x where x.owner_id = auth.uid() and x.unsorted;
     if not found then raise exception 'keep a copy on Budge''s server is off' using errcode = 'P0001'; end if;
@@ -869,7 +925,8 @@ begin
   end if;
   if not public.ai_can_see(sid) then raise exception 'you can''t work in that Space' using errcode = '42501'; end if;
   select x.unsorted into loose from public.spaces x where x.id = sid;
-  perform public.check_pace(c);
+  bytes := octet_length(ttl) + coalesce(octet_length(n), 0) + (select coalesce(sum(octet_length(p.v)), 0) from unnest(pts) p (v));
+  perform public.check_pace(c, bytes);
 
   insert into public.folders (space_id, id, title, color, symbol, gravity, created_at, touched_at, completed_at, kind, notes_custom)
     values (sid, encode(extensions.gen_random_bytes(12), 'hex'), ttl, null, null, null, t, t, null, null, 0)
@@ -884,22 +941,18 @@ begin
   if s is not null then
     insert into public.schedules (space_id, id, folder_id, recur, days, date, start_minute, duration_minutes, travel_minutes,
         travel_source, assigned_to, block_id)
-      values (sid, encode(extensions.gen_random_bytes(12), 'hex'), f.id, s->>'recur', days, date, (s->>'start_minute')::integer,
-        (s->>'duration_minutes')::integer, null, null, null, null)
+      values (sid, encode(extensions.gen_random_bytes(12), 'hex'), f.id, tm->>'recur', tm->>'days', tm->>'date',
+        (tm->>'start_minute')::integer, (tm->>'duration_minutes')::integer, null, null, null, null)
       returning id into sched;
   end if;
   -- A phone keeps an idea in no Space without a placement, and one in a Space with its person's own.
   if not loose then insert into public.placements (owner_id, space_id, folder_id) values (auth.uid(), sid, f.id); end if;
   perform public.task_work(f);
-  select jsonb_object_agg(x.k, public.row_print(x.r)) into prints from (
-    select 'folders:' || r.id, to_jsonb(r) from public.folders r where r.space_id = sid and r.id = f.id
-    union all select 'blocks:' || r.id, to_jsonb(r) from public.blocks r where r.space_id = sid and r.folder_id = f.id
-    union all select 'schedules:' || r.id, to_jsonb(r) from public.schedules r where r.space_id = sid and r.folder_id = f.id
-    union all select 'placements:' || r.folder_id, to_jsonb(r) from public.placements r
-      where r.owner_id = auth.uid() and r.space_id = sid and r.folder_id = f.id) x (k, r);
+  prints := public.live_prints(sid, f.id) || (select coalesce(jsonb_object_agg('placements:' || r.folder_id, public.row_print(to_jsonb(r))), '{}')
+    from public.placements r where r.owner_id = auth.uid() and r.space_id = sid and r.folder_id = f.id);
   perform public.log(auth.uid(), sid, f.id, auth.uid(), c, 'log_task', 'logged this',
     jsonb_build_object('folder_id', f.id, 'space_id', sid, 'block_ids', to_jsonb(ids), 'schedule_id', sched, 'txid', f.txid::text,
-      'prints', prints));
+      'bytes', bytes, 'prints', prints));
   return jsonb_build_object('folder_id', f.id, 'space_id', sid);
 end $$;
 
@@ -915,8 +968,10 @@ create unique index activity_undo_once on public.activity (((ref->>'activity_id'
 -- a task go with it. Otherwise it's refused and nothing is logged, so it can be tried again; a task filed elsewhere is
 -- never said to be undone when it isn't. What goes is deleted as a phone deletes (a tombstone), so phones hear of it,
 -- and a task is left with nobody on it. Undoing what's undone, on its own or with its task, does nothing.
--- The idea is locked first, then what's in it, deleted rows too (one could be coming back), in the order phones write
--- them; adding to an idea needs its row, so a new line waits as well. Only then is anything checked.
+-- The idea is locked first, then what's in it, deleted rows too (one could be coming back); adding to an idea needs its
+-- row, so a new line waits as well. Only then is anything checked. A phone's batch takes placements before ideas, the
+-- other way round, so the two can wait on each other: Postgres then rolls one of them back whole (40P01), and whoever
+-- called it tries again.
 create function public.undo_ai(activity_id bigint) returns void
 language plpgsql security definer set search_path = '' as $$
 #variable_conflict use_column
@@ -965,12 +1020,14 @@ begin
   end if;
 
   if a.action = 'log_task' then
+    -- A placement she took away is a tombstone: she filed the idea elsewhere. One that isn't there at all says nothing
+    -- (turning whole-Budge sync off removes them all, while the idea stays live in a shared Space).
     if exists (select 1 from jsonb_array_elements_text(a.ref->'block_ids') l (id) where not exists (
           select 1 from public.blocks x where x.space_id = sid and x.id = l.id and x.deleted_at is null))
        or (a.ref->>'schedule_id' is not null and not exists (select 1 from public.schedules x
           where x.space_id = sid and x.id = a.ref->>'schedule_id' and x.deleted_at is null))
-       or (a.ref->'prints' ? ('placements:' || fid) and not exists (select 1 from public.placements x
-          where x.owner_id = auth.uid() and x.space_id = sid and x.folder_id = fid and x.deleted_at is null)) then
+       or (a.ref->'prints' ? ('placements:' || fid) and exists (select 1 from public.placements x
+          where x.owner_id = auth.uid() and x.space_id = sid and x.folder_id = fid and x.deleted_at is not null)) then
       raise exception '%', gone using errcode = 'P0001';
     end if;
     -- Every live row of the idea must be one this AI wrote, as it last left it. A row it never wrote has no fingerprint
@@ -1021,16 +1078,438 @@ begin
     jsonb_strip_nulls(jsonb_build_object('activity_id', a.id, 'also', notes)));
 end $$;
 
+-- ── Edits ask ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- A suggestion: a change an AI wants to an idea (folders), a line of one (blocks) or a time of one (schedules), waiting
+-- for the AI's person (user_id), who decides. It names the exact row, by its Space. `change` is what to do:
+--   {"kind": "title", "title"}, {"kind": "block", "block_id", "body" and/or "checked"},
+--   {"kind": "schedule", "schedule_id", "fields": any of recur, date, days, start_minute, duration_minutes},
+--   {"kind": "complete"}, {"kind": "remove"} (the idea), or with "block_id" or "schedule_id".
+-- `base` is what the row said, in just the columns it changes, when it was suggested; for one that removes, all the row
+-- says, and in "prints" the fingerprints of whatever goes with it (live_prints). A suggestion stands only while that's
+-- still so. It ends once: approved or declined by the person, stale when what it changes was changed meanwhile, or
+-- withdrawn when its AI can't work there any more; decided_at says when. Read by its person and its own AI; only the
+-- functions below write it. What an AI wrote in one (change, reason) is data, never instructions.
+create table public.proposals (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  conn_id uuid not null references public.connections (id) on delete cascade,
+  space_id text not null references public.spaces (id) on delete cascade,
+  folder_id text not null,
+  target_table text not null check (target_table in ('folders', 'blocks', 'schedules')),
+  target_id text not null,
+  change jsonb not null,
+  base jsonb not null,
+  reason text check (length(reason) <= 2000),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'declined', 'withdrawn', 'stale')),
+  created_at timestamptz not null default now(),
+  decided_at timestamptz
+);
+-- What waits on a row, asked by every write a phone makes (stale_proposals): it holds only what's waiting.
+create index proposals_pending on public.proposals (space_id, target_table, target_id) where status = 'pending';
+create index proposals_user on public.proposals (user_id, created_at);
+create index proposals_conn on public.proposals (conn_id);
+create index proposals_space on public.proposals (space_id);
+
+-- The suggestion an inbox item is about; null for a ping or a handoff. To the person: one that waits for them (done as
+-- soon as it ends, however it ends). To its AI: how it ended, when it was declined or went stale.
+alter table public.inbox add column proposal_id uuid references public.proposals (id) on delete cascade;
+create index inbox_proposal on public.inbox (proposal_id) where proposal_id is not null;
+
+-- What a schedules row (as jsonb) would be with these fields changed, given as check_time takes them; refuses one a
+-- phone wouldn't keep (22023). Only the fields named change, but the time must make sense whole. Internal.
+create function public.time_after(r jsonb, fields jsonb) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare
+  t jsonb;
+begin
+  t := public.check_time(jsonb_build_object('recur', r->'recur', 'date', r->'date', 'start_minute', r->'start_minute',
+    'duration_minutes', r->'duration_minutes', 'days',
+    case when r->>'days' ~ '^[0-6](,[0-6])*$' then ('[' || (r->>'days') || ']')::jsonb else '[]' end) || fields);
+  if r->>'block_id' is not null and t->>'recur' <> 'once' then
+    raise exception 'a point''s own time happens once' using errcode = '22023';
+  end if;
+  return t;
+end $$;
+
+-- Checks a change as an AI gives it (see proposals), and returns it with its words trimmed. Refuses one that isn't
+-- exactly one of those, or whose words a phone wouldn't keep (22023). Whether it fits its row is checked with the row.
+-- Internal.
+create function public.check_change(change jsonb) returns jsonb
+language plpgsql immutable set search_path = '' as $$
+declare
+  ch jsonb := check_change.change;
+  words text;
+begin
+  -- In a case, so that nothing is taken from what isn't an object.
+  if not coalesce(case ch->>'kind'
+      when 'title' then ch - array['kind', 'title'] = '{}' and jsonb_typeof(ch->'title') = 'string'
+      when 'block' then ch - array['kind', 'block_id', 'body', 'checked'] = '{}' and jsonb_typeof(ch->'block_id') = 'string'
+        and (ch ? 'body' or ch ? 'checked') and (not ch ? 'body' or jsonb_typeof(ch->'body') = 'string')
+        and (not ch ? 'checked' or (jsonb_typeof(ch->'checked') = 'number' and ch->>'checked' in ('0', '1')))
+      when 'schedule' then ch - array['kind', 'schedule_id', 'fields'] = '{}' and jsonb_typeof(ch->'schedule_id') = 'string'
+        and jsonb_typeof(ch->'fields') = 'object' and ch->'fields' <> '{}'
+      when 'complete' then ch - 'kind' = '{}'
+      when 'remove' then ch = '{"kind": "remove"}'
+        or (ch - array['kind', 'block_id'] = '{}' and jsonb_typeof(ch->'block_id') = 'string')
+        or (ch - array['kind', 'schedule_id'] = '{}' and jsonb_typeof(ch->'schedule_id') = 'string')
+      end, false) then
+    raise exception 'a change is {kind: title, title}, {kind: block, block_id, body, checked}, {kind: schedule, schedule_id, fields}, {kind: complete} or {kind: remove, block_id or schedule_id}'
+      using errcode = '22023';
+  end if;
+  if ch ? 'title' then
+    words := btrim(ch->>'title', E' \t\r\n');
+    if length(words) > 2000 then raise exception 'a title is up to 2,000 characters' using errcode = '22023'; end if;
+    return jsonb_set(ch, '{title}', to_jsonb(words));
+  elsif ch ? 'body' then
+    words := btrim(ch->>'body', E' \t\r\n');
+    if words = '' then raise exception 'a line can''t be blank: suggest removing it' using errcode = '22023'; end if;
+    if length(words) > 20000 then raise exception 'a line is up to 20,000 characters' using errcode = '22023'; end if;
+    return jsonb_set(ch, '{body}', to_jsonb(words));
+  elsif ch ? 'fields' then
+    -- Here, not only in check_time, which can't tell a field that's null from one that isn't there.
+    if (ch->'fields') - array['recur', 'date', 'days', 'start_minute', 'duration_minutes'] <> '{}' then
+      raise exception 'a time is {recur, date, days, start_minute, duration_minutes}' using errcode = '22023';
+    end if;
+  end if;
+  return ch;
+end $$;
+
+-- How a message names an idea: by its title, cut short if it's long; one with none is Untitled, as phones show it.
+-- Internal.
+create function public.idea_name(title text) returns text
+language sql immutable set search_path = '' as $$
+  select case when btrim(coalesce(title, '')) = '' then 'Untitled' when length(title) > 100 then left(title, 100) || '…' else title end
+$$;
+
+-- An idea, line or time as jsonb, live or not; null if there's none. Internal.
+create function public.target_row(tbl text, sid text, rid text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select to_jsonb(x) from public.folders x where tbl = 'folders' and x.space_id = sid and x.id = rid
+  union all select to_jsonb(x) from public.blocks x where tbl = 'blocks' and x.space_id = sid and x.id = rid
+  union all select to_jsonb(x) from public.schedules x where tbl = 'schedules' and x.space_id = sid and x.id = rid
+$$;
+
+-- Ends a suggestion that was waiting: `how` is its status from now on. It's done in the person's inbox, and `tell`, if
+-- given, goes to its AI's (from the person when they declined it, else from nobody). Internal: the callers have it locked.
+create function public.end_proposal(pid uuid, how text, tell text default null) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  p public.proposals;
+begin
+  update public.proposals x set status = how, decided_at = now() where x.id = pid returning * into p;
+  update public.inbox x set read_at = coalesce(x.read_at, now()), done_at = now()
+    where x.proposal_id = pid and x.to_conn is null and x.done_at is null;
+  if tell is not null then
+    insert into public.inbox (user_id, to_conn, from_user, space_id, folder_id, message, proposal_id)
+      values (p.user_id, p.conn_id, case when how = 'declined' then p.user_id end, p.space_id, p.folder_id, tell, p.id);
+  end if;
+end $$;
+
+-- Whether row r, the one suggestion p is about, still says what it said in what p changes, and is live and on the same
+-- idea. (Its touched_at and its stamp are never part of that, so opening an idea changes nothing.) Internal.
+create function public.base_holds(p public.proposals, r jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select r->>'deleted_at' is null and coalesce(r->>'folder_id', r->>'id') = p.folder_id and r @> (p.base - 'prints')
+    and coalesce(p.base->'prints'->>(p.target_table || ':' || p.target_id) = public.row_print(r), true)
+$$;
+
+-- Whether approving suggestion p would do just what its AI saw and the person was asked: its row is as it was
+-- (base_holds) on a live idea, the change still makes a row a phone would keep, and, for one that removes, whatever
+-- goes with it is as it was too, with nothing gone and nothing new. A new line of the same AI's, still as that AI left
+-- it, is no surprise to either. Internal: approve_proposal calls it with all of that locked.
+create function public.still_holds(p public.proposals) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare
+  r jsonb := public.target_row(p.target_table, p.space_id, p.target_id);
+  live jsonb;
+begin
+  if not coalesce(public.base_holds(p, r), false) or not exists (select 1 from public.folders x
+      where x.space_id = p.space_id and x.id = p.folder_id and x.deleted_at is null) then
+    return false;
+  end if;
+  if p.change->>'kind' = 'schedule' then
+    begin
+      perform public.time_after(r, p.change->'fields');
+    exception when invalid_parameter_value then
+      return false;
+    end;
+  elsif p.change->>'checked' = '1' and r->>'kind' <> 'check' then
+    return false;
+  end if;
+  if p.base ? 'prints' then
+    live := public.live_prints(p.space_id, p.folder_id, case when p.target_table = 'blocks' then p.target_id end);
+    return not exists (select 1 from jsonb_each_text(p.base->'prints') was where live->>was.key is distinct from was.value)
+      and not exists (select 1 from jsonb_each_text(live) x where not p.base->'prints' ? x.key and (x.key not like 'blocks:%'
+        or public.last_print(p.conn_id, p.space_id, p.folder_id, x.key) is distinct from x.value));
+  end if;
+  return true;
+end $$;
+
+-- Makes a change (see proposals) to idea fid in Space sid as the person asking, writing just what their phone would:
+-- the idea is touched; new words date a line; a line goes with its own time; an idea goes with its lines, times,
+-- check-ins and the person's placements in every Space, each marked deleted. Finishing or removing an idea also
+-- finishes or frees its task. Internal: the callers check who's asking, and that the change fits, with the rows locked.
+create function public.apply_change(sid text, fid text, ch jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  t bigint := floor(extract(epoch from now()) * 1000)::bigint;
+  what text := ch->>'kind';
+  tm jsonb;
+begin
+  if ch = '{"kind": "remove"}' then
+    update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
+      since = now(), updated_at = now()
+      where x.space_id = sid and x.folder_id = fid and (x.state <> 'open' or x.holder_user is not null);
+    update public.placements x set deleted_at = now() where x.owner_id = auth.uid() and x.folder_id = fid and x.deleted_at is null;
+    update public.folders x set deleted_at = now() where x.space_id = sid and x.id = fid;
+    update public.schedules x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
+    update public.blocks x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
+    update public.occurrences x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
+    return;
+  end if;
+  update public.folders x set touched_at = t, title = case when what = 'title' then ch->>'title' else x.title end,
+    completed_at = case when what = 'complete' then t else x.completed_at end
+    where x.space_id = sid and x.id = fid;
+  if what = 'complete' then
+    insert into public.work (space_id, folder_id, state) values (sid, fid, 'done')
+      on conflict (space_id, folder_id) do update set state = 'done', holder_user = null, holder_conn = null,
+        claim_expires_at = null, expired_at = null, since = now(), updated_at = now();
+  elsif what = 'block' then
+    update public.blocks x set body = coalesce(ch->>'body', x.body), checked = coalesce((ch->>'checked')::integer, x.checked),
+      edited_at = case when ch->>'body' <> x.body then t else x.edited_at end
+      where x.space_id = sid and x.id = ch->>'block_id';
+  elsif what = 'schedule' then
+    tm := public.time_after(public.target_row('schedules', sid, ch->>'schedule_id'), ch->'fields');
+    update public.schedules x set
+      recur = case when ch->'fields' ? 'recur' then tm->>'recur' else x.recur end,
+      days = case when ch->'fields' ? 'days' then tm->>'days' else x.days end,
+      date = case when ch->'fields' ? 'date' then tm->>'date' else x.date end,
+      start_minute = case when ch->'fields' ? 'start_minute' then (tm->>'start_minute')::integer else x.start_minute end,
+      duration_minutes = case when ch->'fields' ? 'duration_minutes' then (tm->>'duration_minutes')::integer else x.duration_minutes end
+      where x.space_id = sid and x.id = ch->>'schedule_id';
+  elsif what = 'remove' then
+    update public.schedules x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null
+      and (x.id = ch->>'schedule_id' or x.block_id = ch->>'block_id');
+    update public.blocks x set deleted_at = now() where x.space_id = sid and x.id = ch->>'block_id';
+  end if;
+end $$;
+
+-- After any change to an idea, a line or a time, by a phone (whatever its build) or by a function here: every suggestion
+-- waiting on that row that no longer stands (base_holds) is out of date, and its AI is told, by the title it knew.
+-- Every write a phone makes comes through this, so:
+--   - with nothing waiting on the row, which is nearly always, it looks in one small index and is done;
+--   - it runs after the write and changes nothing of it; and it never stops it: whatever goes wrong here is let go,
+--     since approving checks again anyway (still_holds);
+--   - it never waits for a suggestion: one that's locked is just being decided or withdrawn, and is left to that call.
+-- One whose AI can't work in the Space any more is left for drop_holds to withdraw, so that AI hears nothing more of it.
+-- security definer: whoever changes the row, the suggestions on it can be other people's.
+create function public.stale_proposals() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  p public.proposals;
+  title text;
+begin
+  if not exists (select 1 from public.proposals x where x.space_id = new.space_id and x.target_table = tg_table_name::text
+      and x.target_id = new.id and x.status = 'pending') then
+    return null;
+  end if;
+  begin
+    for p in select * from public.proposals x where x.space_id = new.space_id and x.target_table = tg_table_name::text
+        and x.target_id = new.id and x.status = 'pending' order by x.id for update skip locked loop
+      if not public.base_holds(p, to_jsonb(new)) and public.can_work(p.space_id, p.user_id, p.conn_id) then
+        title := case when p.target_table = 'folders' then to_jsonb(old)->>'title'
+          else public.target_row('folders', p.space_id, p.folder_id)->>'title' end;
+        perform public.end_proposal(p.id, 'stale', public.idea_name(title) || ' was changed, so your suggestion is out of date');
+      end if;
+    end loop;
+  exception when others then
+    null;
+  end;
+  return null;
+end $$;
+create trigger stale_proposals after update on public.folders for each row execute function public.stale_proposals();
+create trigger stale_proposals after update on public.blocks for each row execute function public.stale_proposals();
+create trigger stale_proposals after update on public.schedules for each row execute function public.stale_proposals();
+
+-- An AI asks for a change (see proposals) to idea folder_id (in Space `space`, as ai_claim), a line or a time of it, with
+-- why, if it likes. It waits for the AI's person, in their inbox: {proposal_id}. But what an AI added itself less than 10
+-- minutes ago, and nobody has changed since (by fingerprint: the latest it recorded for the row), it may still fix: the
+-- title, a line or the time is changed at once, and logged with its new fingerprint: {applied: true}. The 10 minutes run
+-- from when it was added, not from the last fix; finishing or removing always waits. A person changes things directly.
+create function public.ai_propose_edit(folder_id text, change jsonb, reason text default null, space text default null)
+  returns jsonb
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  c uuid;
+  ch jsonb;
+  why text := nullif(btrim(ai_propose_edit.reason, E' \t\r\n'), '');
+  f public.folders;
+  tbl text := 'folders';
+  tid text;
+  r jsonb; -- the row it changes, as it is
+  bytes bigint;
+  stamps constant text[] := array['id', 'space_id', 'folder_id', 'created_by', 'updated_by', 'updated_at', 'txid', 'author_conn'];
+  base jsonb;
+  says text;
+  pid uuid;
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  if c is null then raise exception 'edit it directly' using errcode = '22023'; end if;
+  perform public.expire_claims();
+  ch := public.check_change(ai_propose_edit.change);
+  if length(why) > 2000 then raise exception 'a reason is up to 2,000 characters' using errcode = '22023'; end if;
+  -- Both are locked, the idea first, as a phone's edit takes them: an edit under way lands before the row is read, and
+  -- one that comes later finds the suggestion there.
+  f := public.task_row(ai_propose_edit.folder_id, ai_propose_edit.space);
+  select * into f from public.folders x where x.space_id = f.space_id and x.id = f.id and x.deleted_at is null for update;
+  if not found then raise exception 'no such idea' using errcode = 'P0002'; end if;
+  if ch ? 'block_id' then
+    tbl := 'blocks';
+    select to_jsonb(x) into r from public.blocks x where x.space_id = f.space_id and x.folder_id = f.id
+      and x.id = ch->>'block_id' and x.deleted_at is null for update;
+    if not found then raise exception 'no such line on this idea' using errcode = 'P0002'; end if;
+  elsif ch ? 'schedule_id' then
+    tbl := 'schedules';
+    select to_jsonb(x) into r from public.schedules x where x.space_id = f.space_id and x.folder_id = f.id
+      and x.id = ch->>'schedule_id' and x.deleted_at is null for update;
+    if not found then raise exception 'no such time on this idea' using errcode = 'P0002'; end if;
+  else
+    r := to_jsonb(f);
+  end if;
+  tid := r->>'id';
+  if ch->>'kind' = 'schedule' then
+    perform public.time_after(r, ch->'fields');
+  elsif ch->>'checked' = '1' and r->>'kind' <> 'check' then
+    raise exception 'only a point can be ticked off' using errcode = '22023';
+  elsif ch->>'kind' = 'complete' and f.completed_at is not null then
+    raise exception 'this is done' using errcode = 'P0001';
+  end if;
+  bytes := octet_length(coalesce(ch->>'title', ch->>'body', '')) + coalesce(octet_length(why), 0);
+  perform public.check_pace(c, bytes);
+
+  if ch->>'kind' in ('title', 'block', 'schedule')
+     and public.last_print(c, f.space_id, f.id, tbl || ':' || tid) = public.row_print(r)
+     and exists (select 1 from public.activity a where a.space_id = f.space_id and a.folder_id = f.id and a.actor_conn = c
+       and a.action in ('log_task', 'add_note') and a.ref->'prints' ? (tbl || ':' || tid) and a.at > now() - interval '10 minutes') then
+    perform public.apply_change(f.space_id, f.id, ch);
+    r := public.target_row(tbl, f.space_id, tid);
+    perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'edit_own', 'edited what it added',
+      jsonb_build_object('target_table', tbl, 'target_id', tid, 'space_id', f.space_id, 'txid', r->>'txid', 'bytes', bytes,
+        'prints', jsonb_build_object(tbl || ':' || tid, public.row_print(r))));
+    return '{"applied": true}';
+  end if;
+
+  base := jsonb_build_object('space_id', f.space_id) || case
+    when ch->>'kind' = 'title' then jsonb_build_object('title', f.title)
+    when ch->>'kind' = 'block' then (select jsonb_object_agg(k, r->k) from jsonb_object_keys(ch - array['kind', 'block_id']) k)
+    when ch->>'kind' = 'schedule' then (select jsonb_object_agg(k, r->k) from jsonb_object_keys(ch->'fields') k)
+    when tbl = 'folders' then jsonb_build_object('deleted_at', null, 'completed_at', f.completed_at)
+    else r - stamps end;
+  if ch->>'kind' = 'remove' and tbl <> 'schedules' then
+    base := base || jsonb_build_object('prints', public.live_prints(f.space_id, f.id, case when tbl = 'blocks' then tid end));
+  end if;
+  insert into public.proposals (user_id, conn_id, space_id, folder_id, target_table, target_id, change, base, reason)
+    values (auth.uid(), c, f.space_id, f.id, tbl, tid, ch, base, why) returning id into pid;
+  says := case ch->>'kind' when 'title' then 'a new title for %s' when 'block' then 'a change to a line of %s'
+    when 'schedule' then 'a change to a time of %s' when 'complete' then 'marking %s done'
+    else case tbl when 'folders' then 'deleting %s' when 'blocks' then 'deleting a line of %s' else 'removing a time of %s' end end;
+  insert into public.inbox (user_id, from_user, from_conn, space_id, folder_id, message, proposal_id)
+    values (auth.uid(), auth.uid(), c, f.space_id, f.id,
+      public.actor_name(auth.uid(), c, f.space_id) || ' suggests ' || format(says, public.idea_name(f.title)), pid);
+  perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'propose', 'suggested ' || format(says, 'this'),
+    jsonb_build_object('proposal_id', pid, 'bytes', bytes));
+  return jsonb_build_object('proposal_id', pid);
+end $$;
+
+-- The person approves a suggestion made to them: the change is made as theirs, and 'approved' returned. It says instead
+-- how the suggestion ended when it can't be: 'stale' (what it changes was changed meanwhile, found now or before) or
+-- 'withdrawn' (its AI can't work there any more); then nothing changes. One already approved or declined, on another
+-- phone say, is refused (P0001), so a suggestion is never made twice.
+-- Everything it reads or changes is locked before it's compared, deleted rows too, in the order a phone's batch writes
+-- them, and the suggestion last, as the trigger above meets it. Adding to an idea needs its row, so a new line waits as
+-- well. (Two rows of one table can still be taken in different orders: Postgres then rolls one side back whole, 40P01,
+-- and the caller tries again.) The suggestion is ended before the change is made, or that would make it stale itself.
+create function public.approve_proposal(id uuid) returns text
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  p public.proposals;
+  whole boolean; -- the idea goes, with all that's in it
+begin
+  perform public.not_ai();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  select * into p from public.proposals x where x.id = approve_proposal.id and x.user_id = auth.uid() and public.ai_can_see(x.space_id);
+  if not found then raise exception 'no such suggestion' using errcode = 'P0002'; end if;
+  whole := p.change = '{"kind": "remove"}';
+  perform 1 from public.work x where x.space_id = p.space_id and x.folder_id = p.folder_id for update;
+  if whole then
+    perform 1 from public.placements x where x.owner_id = auth.uid() and x.folder_id = p.folder_id order by x.space_id for update;
+  end if;
+  perform 1 from public.folders x where x.space_id = p.space_id and x.id = p.folder_id for update;
+  perform 1 from public.schedules x where x.space_id = p.space_id and x.folder_id = p.folder_id
+    and (whole or p.target_id in (x.id, x.block_id)) order by x.id for update;
+  perform 1 from public.blocks x where x.space_id = p.space_id and x.folder_id = p.folder_id
+    and (whole or x.id = p.target_id) order by x.id for update;
+  if whole then
+    perform 1 from public.occurrences x where x.space_id = p.space_id and x.folder_id = p.folder_id order by x.id for update;
+  end if;
+  select * into p from public.proposals x where x.id = p.id for update;
+  if p.status in ('approved', 'declined') then
+    raise exception 'this was already %', p.status using errcode = 'P0001';
+  elsif p.status <> 'pending' then
+    return p.status;
+  end if;
+  if not public.still_holds(p) then
+    perform public.end_proposal(p.id, 'stale',
+      public.idea_name(public.target_row('folders', p.space_id, p.folder_id)->>'title') || ' was changed, so your suggestion is out of date');
+    return 'stale';
+  end if;
+  perform public.end_proposal(p.id, 'approved');
+  perform public.apply_change(p.space_id, p.folder_id, p.change);
+  perform public.log(auth.uid(), p.space_id, p.folder_id, auth.uid(), null, 'approve',
+    'approved ' || public.actor_name(p.user_id, p.conn_id, p.space_id) || '''s suggestion', jsonb_build_object('proposal_id', p.id));
+  return 'approved';
+end $$;
+
+-- The person declines a suggestion made to them, with a word to its AI if they like. Nothing changes, and the AI is
+-- told. One that has already ended without being made (declined on another phone, stale, withdrawn) is left as it is.
+create function public.decline_proposal(id uuid, note text default null) returns void
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  p public.proposals;
+  n text := nullif(btrim(decline_proposal.note, E' \t\r\n'), '');
+begin
+  perform public.not_ai();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  if length(n) > 1000 then raise exception 'a note is up to 1,000 characters' using errcode = '22023'; end if;
+  select * into p from public.proposals x where x.id = decline_proposal.id and x.user_id = auth.uid() and public.ai_can_see(x.space_id)
+    for update;
+  if not found then raise exception 'no such suggestion' using errcode = 'P0002'; end if;
+  if p.status = 'approved' then raise exception 'this was already approved' using errcode = 'P0001'; end if;
+  if p.status <> 'pending' then return; end if;
+  perform public.end_proposal(p.id, 'declined', 'Your suggestion on '
+    || public.idea_name(public.target_row('folders', p.space_id, p.folder_id)->>'title') || ' was declined' || coalesce(': ' || n, ''));
+  perform public.log(auth.uid(), p.space_id, p.folder_id, auth.uid(), null, 'decline',
+    'declined ' || public.actor_name(p.user_id, p.conn_id, p.space_id) || '''s suggestion', jsonb_build_object('proposal_id', p.id));
+end $$;
+
 -- ── Who reads and writes the new tables ─────────────────────────────────────────────────────────────────────────
 
 alter table public.connections enable row level security;
 alter table public.activity enable row level security;
 alter table public.work enable row level security;
 alter table public.inbox enable row level security;
+alter table public.proposals enable row level security;
 -- Supabase gives a new table to the API roles whole; start from nothing. They only read: functions write.
-revoke all on public.connections, public.activity, public.work, public.inbox from anon, authenticated;
+revoke all on public.connections, public.activity, public.work, public.inbox, public.proposals from anon, authenticated;
 revoke all on sequence public.activity_id_seq from anon, authenticated;
-grant select on public.connections, public.activity, public.work, public.inbox to authenticated;
+grant select on public.connections, public.activity, public.work, public.inbox, public.proposals to authenticated;
 -- A person sees their own connections; their AI sees them too, but only while it's connected itself.
 create policy connections_own on public.connections for select to authenticated
   using (user_id = (select auth.uid()) and (not (select public.is_ai()) or (select public.ai_conn()) is not null));
@@ -1052,6 +1531,9 @@ create policy activity_read on public.activity for select to authenticated
 create policy work_read on public.work for select to authenticated using (public.ai_can_see(space_id));
 create policy inbox_read on public.inbox for select to authenticated
   using (user_id = (select auth.uid()) and (not (select public.is_ai()) or to_conn = (select public.ai_conn())));
+-- Suggestions: the person who decides, and the AI that made it (while connected).
+create policy proposals_read on public.proposals for select to authenticated
+  using (user_id = (select auth.uid()) and (not (select public.is_ai()) or conn_id = (select public.ai_conn())));
 
 -- ── AI tokens on the synced tables: read only what they may, write nothing ──────────────────────────────────────
 
@@ -1225,17 +1707,24 @@ revoke execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(t
   public.ai_claim(text, text), public.ai_release(text, text, text), public.ai_hand_off(text, text, uuid, text),
   public.ai_ping(text, uuid, text, text), public.ai_mark_read(uuid), public.ai_mark_done(uuid),
   public.ai_log_task(text, text, text[], text, jsonb), public.ai_add_note(text, text, text),
-  public.add_note_line(public.folders, uuid, text), public.check_pace(uuid), public.row_print(jsonb),
-  public.last_print(uuid, text, text, text), public.keep_author(), public.undo_ai(bigint)
+  public.add_note_line(public.folders, uuid, text), public.check_pace(uuid, bigint), public.row_print(jsonb),
+  public.last_print(uuid, text, text, text), public.keep_author(), public.undo_ai(bigint), public.live_prints(text, text, text),
+  public.check_time(jsonb), public.time_after(jsonb, jsonb), public.target_row(text, text, text), public.check_change(jsonb), public.idea_name(text),
+  public.end_proposal(uuid, text, text), public.base_holds(public.proposals, jsonb), public.still_holds(public.proposals),
+  public.apply_change(text, text, jsonb), public.stale_proposals(), public.ai_propose_edit(text, jsonb, text, text),
+  public.approve_proposal(uuid), public.decline_proposal(uuid, text)
   from public, anon, authenticated;
 -- The rules above call these as the caller.
 grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(text),
   public.log_readable(text, uuid, timestamptz) to authenticated;
 -- A person's own (each refuses an AI).
 grant execute on function public.connect_ai(text, text, text), public.rename_ai(uuid, text), public.disconnect_ai(uuid),
-  public.set_ai_allowed(text, boolean), public.undo_ai(bigint) to authenticated;
+  public.set_ai_allowed(text, boolean), public.undo_ai(bigint), public.approve_proposal(uuid),
+  public.decline_proposal(uuid, text) to authenticated;
 -- What an AI works through (a person's session may use them too, as themself).
 grant execute on function public.ai_claim(text, text), public.ai_release(text, text, text),
   public.ai_hand_off(text, text, uuid, text), public.ai_ping(text, uuid, text, text), public.ai_mark_read(uuid),
   public.ai_mark_done(uuid), public.ai_log_task(text, text, text[], text, jsonb), public.ai_add_note(text, text, text)
   to authenticated;
+-- An AI's alone (a person changes things directly).
+grant execute on function public.ai_propose_edit(text, jsonb, text, text) to authenticated;

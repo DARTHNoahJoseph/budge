@@ -159,3 +159,84 @@ for change in "update public.blocks set body = 'mine' where folder_id = 'IDEA' a
   [ "$n" = 1 ] || fail "undo race: the idea is gone after: $change"
 done
 echo "ok undo race: a change landing at the same moment isn't lost"
+
+# Suggestions, with real sessions. Each is One's, about an idea of Cleo's with a line and a time.
+suggest() { psql -X -At -c "$(ai race-one)" -c "select public.ai_propose_edit('$1', '$2')->>'proposal_id'" | tail -1; }
+status() { psql -X -At -c "select status from public.proposals where id = '$1'"; }
+idea() {
+  psql -X -c "$person" -c "insert into public.folders (id, space_id, title, created_at, touched_at) values ('$1', 'spaceclaims', 'Old', 1, 1); insert into public.blocks (space_id, id, folder_id, kind, body, position) values ('spaceclaims', '$1b', '$1', 'text', 'old', 1024); insert into public.schedules (space_id, id, folder_id, recur, days, date, start_minute) values ('spaceclaims', '$1s', '$1', 'once', '', '2026-12-30', 540)" >/dev/null
+}
+# Approving one from two phones at once: it's applied and logged once, and the other phone is told. The same for a phone
+# that declines it meanwhile.
+for other in approve_proposal decline_proposal; do
+  f=race$other
+  idea "$f"
+  p=$(suggest "$f" '{"kind": "title", "title": "New"}')
+  psql -X -c "$person" -c "begin; select public.approve_proposal('$p'); select pg_sleep(1); commit;" >/dev/null &
+  sleeping
+  out=$(psql -X -v VERBOSITY=verbose -c "$person" -c "select public.$other('$p')" 2>&1) &&
+    { wait; fail "approve race: $other went through too: $out"; }
+  wait
+  case "$out" in *"P0001: this was already approved"*) ;; *) fail "approve race: $other got: $out" ;; esac
+  r=$(psql -X -At -c "select f.title || ' ' || p.status || ' ' || (select count(*) from public.activity a where a.ref->>'proposal_id' = '$p' and a.action <> 'propose') from public.folders f, public.proposals p where f.id = '$f' and p.id = '$p'")
+  [ "$r" = "New approved 1" ] || fail "approve race: after both, '$r', want 'New approved 1'"
+done
+echo "ok approve race: two phones at once apply a suggestion once"
+# A change of Cleo's landing just as she approves on another phone: the approval waits for it, sees it, and is out of
+# date, so nothing of hers is lost.
+case=0
+while IFS='|' read -r change edit; do
+  case=$((case + 1))
+  f=raceland00$case
+  idea "$f"
+  p=$(suggest "$f" "$(echo "$change" | sed "s/IDEA/$f/")")
+  psql -X -c "$person" -c "begin; $(echo "$edit" | sed "s/IDEA/$f/g"); select pg_sleep(1); commit;" >/dev/null &
+  sleeping
+  out=$(psql -X -At -c "$person" -c "select public.approve_proposal('$p')" 2>&1 | tail -1)
+  wait
+  [ "$out" = stale ] || fail "approve race: got '$out', want 'stale', for: $edit"
+  [ "$(status "$p")" = stale ] || fail "approve race: the suggestion is $(status "$p") after: $edit"
+  r=$(psql -X -At -c "select (select count(*) from public.blocks b where b.folder_id = f.id and b.body = 'mine' and b.deleted_at is null) + (select count(*) from public.schedules s where s.folder_id = f.id and s.start_minute = 660 and s.deleted_at is null) from public.folders f where f.id = '$f' and f.deleted_at is null")
+  [ "$r" = 1 ] || fail "approve race: Cleo's change is gone after: $edit"
+done <<'CASES'
+{"kind": "block", "block_id": "IDEAb", "body": "new"}|update public.blocks set body = 'mine' where id = 'IDEAb'
+{"kind": "remove", "block_id": "IDEAb"}|update public.blocks set body = 'mine' where id = 'IDEAb'
+{"kind": "schedule", "schedule_id": "IDEAs", "fields": {"start_minute": 600}}|update public.schedules set start_minute = 660 where id = 'IDEAs'
+{"kind": "remove"}|update public.schedules set start_minute = 660 where id = 'IDEAs'
+{"kind": "remove"}|update public.blocks set body = 'mine' where id = 'IDEAb'
+{"kind": "remove"}|insert into public.blocks (space_id, id, folder_id, kind, body, position) values ('spaceclaims', 'IDEAc', 'IDEA', 'text', 'mine', 2048)
+CASES
+echo "ok approve race: a change landing at the same moment isn't lost"
+# Cleo edits a line while One is suggesting a change to it: her edit waits for the suggestion to be made, then finds it
+# out of date.
+idea racesuggest
+psql -X -c "$(ai race-one)" -c "begin; select public.ai_propose_edit('racesuggest', '{\"kind\": \"block\", \"block_id\": \"racesuggestb\", \"body\": \"new\"}'); select pg_sleep(1); commit;" >/dev/null &
+sleeping
+psql -X -c "$person" -c "update public.blocks set body = 'mine' where id = 'racesuggestb'" >/dev/null
+wait
+r=$(psql -X -At -c "select p.status || ' ' || b.body from public.proposals p, public.blocks b where p.folder_id = 'racesuggest' and b.id = 'racesuggestb'")
+[ "$r" = "stale mine" ] || fail "suggest race: after an edit during it, '$r', want 'stale mine'"
+echo "ok suggest race: an edit during it makes it out of date"
+# An edit is never held up by what's being done with a suggestion: Cleo edits a line while another phone declines one
+# about it, still to commit.
+idea racedecline
+p=$(suggest racedecline '{"kind": "block", "block_id": "racedeclineb", "body": "new"}')
+psql -X -c "$person" -c "begin; select public.decline_proposal('$p'); select pg_sleep(1); commit;" >/dev/null &
+sleeping
+psql -X -c "$person" -c "update public.blocks set body = 'mine' where id = 'racedeclineb'" >/dev/null
+still=$(psql -X -At -c "select count(*) from pg_stat_activity where wait_event = 'PgSleep'")
+wait
+[ "$still" = 1 ] || fail "decline race: Cleo's edit waited for the decline to commit"
+[ "$(status "$p")" = declined ] || fail "decline race: the suggestion is $(status "$p"), want declined"
+echo "ok decline race: an edit isn't held up by it"
+# An AI fixes the title it just gave a task, while Cleo is changing it herself: the fix waits for hers, sees it isn't its
+# own title any more, and asks.
+f=$(psql -X -At -c "$(ai race-one)" -c "select public.ai_log_task('Tyle', 'spaceclaims')->>'folder_id'" | tail -1)
+psql -X -c "$person" -c "begin; update public.folders set title = 'mine' where id = '$f'; select pg_sleep(1); commit;" >/dev/null &
+sleeping
+out=$(psql -X -At -c "$(ai race-one)" -c "select public.ai_propose_edit('$f', '{\"kind\": \"title\", \"title\": \"Tile\"}')" 2>&1 | tail -1)
+wait
+case "$out" in *proposal_id*) ;; *) fail "own race: One's fix to a title Cleo was changing got: $out" ;; esac
+r=$(psql -X -At -c "select title from public.folders where id = '$f'")
+[ "$r" = mine ] || fail "own race: the title is '$r', want Cleo's"
+echo "ok own race: a person's edit isn't lost to an AI fixing its own"
