@@ -141,7 +141,8 @@ create table public.activity (
 );
 create index activity_space on public.activity (space_id, at);
 create index activity_user on public.activity (user_id, at);
-create index activity_conn on public.activity (actor_conn);
+-- What an AI did lately, of any kind (ai_claim).
+create index activity_conn on public.activity (actor_conn, at);
 -- What an AI added lately (check_pace), and what was done on an idea (last_print).
 create index activity_adds on public.activity (actor_conn, at)
   where action in ('log_task', 'add_note', 'ping', 'hand_off', 'edit_own', 'propose');
@@ -269,7 +270,9 @@ create index folders_by_id on public.folders (id);
 -- with holder_conn is that person's AI, holder_user alone is the person, neither is nobody. A claim runs out at
 -- claim_expires_at; a person's never does, and a handoff waits on its receiver with no end until they claim it.
 -- expired_at says the last claim ran out (until it's claimed again). since is when it took its current state and
--- holder. Read by whoever may read its Space; only the functions below write it.
+-- holder. Whether a task is done is its idea's to say (completed_at): phones finish ideas and bring them back knowing
+-- nothing of this table, so a row here can lag behind until the next call that loads it (task_work, drop_holds). Read by
+-- whoever may read its Space; only the functions below write it.
 create table public.work (
   space_id text not null references public.spaces (id) on delete cascade,
   folder_id text not null,
@@ -357,20 +360,35 @@ exception
   when too_many_rows then raise exception 'this idea is in more than one Space, so say which' using errcode = '22023';
 end $$;
 
+-- Whether idea fid in Space sid is done: live there, and marked done. Internal.
+create function public.idea_done(sid text, fid text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.folders x where x.space_id = sid and x.id = fid and x.deleted_at is null and x.completed_at is not null)
+$$;
+
 -- The work row of idea f, locked for this call: the one it has in its Space, else a new one (open, nobody on it).
 -- A work row never moves to another Space, even when its idea does. Everyone in a Space reads its work rows, so a row
 -- carried out of someone's own Space would show the others who held the task there, since when and until when; and
 -- anyone can give an idea of their own any id, so an idea elsewhere with this one's id proves nothing. The row left
--- behind is freed by drop_holds. Internal.
+-- behind is freed by drop_holds.
+-- Its state is done when the idea is, and a row left done by an idea since brought back is open again. The idea is asked
+-- once the row is locked, not taken from f: an approval this call waited for may have just marked it done. Internal.
 create function public.task_work(f public.folders) returns public.work
 language plpgsql security definer set search_path = '' as $$
 declare
   w public.work;
 begin
   select * into w from public.work x where x.space_id = f.space_id and x.folder_id = f.id for update;
-  if found then return w; end if;
-  insert into public.work (space_id, folder_id, state) values (f.space_id, f.id, 'open') on conflict do nothing;
-  select * into w from public.work x where x.space_id = f.space_id and x.folder_id = f.id for update;
+  if not found then
+    insert into public.work (space_id, folder_id, state) values (f.space_id, f.id, 'open') on conflict do nothing;
+    select * into w from public.work x where x.space_id = f.space_id and x.folder_id = f.id for update;
+  end if;
+  if public.idea_done(w.space_id, w.folder_id) then
+    w.state := 'done';
+  elsif w.state = 'done' then
+    update public.work x set state = 'open', since = now(), updated_at = now()
+      where x.space_id = w.space_id and x.folder_id = w.folder_id returning * into w;
+  end if;
   return w;
 end $$;
 
@@ -388,53 +406,67 @@ $$;
 -- closed to AIs (its owner turned them off, or it was shared again, which closes it); a person, or an AI's person,
 -- who left the Space, was removed, or whose account is gone. And every hold on an idea that left its Space (moved to
 -- another, or deleted): its row there is no longer live. Nothing else would ever free such a task: nobody else may
--- take what someone holds, and a handoff waits with no end. Each is open with nobody on it, logged in its Space (in
--- its owner's log if the holder's account is gone). Every call runs this (through expire_claims), so a hold outlives
--- its holder's right to work there only until the next call by anyone; it reads only what's held (work_held). Tasks
--- are locked in key order, as expire_claims locks them, so two calls never wait on each other in a circle.
--- Then, the same way, it withdraws every suggestion still waiting whose AI can't work in its Space any more, so nothing
--- from an AI that was shut out waits on a person. Internal.
+-- take what someone holds, and a handoff waits with no end. And every hold on an idea that's done. Each is left open
+-- (or done, if its idea is) with nobody on it, logged in its Space (in its owner's log if the holder's account is
+-- gone). Every call runs this (through expire_claims), so a hold outlives its holder's right to work there only until
+-- the next call by anyone; it reads only what's held (work_held). Tasks are locked in key order, as expire_claims locks
+-- them, so two calls never wait on each other in a circle.
+-- Then, the same way, it ends every suggestion still waiting that has nothing left to wait for: withdrawn when its AI
+-- can't work in its Space any more, so nothing from an AI that was shut out waits on a person; out of date when its idea
+-- is no longer live there (a line or a time can be left as it was when its idea goes, and then nothing else ends what
+-- was suggested about it). Internal.
 create function public.drop_holds() returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   w public.work;
   able boolean;
+  done boolean;
   p record;
 begin
   for w in select * from public.work x
-      where x.state in ('claimed', 'waiting') and (not public.can_work(x.space_id, x.holder_user, x.holder_conn)
+      where x.state in ('claimed', 'waiting') and (public.idea_done(x.space_id, x.folder_id)
+        or not public.can_work(x.space_id, x.holder_user, x.holder_conn)
         or not exists (select 1 from public.folders d where d.space_id = x.space_id and d.id = x.folder_id and d.deleted_at is null))
       order by x.space_id, x.folder_id for update loop
-    able := public.can_work(w.space_id, w.holder_user, w.holder_conn); -- then it's the idea that left
-    update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
-      since = now(), updated_at = now()
+    done := public.idea_done(w.space_id, w.folder_id);
+    able := public.can_work(w.space_id, w.holder_user, w.holder_conn); -- then it's the idea that left, unless it's done
+    update public.work x set state = case when done then 'done' else 'open' end, holder_user = null, holder_conn = null,
+      claim_expires_at = null, since = now(), updated_at = now()
       where x.space_id = w.space_id and x.folder_id = w.folder_id;
     perform public.log(w.holder_user, w.space_id, w.folder_id, null, null, 'dropped',
       public.actor_name(w.holder_user, w.holder_conn, w.space_id)
-        || case when able then ' can''t work here any more: the idea left this Space, so nobody is on this'
+        || case when done then ' isn''t on this any more: it''s done'
+          when able then ' can''t work here any more: the idea left this Space, so nobody is on this'
           else ' can''t work here any more, so nobody is on this' end,
       jsonb_build_object('user', w.holder_user, 'connection', w.holder_conn));
   end loop;
-  for p in select * from public.proposals x where x.status = 'pending' and not public.can_work(x.space_id, x.user_id, x.conn_id)
+  for p in select * from public.proposals x where x.status = 'pending' and (not public.can_work(x.space_id, x.user_id, x.conn_id)
+        or not exists (select 1 from public.folders d where d.space_id = x.space_id and d.id = x.folder_id and d.deleted_at is null))
       order by x.id for update loop
-    perform public.end_proposal(p.id, 'withdrawn');
-    perform public.log(p.user_id, p.space_id, p.folder_id, null, null, 'withdraw',
-      public.actor_name(p.user_id, p.conn_id, p.space_id) || ' can''t work here any more, so its suggestion was withdrawn',
-      jsonb_build_object('proposal_id', p.id, 'connection', p.conn_id));
+    if public.can_work(p.space_id, p.user_id, p.conn_id) then
+      perform public.end_proposal(p.id, 'stale',
+        public.idea_name(public.target_row('folders', p.space_id, p.folder_id)->>'title') || ' was changed, so your suggestion is out of date');
+    else
+      perform public.end_proposal(p.id, 'withdrawn');
+      perform public.log(p.user_id, p.space_id, p.folder_id, null, null, 'withdraw',
+        public.actor_name(p.user_id, p.conn_id, p.space_id) || ' can''t work here any more, so its suggestion was withdrawn',
+        jsonb_build_object('proposal_id', p.id, 'connection', p.conn_id));
+    end if;
   end loop;
 end $$;
 
 -- Claims that ran out drop back to open, with nobody on them, each logged in its Space ("Claude's claim ran out").
 -- Nothing runs on a timer: every function an AI works through calls this first, so a claim is gone by the time anyone
--- looks. Then frees every hold nobody can work on any more (drop_holds). Tasks are locked in key order, so calls
--- running at once queue rather than deadlock. Internal.
+-- looks. Then frees every hold nobody can work on any more (drop_holds), and every one on an idea that's done, whose
+-- claim is left to it even if it ran out: what's done isn't open. Tasks are locked in key order, so calls running at
+-- once queue rather than deadlock. Internal.
 create function public.expire_claims() returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   w public.work;
 begin
   for w in select * from public.work x where x.state = 'claimed' and x.claim_expires_at <= now()
-      order by x.space_id, x.folder_id for update loop
+      and not public.idea_done(x.space_id, x.folder_id) order by x.space_id, x.folder_id for update loop
     update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
       expired_at = now(), since = now(), updated_at = now()
       where x.space_id = w.space_id and x.folder_id = w.folder_id;
@@ -454,6 +486,8 @@ end $$;
 -- for 30 minutes (a person's claim has no end), and returns its work row. Claiming what you hold renews it, from now,
 -- and isn't logged. Refused while anyone else holds it: a live claim, a person's, or a handoff waiting on someone else.
 -- But a person may take over what one of their own AIs holds: the AIs work for them.
+-- An AI with 1,000 rows in the log from the last hour is refused: claiming and letting go in a loop would fill the log
+-- its Space reads. Only claiming is: refused to let go, it would keep the task from everyone else.
 create function public.ai_claim(folder_id text, space text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 #variable_conflict use_column
@@ -468,6 +502,10 @@ begin
   c := public.me_conn();
   if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
   perform public.expire_claims();
+  if c is not null and (select count(*) from (select 1 from public.activity a
+      where a.actor_conn = c and a.at > now() - interval '1 hour' limit 1000) x) >= 1000 then
+    raise exception 'that''s a lot at once: wait a little and try again' using errcode = 'P0001';
+  end if;
   f := public.task_row(ai_claim.folder_id, ai_claim.space);
   w := public.task_work(f);
   if w.state = 'done' then raise exception 'this is done' using errcode = 'P0001'; end if;
@@ -710,9 +748,10 @@ end $$;
 -- Refuses AI c, about to write `bytes` of text, when it has done 300 things in the last hour (tasks, notes, pings,
 -- handoffs, suggestions, fixes to its own), or when this would make more than 1,000,000 bytes of text in that hour. An
 -- AI has its own token and can call these functions as fast as it likes, and what it adds is sent to every phone in the
--- Space, so only the database can hold it back. What each call wrote is in its log row, in ref->'bytes'; a row that says
--- none counts for none. A person (c null) has no limit. One AI's calls run one after another (me_conn holds its
--- connection until each ends), so calls made at once can't slip past it together. Internal.
+-- Space, so only the database can hold it back. What each call wrote is in its log row, in ref->'bytes' (of a change or a
+-- time, all of it as sent, since a number can be any length); a row that says none counts for none. A person (c null) has
+-- no limit. One AI's calls run one after another (me_conn holds its connection until each ends), so calls made at once
+-- can't slip past it together. Internal.
 create function public.check_pace(c uuid, bytes bigint) returns void
 language plpgsql stable security definer set search_path = '' as $$
 declare
@@ -748,9 +787,9 @@ language sql stable security definer set search_path = '' as $$
     order by a.id desc limit 1
 $$;
 
--- The fingerprints, as above, of idea fid in Space sid and of every live line and time on it; or, given a line of it
--- (bid), of just that line's own times. It's what goes, besides itself, when a phone deletes the idea or the line (with
--- check-ins, which hold no words). Internal.
+-- The fingerprints, as above, of idea fid in Space sid and of every live line, time and check-in on it; or, given a line
+-- of it (bid), of just that line's own times. It's what goes, besides itself, when a phone deletes the idea or the line.
+-- Internal.
 create function public.live_prints(sid text, fid text, bid text default null) returns jsonb
 language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_object_agg(x.k, public.row_print(x.r)), '{}') from (
@@ -759,7 +798,9 @@ language sql stable security definer set search_path = '' as $$
     union all select 'blocks:' || r.id, to_jsonb(r) from public.blocks r
       where bid is null and r.space_id = sid and r.folder_id = fid and r.deleted_at is null
     union all select 'schedules:' || r.id, to_jsonb(r) from public.schedules r
-      where (bid is null or r.block_id = bid) and r.space_id = sid and r.folder_id = fid and r.deleted_at is null) x (k, r)
+      where (bid is null or r.block_id = bid) and r.space_id = sid and r.folder_id = fid and r.deleted_at is null
+    union all select 'occurrences:' || r.id, to_jsonb(r) from public.occurrences r
+      where bid is null and r.space_id = sid and r.folder_id = fid and r.deleted_at is null) x (k, r)
 $$;
 
 -- Adds a note to idea f, written by c (null: the person), and logs it; returns the line's id. The row is the one a
@@ -846,9 +887,11 @@ begin
       raise exception 'a one-time time has a date (YYYY-MM-DD), and no days' using errcode = '22023';
     end if;
   elsif s->'recur' = '"weekly"' then
-    -- Asked in steps: a value that isn't an array has no elements to look at.
+    -- Asked in steps: a value that isn't an array has no elements to look at. At most 7: what's sent is kept as sent in a
+    -- suggestion, so the same day over and over would be stored over and over.
     if jsonb_typeof(s->'days') = 'array' and not s ? 'date' then
-      if not exists (select 1 from jsonb_array_elements(s->'days') d (v) where jsonb_typeof(d.v) <> 'number' or d.v::text !~ '^[0-6]$') then
+      if jsonb_array_length(s->'days') <= 7 and not exists (select 1 from jsonb_array_elements(s->'days') d (v)
+          where jsonb_typeof(d.v) <> 'number' or d.v::text !~ '^[0-6]$') then
         select coalesce(string_agg(x.v, ',' order by x.v), '') into days
           from (select distinct d.v from jsonb_array_elements_text(s->'days') d (v)) x;
       end if;
@@ -925,7 +968,8 @@ begin
   end if;
   if not public.ai_can_see(sid) then raise exception 'you can''t work in that Space' using errcode = '42501'; end if;
   select x.unsorted into loose from public.spaces x where x.id = sid;
-  bytes := octet_length(ttl) + coalesce(octet_length(n), 0) + (select coalesce(sum(octet_length(p.v)), 0) from unnest(pts) p (v));
+  bytes := octet_length(ttl) + coalesce(octet_length(n), 0) + (select coalesce(sum(octet_length(p.v)), 0) from unnest(pts) p (v))
+    + coalesce(octet_length(ai_log_task.schedule::text), 0);
   perform public.check_pace(c, bytes);
 
   insert into public.folders (space_id, id, title, color, symbol, gravity, created_at, touched_at, completed_at, kind, notes_custom)
@@ -1108,7 +1152,8 @@ create table public.proposals (
 -- What waits on a row, asked by every write a phone makes (stale_proposals): it holds only what's waiting.
 create index proposals_pending on public.proposals (space_id, target_table, target_id) where status = 'pending';
 create index proposals_user on public.proposals (user_id, created_at);
-create index proposals_conn on public.proposals (conn_id);
+-- What one AI has waiting (ai_propose_edit).
+create index proposals_conn on public.proposals (conn_id, status);
 create index proposals_space on public.proposals (space_id);
 
 -- The suggestion an inbox item is about; null for a ping or a handoff. To the person: one that waits for them (done as
@@ -1248,8 +1293,11 @@ end $$;
 
 -- Makes a change (see proposals) to idea fid in Space sid as the person asking, writing just what their phone would:
 -- the idea is touched; new words date a line; a line goes with its own time; an idea goes with its lines, times,
--- check-ins and the person's placements in every Space, each marked deleted. Finishing or removing an idea also
--- finishes or frees its task. Internal: the callers check who's asking, and that the change fits, with the rows locked.
+-- check-ins and the person's placements in every Space, each marked deleted. But an idea can be live in two of their
+-- Spaces under one id (a move half pulled, say), and removing one copy must leave the other where they put it: then only
+-- the placement in this Space goes, or their phone would drop the idea they still have. Finishing or removing an idea
+-- also finishes or frees its task. Internal: the callers check who's asking, and that the change fits, with the rows
+-- locked.
 create function public.apply_change(sid text, fid text, ch jsonb) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -1261,7 +1309,9 @@ begin
     update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
       since = now(), updated_at = now()
       where x.space_id = sid and x.folder_id = fid and (x.state <> 'open' or x.holder_user is not null);
-    update public.placements x set deleted_at = now() where x.owner_id = auth.uid() and x.folder_id = fid and x.deleted_at is null;
+    update public.placements x set deleted_at = now() where x.owner_id = auth.uid() and x.folder_id = fid and x.deleted_at is null
+      and (x.space_id = sid or not exists (select 1 from public.folders o where o.id = fid and o.space_id <> sid
+        and o.deleted_at is null and public.ai_can_see(o.space_id)));
     update public.folders x set deleted_at = now() where x.space_id = sid and x.id = fid;
     update public.schedules x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     update public.blocks x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
@@ -1337,6 +1387,8 @@ create trigger stale_proposals after update on public.schedules for each row exe
 -- minutes ago, and nobody has changed since (by fingerprint: the latest it recorded for the row), it may still fix: the
 -- title, a line or the time is changed at once, and logged with its new fingerprint: {applied: true}. The 10 minutes run
 -- from when it was added, not from the last fix; finishing or removing always waits. A person changes things directly.
+-- Asking for what this AI already has waiting (the same change to the same row) gives that suggestion's id and stores
+-- nothing; and at most 100 of one AI's wait at once, so nobody's inbox is buried.
 create function public.ai_propose_edit(folder_id text, change jsonb, reason text default null, space text default null)
   returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -1354,6 +1406,7 @@ declare
   base jsonb;
   says text;
   pid uuid;
+  own boolean; -- its own fresh addition, still as it left it
 begin
   c := public.me_conn();
   if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
@@ -1387,13 +1440,22 @@ begin
   elsif ch->>'kind' = 'complete' and f.completed_at is not null then
     raise exception 'this is done' using errcode = 'P0001';
   end if;
-  bytes := octet_length(coalesce(ch->>'title', ch->>'body', '')) + coalesce(octet_length(why), 0);
+  own := ch->>'kind' in ('title', 'block', 'schedule')
+    and coalesce(public.last_print(c, f.space_id, f.id, tbl || ':' || tid) = public.row_print(r), false)
+    and exists (select 1 from public.activity a where a.space_id = f.space_id and a.folder_id = f.id and a.actor_conn = c
+      and a.action in ('log_task', 'add_note') and a.ref->'prints' ? (tbl || ':' || tid) and a.at > now() - interval '10 minutes');
+  if not own then
+    select x.id into pid from public.proposals x where x.conn_id = c and x.status = 'pending' and x.space_id = f.space_id
+      and x.target_table = tbl and x.target_id = tid and x.change = ch;
+    if found then return jsonb_build_object('proposal_id', pid); end if;
+    if (select count(*) from public.proposals x where x.conn_id = c and x.status = 'pending') >= 100 then
+      raise exception '100 of your suggestions are waiting already: wait until some are decided' using errcode = 'P0001';
+    end if;
+  end if;
+  bytes := octet_length(ai_propose_edit.change::text) + coalesce(octet_length(ai_propose_edit.reason), 0);
   perform public.check_pace(c, bytes);
 
-  if ch->>'kind' in ('title', 'block', 'schedule')
-     and public.last_print(c, f.space_id, f.id, tbl || ':' || tid) = public.row_print(r)
-     and exists (select 1 from public.activity a where a.space_id = f.space_id and a.folder_id = f.id and a.actor_conn = c
-       and a.action in ('log_task', 'add_note') and a.ref->'prints' ? (tbl || ':' || tid) and a.at > now() - interval '10 minutes') then
+  if own then
     perform public.apply_change(f.space_id, f.id, ch);
     r := public.target_row(tbl, f.space_id, tid);
     perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'edit_own', 'edited what it added',
@@ -1449,7 +1511,9 @@ begin
   if whole then
     perform 1 from public.placements x where x.owner_id = auth.uid() and x.folder_id = p.folder_id order by x.space_id for update;
   end if;
-  perform 1 from public.folders x where x.space_id = p.space_id and x.id = p.folder_id for update;
+  -- For one that removes the idea, any other live copy too: which placements go hangs on whether there is one.
+  perform 1 from public.folders x where x.id = p.folder_id and (x.space_id = p.space_id
+    or (whole and x.deleted_at is null and public.ai_can_see(x.space_id))) order by x.space_id for update;
   perform 1 from public.schedules x where x.space_id = p.space_id and x.folder_id = p.folder_id
     and (whole or p.target_id in (x.id, x.block_id)) order by x.id for update;
   perform 1 from public.blocks x where x.space_id = p.space_id and x.folder_id = p.folder_id
@@ -1531,9 +1595,11 @@ create policy activity_read on public.activity for select to authenticated
 create policy work_read on public.work for select to authenticated using (public.ai_can_see(space_id));
 create policy inbox_read on public.inbox for select to authenticated
   using (user_id = (select auth.uid()) and (not (select public.is_ai()) or to_conn = (select public.ai_conn())));
--- Suggestions: the person who decides, and the AI that made it (while connected).
+-- Suggestions: the person who decides, and the AI that made it (while connected, and only where it may still work: one
+-- quotes what it's about).
 create policy proposals_read on public.proposals for select to authenticated
-  using (user_id = (select auth.uid()) and (not (select public.is_ai()) or conn_id = (select public.ai_conn())));
+  using (user_id = (select auth.uid()) and (not (select public.is_ai())
+    or (conn_id = (select public.ai_conn()) and public.ai_can_see(space_id))));
 
 -- ── AI tokens on the synced tables: read only what they may, write nothing ──────────────────────────────────────
 
@@ -1709,7 +1775,8 @@ revoke execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(t
   public.ai_log_task(text, text, text[], text, jsonb), public.ai_add_note(text, text, text),
   public.add_note_line(public.folders, uuid, text), public.check_pace(uuid, bigint), public.row_print(jsonb),
   public.last_print(uuid, text, text, text), public.keep_author(), public.undo_ai(bigint), public.live_prints(text, text, text),
-  public.check_time(jsonb), public.time_after(jsonb, jsonb), public.target_row(text, text, text), public.check_change(jsonb), public.idea_name(text),
+  public.check_time(jsonb), public.time_after(jsonb, jsonb), public.target_row(text, text, text),
+  public.idea_done(text, text), public.check_change(jsonb), public.idea_name(text),
   public.end_proposal(uuid, text, text), public.base_holds(public.proposals, jsonb), public.still_holds(public.proposals),
   public.apply_change(text, text, jsonb), public.stale_proposals(), public.ai_propose_edit(text, jsonb, text, text),
   public.approve_proposal(uuid), public.decline_proposal(uuid, text)

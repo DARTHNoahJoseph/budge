@@ -492,3 +492,38 @@ test('an idea an AI logged arrives in its Space with its lines', () => {
   assert.deepEqual(r.state.spaces, state.spaces);
   assert.equal(r.wholeOff, false);
 });
+
+test('deleting one of two live copies of an idea leaves the other on the phone, with its lines and its link', () => {
+  // What the server's pull_whole sends after Olive approves an AI's suggestion to delete Double from Nook, while the same
+  // idea is also live in Attic and placed in Yard (copied from a run of supabase/tests, cut to those Spaces): Nook's
+  // rows and her placement there, each deleted, and nothing of the others.
+  const olive = '00000000-0000-0000-0000-0000000000a1';
+  const at = '2026-12-21T18:27:56.550557-05:00';
+  const space = (id: string, name: string, personal: boolean, unsorted = false) => ({ id, name, color: 't', symbol: null, owner_id: olive, personal, unsorted, ai_allowed: !personal, client_ref: null, created_by: olive, updated_at: at, updated_by: olive });
+  const gone = { space_id: 'aiwpronook1', folder_id: 'aiwprodoubl', created_by: olive, deleted_at: at, updated_at: at, updated_by: olive };
+  const fromServer = {
+    cursor: '1721',
+    spaces: [space('aiwunsort01', '', true, true), space('aiwpronook1', 'Nook', true), space('aiwproattic', 'Attic', true), space('aiwproyard1', 'Yard', false)],
+    members: [],
+    folders: [{ id: 'aiwprodoubl', kind: null, color: null, title: 'Double', symbol: null, gravity: null, space_id: 'aiwpronook1', created_at: 1, created_by: olive, deleted_at: at, touched_at: 1, updated_at: at, updated_by: olive, completed_at: null, notes_custom: 0 }],
+    blocks: [
+      { ...gone, id: 'aiwprodoubla', body: 'buy washer', kind: 'check', pinned: 0, checked: 0, position: 1024, edited_at: null, created_at: 1, author_conn: null },
+      { ...gone, id: 'aiwprodoublb', body: 'call Ed', kind: 'check', pinned: 0, checked: 0, position: 2048, edited_at: null, created_at: 1, author_conn: null },
+    ],
+    schedules: [{ ...gone, id: 'aiwprodoubls', date: null, days: '1,5', recur: 'weekly', block_id: null, assigned_to: null, start_minute: 540, travel_source: null, travel_minutes: null, duration_minutes: 30 }],
+    occurrences: [],
+    placements: [{ owner_id: olive, space_id: 'aiwpronook1', folder_id: 'aiwprodoubl', deleted_at: at, updated_at: at }],
+  } as unknown as Pulled;
+  const own = (server: string) => ({ server, owner: true, personal: true as const });
+  const state: SyncState = { cursor: '5', spaces: { [UNSORTED]: own('aiwunsort01'), nook: own('aiwpronook1'), attic: own('aiwproattic'), yard: { server: 'aiwproyard1', owner: true } } };
+  const f = 'aiwprodoubl';
+  const p = phone(
+    { spaces: [{ id: 'nook' }, { id: 'attic' }, { id: 'yard' }], folders: [{ id: f }], blocks: [{ id: 'aiwprodoubla', folder_id: f }, { id: 'aiwprodoublb', folder_id: f }], schedules: [{ id: 'aiwprodoubls', folder_id: f }] },
+    { [f]: ['nook', 'attic', 'yard'] },
+  );
+  // Whichever of the two copies this phone takes for its home.
+  for (const home of ['aiwpronook1', 'aiwproattic']) {
+    const r = incoming(fromServer, p, state, olive, new Map(), 3, new Set(), true, new Map([[f, home]]));
+    assert.deepEqual(keys(r.changes).filter((k) => !k.includes('spaces:nook') && !/^\+spaces:/.test(k)), [`-folder_spaces:${f}/nook`], home);
+  }
+});

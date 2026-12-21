@@ -193,7 +193,7 @@ select t.is(has_function_privilege(r, f, 'execute')::int, case when r = 'authent
     ('public.add_note_line(public.folders, uuid, text)', 0), ('public.keep_author()', 0),
     ('public.ai_propose_edit(text, jsonb, text, text)', 1), ('public.approve_proposal(uuid)', 1),
     ('public.decline_proposal(uuid, text)', 1), ('public.check_time(jsonb)', 0), ('public.time_after(jsonb, jsonb)', 0),
-    ('public.target_row(text, text, text)', 0),
+    ('public.target_row(text, text, text)', 0), ('public.idea_done(text, text)', 0),
     ('public.check_change(jsonb)', 0), ('public.live_prints(text, text, text)', 0), ('public.idea_name(text)', 0),
     ('public.end_proposal(uuid, text, text)', 0), ('public.base_holds(public.proposals, jsonb)', 0),
     ('public.still_holds(public.proposals)', 0), ('public.apply_change(text, text, jsonb)', 0),
@@ -215,7 +215,7 @@ select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, aclde
     ('public.add_note_line(public.folders, uuid, text)'), ('public.keep_author()'), ('public.row_print(jsonb)'),
     ('public.last_print(uuid, text, text, text)'), ('public.check_pace(uuid, bigint)'),
     ('public.ai_propose_edit(text, jsonb, text, text)'), ('public.approve_proposal(uuid)'), ('public.decline_proposal(uuid, text)'),
-    ('public.check_time(jsonb)'), ('public.time_after(jsonb, jsonb)'), ('public.target_row(text, text, text)'),
+    ('public.check_time(jsonb)'), ('public.time_after(jsonb, jsonb)'), ('public.target_row(text, text, text)'), ('public.idea_done(text, text)'),
     ('public.check_change(jsonb)'),
     ('public.live_prints(text, text, text)'), ('public.idea_name(text)'), ('public.end_proposal(uuid, text, text)'),
     ('public.base_holds(public.proposals, jsonb)'), ('public.still_holds(public.proposals)'),
@@ -238,7 +238,7 @@ select t.is((select count(*) from pg_proc p where p.pronamespace = 'public'::reg
     'ai_release', 'ai_hand_off', 'ai_ping', 'ai_mark_read', 'ai_mark_done', 'task_row', 'task_work', 'expire_claims',
     'drop_holds', 'can_work', 'actor_name', 'log', 'me_conn', 'ai_log_task', 'ai_add_note', 'add_note_line', 'undo_ai',
     'keep_author', 'row_print', 'last_print', 'check_pace', 'ai_propose_edit', 'approve_proposal', 'decline_proposal',
-    'check_time', 'time_after', 'check_change', 'live_prints', 'idea_name', 'target_row', 'end_proposal', 'base_holds', 'still_holds',
+    'check_time', 'time_after', 'check_change', 'live_prints', 'idea_name', 'idea_done', 'target_row', 'end_proposal', 'base_holds', 'still_holds',
     'apply_change', 'stale_proposals', 'disconnect_ai'])
   and replace(p.prosrc, 'so delete it on the idea instead', '') ~* '\m(delete|truncate)\M'), 0, 'no AI function deletes');
 select t.is((has_any_column_privilege(r, tb, 'insert') or has_any_column_privilege(r, tb, 'update')
@@ -1298,13 +1298,77 @@ reset role;
 select t.is((select count(*) from public.work where folder_id = 'aiwntaskj01' and state = 'claimed' and holder_user = :olive
   and holder_conn is null), 1, '…and Olive takes J');
 
--- ── A task that's done is done: no claiming it, letting it go or handing it on ─────────────────────────────────────
-update public.work set state = 'done' where folder_id = 'aiwtaske001';
+-- ── A task is done when its idea is ─────────────────────────────────────────────────────────────────────────────────
+-- Olive marks E done on her phone, which knows nothing of tasks: no claiming it, letting it go or handing it on. She
+-- brings it back, and it's open again.
 set role authenticated;
+select t.person(:olive);
+update public.folders set completed_at = 5 where id = 'aiwtaske001';
 select t.ai(:olive, 'claude-test');
 select t.refused(stmt, 'P0001', 'this is done', 'E is done: ' || stmt) from (values ($$select public.ai_claim('aiwtaske001')$$),
   ($$select public.ai_release('aiwtaske001')$$), ($$select public.ai_hand_off('aiwtaske001', 'Yours')$$)) as v (stmt);
+select t.person(:olive);
+update public.folders set completed_at = null where id = 'aiwtaske001';
+-- A finished task's row outlives the idea being brought back: it counts as open then, for each call that loads it.
 reset role;
+update public.work set state = 'done', holder_user = null, holder_conn = null, claim_expires_at = null where folder_id = 'aiwtaske001';
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_release('aiwtaske001')$$, 'P0001', 'nobody is on this', 'E is brought back: nobody is on it');
+select public.ai_claim('aiwtaske001');
+reset role;
+select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.folder_id = 'aiwtaske001' and w.state = 'claimed'
+  and w.holder_conn = i.id), 1, '…and cl claims it');
+-- Olive finishes E while cl is on it: the next call, whoever's, lets cl's hold go, and it's done, not open.
+set role authenticated;
+select t.person(:olive);
+update public.folders set completed_at = 6 where id = 'aiwtaske001';
+select public.ai_ping('How is it going?');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaske001' and state = 'done' and holder_user is null
+  and holder_conn is null and claim_expires_at is null), 1, 'Olive finishes what cl was on: it''s done, with nobody on it');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'cl' and a.folder_id = 'aiwtaske001' and a.action = 'dropped'
+  and a.summary = 'Claude isn''t on this any more: it''s done' and a.actor_user is null and a.actor_conn is null
+  and a.ref = jsonb_build_object('user', :olive, 'connection', i.id)), 1, '…logged, once');
+-- The same when cl's claim on it had just run out, and for a handoff waiting on someone.
+set role authenticated;
+select t.person(:olive);
+update public.folders set completed_at = null where id = 'aiwtaske001';
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwtaske001');
+reset role;
+update public.work set claim_expires_at = now() - interval '1 second' where folder_id = 'aiwtaske001';
+update public.folders set completed_at = 7 where id = 'aiwtaske001';
+set role authenticated;
+select t.person(:olive);
+select public.ai_ping('And now?');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaske001' and state = 'done' and holder_conn is null), 1,
+  'a claim that ran out on a finished task leaves it done');
+set role authenticated;
+select t.person(:olive);
+update public.folders set completed_at = null where id = 'aiwtaske001';
+select t.ai(:olive, 'claude-test');
+select public.ai_hand_off('aiwtaske001', 'Yours now');
+select t.person(:olive);
+update public.folders set completed_at = 8 where id = 'aiwtaske001';
+select public.ai_ping('Done?');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaske001' and state = 'done' and holder_user is null), 1,
+  '…and so does a handoff nobody took up');
+-- Finished and then deleted, it's no longer there to be done: the hold goes because the idea did.
+set role authenticated;
+select t.person(:olive);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwdonegone', 'aiwtasks001', 'Gone', 1, 1);
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwdonegone');
+select t.person(:olive);
+update public.folders set completed_at = 9, deleted_at = now() where id = 'aiwdonegone';
+select public.ai_ping('Still there?');
+reset role;
+select t.is((select count(*) from public.work w, public.activity a where w.folder_id = 'aiwdonegone' and w.state = 'open' and w.holder_user is null
+  and a.folder_id = w.folder_id and a.action = 'dropped'
+  and a.summary = 'Claude can''t work here any more: the idea left this Space, so nobody is on this'), 1, 'a task finished, then deleted, is just gone');
 
 -- ── Adds freely: an AI logs a task and adds notes, labelled with which AI did it ──────────────────────────────────
 -- Olive keeps a copy on Budge's server, so she has an unsorted Space (for ideas in no Space), and Home, a Space of her
@@ -1961,7 +2025,7 @@ select t.is((select count(*) from public.inbox n, aiw_ids s, aiw_ids i where s.k
 select t.is((select count(*) from public.activity a, aiw_ids s, aiw_ids i where s.k = 'title' and i.k = 'cl' and a.action = 'propose'
   and a.user_id = :olive and a.actor_user = :olive and a.actor_conn = i.id and a.space_id = 'aiwpronook1' and a.folder_id = 'aiwprotap01'
   and a.summary = 'Claude suggested a new title for this'
-  and a.ref = jsonb_build_object('proposal_id', s.id, 'bytes', 37)), 1, '…and logged, with how much cl wrote');
+  and a.ref = jsonb_build_object('proposal_id', s.id, 'bytes', 73)), 1, '…and logged, with how much cl sent');
 -- Who reads it: Olive, and cl. Who decides: only Olive.
 set role authenticated;
 select t.ai(:olive, 'claude-test');
@@ -2096,6 +2160,18 @@ select t.says(public.approve_proposal((select id from aiw_ids where k = 'idea go
   '…and approving a change to a line left under it changes nothing');
 select t.is((select count(*) from public.blocks where id = 'aiwprobin01n' and body = 'it drips at night'), 1, '…nothing at all');
 
+-- With only the idea's row deleted, its lines and times are left as they were, and nothing on them changes: the next call,
+-- whoever's, ends what was suggested about them.
+select t.idea('aiwprobin03', 'aiwpronook1', 'Bare bin');
+insert into aiw_ids select 'bare line', t.suggest('aiwprobin03', '{"kind": "block", "block_id": "aiwprobin03a", "body": "x"}');
+insert into aiw_ids select 'bare time', t.suggest('aiwprobin03', '{"kind": "remove", "schedule_id": "aiwprobin03s"}');
+update public.folders set deleted_at = now() where id = 'aiwprobin03';
+select public.ai_ping('Anything left?');
+select t.says(t.status(id), 'stale', 'the idea is gone: ' || k) from aiw_ids where k in ('bare line', 'bare time');
+select t.is((select count(*) from public.inbox n, aiw_ids s where s.k in ('bare line', 'bare time') and n.proposal_id = s.id
+  and n.to_conn is not null and n.message = 'Bare bin was changed, so your suggestion is out of date'), 2, '…cl is told');
+select t.is((select count(*) from public.inbox n, aiw_ids s where s.k in ('bare line', 'bare time') and n.proposal_id = s.id
+  and n.to_conn is null and n.done_at is not null), 2, '…and neither waits for Olive');
 -- Renaming an idea makes its suggested deletion out of date there and then, and cl is told by the name it knew.
 select t.idea('aiwprobin02', 'aiwpronook1', 'Old bin');
 insert into aiw_ids select 'renamed', t.suggest('aiwprobin02', '{"kind": "remove"}');
@@ -2171,6 +2247,28 @@ select t.is((select count(*) from public.work where folder_id = 'aiwprogym01' an
 select t.ai(:olive, 'claude-test');
 select t.refused($$select public.ai_propose_edit('aiwprodone1', '{"kind": "complete"}')$$, 'P0001', 'this is done',
   'nothing to suggest: Done is done');
+select t.refused($$select public.ai_claim('aiwprodone1')$$, 'P0001', 'this is done', '…or to claim');
+-- Olive brings Done back on her phone: it's a task like any other again.
+select t.person(:olive);
+update public.folders set completed_at = null where id = 'aiwprodone1';
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwprodone1');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwprodone1' and state = 'claimed' and holder_conn is not null), 1,
+  'Olive brings it back: cl claims it');
+-- cl's claim runs out, then Olive approves marking it done: it no longer says a claim ran out.
+update public.work set claim_expires_at = now() - interval '1 second' where folder_id = 'aiwprodone1';
+set role authenticated;
+insert into aiw_ids select 'done 4', t.suggest('aiwprodone1', '{"kind": "complete"}');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwprodone1' and state = 'open' and expired_at is not null), 1, 'cl''s claim ran out');
+set role authenticated;
+select t.person(:olive);
+select t.says(public.approve_proposal((select id from aiw_ids where k = 'done 4')), 'approved', '…then it''s approved as done');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwprodone1' and state = 'done' and expired_at is null), 1,
+  '…and says so, not that a claim ran out');
+set role authenticated;
 
 -- Deleting an idea, as a phone does: the idea, its lines, times and check-ins, and Olive's placements in every Space,
 -- each a tombstone. Ed's placement is his. cl was on it: nobody is now.
@@ -2178,7 +2276,9 @@ select t.person(:olive);
 select t.idea('aiwprofence', 'aiwproyard1', 'Fence');
 insert into public.placements (space_id, folder_id) values ('aiwpronook1', 'aiwprofence');
 insert into public.occurrences (id, space_id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status) values
-  ('aiwprofenco', 'aiwproyard1', 'aiwprofence', 'aiwprofences', '2026-12-25', 540, 30, 'user', 'planned');
+  ('aiwprofenco', 'aiwproyard1', 'aiwprofence', 'aiwprofences', '2026-12-25', 540, 30, 'user', 'planned'),
+  ('aiwprofencx', 'aiwproyard1', 'aiwprofence', 'aiwprofences', '2026-12-26', 540, 30, 'user', 'planned');
+update public.occurrences set deleted_at = now() where id = 'aiwprofencx';
 select t.person(:ed);
 insert into public.placements (space_id, folder_id) values ('aiwproyard1', 'aiwprofence');
 insert into aiw_ids select 'fence', t.suggest('aiwprofence', '{"kind": "remove"}');
@@ -2189,7 +2289,7 @@ select public.ai_claim('aiwprofence');
 reset role;
 select t.is((select count(*) from public.proposals p, aiw_ids s where s.k = 'fence' and p.id = s.id and p.target_table = 'folders'
   and p.base - 'prints' = '{"space_id": "aiwproyard1", "deleted_at": null, "completed_at": null}'
-  and (select array_agg(x order by x) from jsonb_object_keys(p.base->'prints') x) = '{blocks:aiwprofencea,blocks:aiwprofenceb,blocks:aiwprofencen,folders:aiwprofence,schedules:aiwprofences,schedules:aiwprofencet}'), 1,
+  and (select array_agg(x order by x) from jsonb_object_keys(p.base->'prints') x) = '{blocks:aiwprofencea,blocks:aiwprofenceb,blocks:aiwprofencen,folders:aiwprofence,occurrences:aiwprofenco,schedules:aiwprofences,schedules:aiwprofencet}'), 1,
   'a suggestion to delete an idea knows all it would delete');
 delete from aiw_rows;
 insert into aiw_rows select (select count(*) from public.folders), (select count(*) from public.blocks),
@@ -2238,7 +2338,7 @@ reset role;
 
 -- A suggestion to delete is out of date if Olive changed any of what would go. Each time cl suggests it, Olive does
 -- something, then approves: `want` is what she hears; if it's stale, all that was live still is.
-create function t.removal(what text, target text, act text, want text) returns void language plpgsql as $$
+create function t.removal(what text, target text, act text, want text, before text default 'select 1') returns void language plpgsql as $$
 declare
   f text := 'aiwrm' || substr(md5(what), 1, 12);
   p uuid;
@@ -2246,6 +2346,7 @@ declare
 begin
   perform t.person('00000000-0000-0000-0000-0000000000a1');
   perform t.idea(f, 'aiwpronook1', what);
+  execute replace(replace(before, '$q', quote_literal(f)), '$f', f);
   p := t.suggest(f, jsonb_build_object('kind', 'remove') || replace(target, '$f', f)::jsonb);
   execute replace(replace(act, '$q', quote_literal(f)), '$f', f);
   perform t.person('00000000-0000-0000-0000-0000000000a1');
@@ -2260,7 +2361,7 @@ begin
     perform t.is(t.live(f), 0, what || ': all of it is deleted');
   end if;
 end $$;
-grant execute on function t.removal(text, text, text, text) to authenticated;
+grant execute on function t.removal(text, text, text, text, text) to authenticated;
 set role authenticated;
 select t.removal('she only opens it', '{}', $$update public.folders set touched_at = touched_at + 60000 where id = $q$$, 'approved');
 select t.removal('she renames it', '{}', $$update public.folders set title = 'Mine' where id = $q$$, 'stale');
@@ -2271,6 +2372,8 @@ select t.removal('she deletes a line', '{}', $$update public.blocks set deleted_
 select t.removal('she adds a time', '{}', $$insert into public.schedules (space_id, id, folder_id, recur, days, date)
   values ('aiwpronook1', '$fx', $q, 'once', '', '2026-12-31')$$, 'stale');
 select t.removal('she changes a time', '{}', $$update public.schedules set start_minute = 600 where id = '$fs'$$, 'stale');
+select t.removal('she checks in', '{}', $$insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes,
+  origin, status) values ('aiwpronook1', '$fo', $q, '$fs', '2026-12-25', 540, 30, 'user', 'done')$$, 'stale');
 select t.removal('cl adds a note', '{}', $act$do $x$ begin perform t.ai('00000000-0000-0000-0000-0000000000a1', 'claude-test');
   perform public.ai_add_note($q, 'still leaks'); end $x$$act$, 'approved');
 select t.removal('cl adds a note, and she edits it', '{}', $act$do $x$ begin perform t.ai('00000000-0000-0000-0000-0000000000a1', 'claude-test');
@@ -2285,6 +2388,12 @@ select t.removal('a line, and she changes its time', '{"block_id": "$fa"}', $$up
 select t.removal('a line, and she gives it a time', '{"block_id": "$fb"}', $$insert into public.schedules (space_id, id, folder_id, recur, days,
   date, block_id) values ('aiwpronook1', '$fx', $q, 'once', '', '2026-12-31', '$fb')$$, 'stale');
 select t.removal('a time, and she changes its length', '{"schedule_id": "$fs"}', $$update public.schedules set duration_minutes = 60 where id = '$fs'$$, 'stale');
+select t.removal('she changes a check-in', '{}', $$update public.occurrences set status = 'skipped' where id = '$fo'$$, 'stale',
+  $$insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status)
+    values ('aiwpronook1', '$fo', $q, '$fs', '2026-12-25', 540, 30, 'user', 'planned')$$);
+select t.removal('a check-in was there all along', '{}', 'select 1', 'approved',
+  $$insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status)
+    values ('aiwpronook1', '$fo', $q, '$fs', '2026-12-25', 540, 30, 'user', 'planned')$$);
 select t.removal('a time, and she sets its travel', '{"schedule_id": "$fs"}', $$update public.schedules set travel_minutes = 5 where id = '$fs'$$, 'stale');
 reset role;
 
@@ -2303,6 +2412,54 @@ select t.says(public.approve_proposal((select id from aiw_ids where k = 'twin'))
 reset role;
 select t.is((select count(*) from public.folders where id = 'aiwprotwin1' and (space_id, title) in (('aiwproattic', 'Attic twin'),
   ('aiwpronook1', 'Nook twin'))), 2, '…changes Attic''s alone');
+
+-- Deleting one of two live copies takes only what's in its Space: Double is live in Nook and Attic, and placed in both
+-- and in Yard. Olive approves deleting Nook's. Attic's stays, with its lines and her placements outside Nook, and what
+-- her phone then pulls says just that.
+select t.person(:olive);
+set role authenticated;
+select t.idea('aiwprodoubl', 'aiwpronook1', 'Double');
+select t.idea('aiwprodoubl', 'aiwproattic', 'Double');
+insert into public.placements (space_id, folder_id) values ('aiwproyard1', 'aiwprodoubl');
+insert into aiw_ids select 'double', t.suggest('aiwprodoubl', '{"kind": "remove"}', 'aiwpronook1');
+reset role;
+delete from aiw_k where k = 'cursor';
+insert into aiw_k select 'cursor', pg_current_xact_id()::text;
+set role authenticated;
+select t.person(:olive);
+select t.says(public.approve_proposal((select id from aiw_ids where k = 'double')), 'approved', 'Olive approves deleting Nook''s Double');
+insert into aiw_res select 'double pull', public.pull_whole((select v from aiw_k where k = 'cursor'));
+reset role;
+select t.is((select count(*) from public.folders where id = 'aiwprodoubl' and space_id = 'aiwpronook1' and deleted_at is not null)
+  + (select count(*) from public.blocks where folder_id = 'aiwprodoubl' and space_id = 'aiwpronook1' and deleted_at is not null)
+  + (select count(*) from public.schedules where folder_id = 'aiwprodoubl' and space_id = 'aiwpronook1' and deleted_at is not null)
+  + (select count(*) from public.placements where folder_id = 'aiwprodoubl' and space_id = 'aiwpronook1' and deleted_at is not null), 7,
+  '…all of it goes');
+select t.is((select count(*) from public.folders where id = 'aiwprodoubl' and space_id = 'aiwproattic' and deleted_at is null)
+  + (select count(*) from public.blocks where folder_id = 'aiwprodoubl' and space_id = 'aiwproattic' and deleted_at is null)
+  + (select count(*) from public.schedules where folder_id = 'aiwprodoubl' and space_id = 'aiwproattic' and deleted_at is null), 6,
+  '…and none of Attic''s');
+select t.says((select string_agg(space_id, ' ' order by space_id) from public.placements where folder_id = 'aiwprodoubl' and deleted_at is null),
+  'aiwproattic aiwproyard1', '…nor her other placements');
+select t.is((select count(*) from aiw_res r where r.k = 'double pull'
+  and (select jsonb_agg(x->>'space_id') from jsonb_array_elements(r.r->'folders') x where x->>'id' = 'aiwprodoubl' and x->>'deleted_at' is not null) = '["aiwpronook1"]'
+  and (select jsonb_agg(x->>'space_id') from jsonb_array_elements(r.r->'placements') x where x->>'folder_id' = 'aiwprodoubl') = '["aiwpronook1"]'
+  and (select bool_and(x->>'space_id' = 'aiwpronook1' and x->>'deleted_at' is not null) from jsonb_array_elements(r.r->'blocks') x where x->>'folder_id' = 'aiwprodoubl')), 1,
+  '…and her phone hears only of Nook''s');
+-- A copy she can't see, or one that's deleted, is no reason to leave anything: all her placements go.
+select t.person(:ed);
+insert into public.spaces (id, name, color, personal) values ('aiwproedown', 'Ed''s own', 't', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwprosolo1', 'aiwproedown', 'Solo', 1, 1);
+select t.person(:olive);
+set role authenticated;
+select t.idea('aiwprosolo1', 'aiwpronook1', 'Solo');
+select t.idea('aiwprosolo1', 'aiwproattic', 'Solo');
+update public.folders set deleted_at = now() where id = 'aiwprosolo1' and space_id = 'aiwproattic';
+insert into aiw_ids select 'solo', t.suggest('aiwprosolo1', '{"kind": "remove"}');
+select t.says(public.approve_proposal((select id from aiw_ids where k = 'solo')), 'approved', 'Olive approves deleting Solo');
+reset role;
+select t.is((select count(*) from public.placements where folder_id = 'aiwprosolo1' and deleted_at is null), 0, '…it leaves every Space of hers');
+select t.is((select count(*) from public.folders where id = 'aiwprosolo1' and space_id = 'aiwproedown' and deleted_at is null), 1, '…and Ed''s stays');
 
 -- What a phone wouldn't keep, or Budge doesn't know, is refused before anything is written. So is a change to what isn't
 -- there, or what cl can't see. A person changes things herself.
@@ -2337,6 +2494,9 @@ select t.refused(format('select public.ai_propose_edit(''aiwprotap01'', %L)', js
   ('aiwprotap01s', '{"recur": "once"}', 'a one-time time has a date (YYYY-MM-DD), and no days'),
   ('aiwprotap01s', '{"recur": "once", "date": "2026-12-30"}', 'a one-time time has a date (YYYY-MM-DD), and no days'),
   ('aiwprotap01s', '{"days": []}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('aiwprotap01s', '{"days": [1, 2, 1, 2, 1, 2, 1, 2]}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('aiwprotap01s', '{"days": [1.000]}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
+  ('aiwprotap01s', '{"start_minute": 540.000}', 'start_minute is 0 to 1439'),
   ('aiwprotap01s', '{"date": "2026-12-30"}', 'a weekly time has days (0 to 6, Sunday first), and no date'),
   ('aiwprotap01s', '{"start_minute": 1440}', 'start_minute is 0 to 1439'),
   ('aiwprotap01s', '{"start_minute": null}', 'duration_minutes is 1 to 1440, with a start_minute'),
@@ -2367,6 +2527,11 @@ select t.refused(stmt, '28000', 'not signed in', 'signed out: ' || stmt) from (v
   ($$select public.decline_proposal((select id from aiw_ids where k = 'untick'))$$)) as v (stmt);
 reset role;
 select t.unchanged((select d from aiw_digest), 'nothing refused was written');
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_log_task('X', 'aiwpronook1', '{}', null, '{"recur": "weekly", "days": [1, 2, 1, 2, 1, 2, 1, 2]}')$$, '22023',
+  'a weekly time has days (0 to 6, Sunday first), and no date', 'a new task on 8 days');
+reset role;
 -- As much as fits is fine: a 2,000-character title, a 20,000-character line, a 2,000-character reason. The person's
 -- message names the idea, cut short if its title is long.
 set role authenticated;
@@ -2419,7 +2584,7 @@ select t.is((select count(*) from public.proposals p, aiw_k k where k.k = 'tile'
 select t.is((select count(*) from public.activity a, public.folders f, aiw_k k, aiw_ids i where k.k = 'tile' and i.k = 'cl' and f.id = k.v
   and a.folder_id = k.v and a.action = 'edit_own' and a.user_id = :olive and a.actor_user = :olive and a.actor_conn = i.id
   and a.space_id = 'aiwpronook1' and a.summary = 'Claude edited what it added'
-  and a.ref = jsonb_build_object('target_table', 'folders', 'target_id', k.v, 'space_id', 'aiwpronook1', 'txid', f.txid::text, 'bytes', 13,
+  and a.ref = jsonb_build_object('target_table', 'folders', 'target_id', k.v, 'space_id', 'aiwpronook1', 'txid', f.txid::text, 'bytes', 43,
     'prints', jsonb_build_object('folders:' || k.v, public.row_print(to_jsonb(f))))), 1, '…logged, with the title''s new fingerprint');
 set role authenticated;
 select t.own((select v from aiw_k where k = 'tile'), '{"kind": "title", "title": "Tile the bathroom"}', true, '…and again');
@@ -2565,6 +2730,11 @@ select t.refused($$select public.decline_proposal((select id from aiw_ids where 
   '…either way');
 insert into aiw_ids select 'nook cl', t.suggest('aiwprogym01', '{"kind": "title", "title": "Swim"}');
 select public.set_ai_allowed('aiwproyard1', false);
+select t.ai(:olive, 'claude-test');
+select t.is((select count(*) from public.proposals where space_id = 'aiwproyard1'), 0, 'AIs off in Yard: cl reads nothing it suggested there');
+select t.is((select count(*) from public.proposals p, aiw_ids s where s.k = 'nook cl' and p.id = s.id), 1, '…and still what it suggested in Nook');
+select t.person(:olive);
+select t.is((select count(*) from public.proposals p, aiw_ids s where s.k = 'gate cl' and p.id = s.id), 1, '…while Olive reads both');
 -- An edit just then tells cl nothing of a Space it can't work in now.
 update public.folders set title = 'Secret gate' where id = 'aiwprogate1';
 select public.ai_claim('aiwprotwin1', 'aiwproattic');
@@ -2651,16 +2821,24 @@ select t.is(t.wrote('wordy-test', 'add_note'), 6, 'the note left on letting go')
 select public.ai_hand_off((select v from aiw_k where k = 'wordy'), 'yours');
 select t.is(t.wrote('wordy-test', 'hand_off'), 5, 'a handoff');
 select t.own((select v from aiw_k where k = 'wordy'), '{"kind": "title", "title": "étude"}', true, 'Wordy fixes its title', 'wordy-test');
-select t.is(t.wrote('wordy-test', 'edit_own'), 6, 'a fix to its own');
+select t.is(t.wrote('wordy-test', 'edit_own'), 36, 'a fix to its own: the whole change, as sent');
 select t.ai(:olive, 'wordy-test');
 select public.ai_propose_edit('aiwprogym01', '{"kind": "block", "block_id": "aiwprogym01a", "body": "é"}', 'why');
-select t.is(t.wrote('wordy-test', 'propose'), 5, 'a suggestion: the new words, and the reason');
+select t.is(t.wrote('wordy-test', 'propose'), 62, 'a suggestion: the whole change, and the reason');
+select public.ai_propose_edit('aiwprotap01', '{"kind": "schedule", "schedule_id": "aiwprotap01s", "fields": {"days": [6, 6, 6, 6, 6, 6, 6]}}');
+select t.is(t.wrote('wordy-test', 'propose'), 94, '…every digit of it, though it only says Saturday');
+-- A task's time counts as it was sent too, even what's then left out: here, a key of 1,000 digits that says nothing.
+select public.ai_log_task('x', 'aiwpronook1', '{}', null, jsonb_build_object('recur', 'weekly', 'days', '[1]'::jsonb, repeat('7', 1000), null));
+select t.is(t.wrote('wordy-test', 'log_task'), 1 + octet_length(jsonb_build_object('recur', 'weekly', 'days', '[1]'::jsonb, repeat('7', 1000), null)::text),
+  'a task''s time, as sent');
 reset role;
--- At most 1,000,000 in an hour. Wordy's added up to 37 so far; 999,950 more half an hour ago leaves room for 13. What it
--- wrote over an hour ago, and what it did that says no size, count for nothing.
+-- At most 1,000,000 in an hour. Half an hour ago Wordy wrote enough to leave room for 13 more. What it wrote over an
+-- hour ago, and what it did that says no size, count for nothing.
 insert into public.activity (user_id, space_id, folder_id, actor_user, actor_conn, action, summary, ref, at)
   select :olive, 'aiwpronook1', k.v, :olive, i.id, 'add_note', 'Wordy', r::jsonb, now() - ago::interval from aiw_k k, aiw_ids i,
-    (values ('{"bytes": 999950}', '59 minutes'), ('{"bytes": 900000}', '61 minutes'), ('{}', '1 minute'), (null, '1 minute')) as v (r, ago)
+    (select '{"bytes": ' || 1000000 - 13 - sum((a.ref->>'bytes')::bigint) || '}', '59 minutes' from public.activity a, aiw_ids w
+       where w.k = 'wordy' and a.actor_conn = w.id
+     union all values ('{"bytes": 900000}', '61 minutes'), ('{}', '1 minute'), (null, '1 minute')) as v (r, ago)
   where k.k = 'wordy' and i.k = 'wordy';
 set role authenticated;
 select t.ai(:olive, 'wordy-test');
@@ -2686,6 +2864,95 @@ select public.ai_add_note('aiwprogym01', repeat('é', 20000));
 reset role;
 select t.is((select count(*) from public.blocks where folder_id = 'aiwprogym01' and body in ('éééééé.', 'cl isn''t held back by it', repeat('é', 20000))), 3,
   'the last byte lands, and another AI and a person aren''t held back');
+
+-- The same edge for a suggestion: with room for exactly this one, it's stored; a byte more isn't.
+set role authenticated;
+select t.person(:olive);
+insert into aiw_ids select 'edgy', public.connect_ai('edgy-test', 'Edgy', 'local');
+reset role;
+insert into public.activity (user_id, actor_user, actor_conn, action, summary, ref) select :olive, :olive, i.id, 'ping', 'Edgy',
+  jsonb_build_object('bytes', 1000000 - octet_length('{"kind": "title", "title": "exactly"}') - 3) from aiw_ids i where i.k = 'edgy';
+set role authenticated;
+select t.ai(:olive, 'edgy-test');
+select t.refused($$select public.ai_propose_edit('aiwprogym01', '{"kind": "title", "title": "exactly"}', 'why?')$$, 'P0001',
+  'that''s a lot at once: wait a little and try again', 'a suggestion a byte too long');
+select public.ai_propose_edit('aiwprogym01', '{"kind": "title", "title": "exactly"}', 'why');
+reset role;
+select t.is((select count(*) from public.proposals p, aiw_ids i where i.k = 'edgy' and p.conn_id = i.id), 1, '…and one that just fits');
+
+-- ── Suggestions don't pile up ──────────────────────────────────────────────────────────────────────────────────────
+-- An AI that suggests what's already waiting gets that suggestion back, and nothing more is stored. At most 100 of one
+-- AI's wait at once.
+set role authenticated;
+select t.person(:olive);
+select t.idea('aiwpropile1', 'aiwpronook1', 'Pile');
+insert into aiw_ids select 'piler', public.connect_ai('piler-test', 'Piler', 'local');
+select t.ai(:olive, 'piler-test');
+insert into aiw_ids select 'pile', (public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "Heap"}', 'tidier')->>'proposal_id')::uuid;
+select t.says(public.ai_propose_edit('aiwpropile1', '{"title": " Heap ", "kind": "title"}', 'again')->>'proposal_id', (select id::text from aiw_ids where k = 'pile'),
+  'suggesting the same again gives the one that''s waiting');
+reset role;
+select t.is((select count(*) from public.proposals p, aiw_ids i where i.k = 'piler' and p.conn_id = i.id and p.reason = 'tidier')
+  + (select count(*) from public.inbox n, aiw_ids i where i.k = 'piler' and n.from_conn = i.id)
+  + (select count(*) from public.activity a, aiw_ids i where i.k = 'piler' and a.actor_conn = i.id), 3, '…with one of it stored, sent and logged');
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_ids select 'pile cl', (public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "Heap"}')->>'proposal_id')::uuid;
+select t.is((select count(*) from aiw_ids a, aiw_ids b where a.k = 'pile' and b.k = 'pile cl' and a.id <> b.id), 1,
+  'another AI''s is its own');
+select t.ai(:olive, 'piler-test');
+insert into aiw_ids select 'pile line', (public.ai_propose_edit('aiwpropile1', '{"kind": "remove", "block_id": "aiwpropile1a"}')->>'proposal_id')::uuid;
+insert into aiw_ids select 'pile line b', (public.ai_propose_edit('aiwpropile1', '{"kind": "remove", "block_id": "aiwpropile1b"}')->>'proposal_id')::uuid;
+insert into aiw_ids select 'pile title 2', (public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "Stack"}')->>'proposal_id')::uuid;
+reset role;
+select t.is((select count(distinct id) from aiw_ids where k in ('pile', 'pile line', 'pile line b', 'pile title 2')), 4,
+  '…and so is one for another line, or with other words');
+-- 95 more make 99; then a 100th.
+insert into public.proposals (user_id, conn_id, space_id, folder_id, target_table, target_id, change, base)
+  select :olive, i.id, 'aiwpronook1', 'aiwpropile1', 'folders', 'aiwpropile1', jsonb_build_object('kind', 'title', 'title', n::text),
+    '{"space_id": "aiwpronook1", "title": "Pile"}' from generate_series(1, 95) n, aiw_ids i where i.k = 'piler';
+set role authenticated;
+select t.ai(:olive, 'piler-test');
+insert into aiw_ids select 'pile 100', (public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "the 100th"}')->>'proposal_id')::uuid;
+select t.refused($$select public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "the 101st"}')$$, 'P0001',
+  '100 of your suggestions are waiting already: wait until some are decided', 'a 101st');
+select t.says(public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "the 100th"}')->>'proposal_id', (select id::text from aiw_ids where k = 'pile 100'),
+  '…though the 100th again is just the 100th');
+select t.ai(:olive, 'claude-test');
+select public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "cl isn''t held back"}');
+select t.person(:olive);
+select public.decline_proposal((select id from aiw_ids where k = 'pile'));
+select t.ai(:olive, 'piler-test');
+select public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "Heap"}');
+reset role;
+select t.is((select count(*) from public.proposals p, aiw_ids i where i.k = 'piler' and p.conn_id = i.id and p.status = 'pending'), 100,
+  'Olive declines one: there''s room for one more, the same again even');
+
+-- ── An AI can't flood the log by claiming ──────────────────────────────────────────────────────────────────────────
+-- Grabby has 999 rows in the log from the last hour, and one from before. It claims once more, then is refused; it can
+-- always let go. A person has no such limit.
+set role authenticated;
+select t.person(:olive);
+insert into aiw_ids select 'grabby', public.connect_ai('grabby-test', 'Grabby', 'local');
+reset role;
+insert into public.activity (user_id, space_id, folder_id, actor_user, actor_conn, action, summary, at)
+  select :olive, 'aiwpronook1', 'aiwpropile1', :olive, i.id, 'claim', 'Grabby', now() - case when n = 0 then interval '61 minutes' else interval '59 minutes' end
+  from generate_series(0, 999) n, aiw_ids i where i.k = 'grabby';
+insert into public.activity (user_id, space_id, folder_id, actor_user, action, summary)
+  select :olive, 'aiwpronook1', 'aiwpropile1', :olive, 'claim', 'Olive' from generate_series(1, 1000);
+set role authenticated;
+select t.ai(:olive, 'grabby-test');
+select public.ai_claim('aiwpropile1');
+select t.refused(stmt, 'P0001', 'that''s a lot at once: wait a little and try again', 'the 1,001st: ' || stmt) from (values
+  ($$select public.ai_claim('aiwprobin02')$$), ($$select public.ai_claim('aiwpropile1')$$)) as v (stmt);
+select public.ai_release('aiwpropile1');
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwpropile1');
+select t.person(:olive);
+select public.ai_claim('aiwpropile1');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwpropile1' and state = 'claimed' and holder_user = :olive and holder_conn is null), 1,
+  'Grabby lets go, and another AI and Olive claim it as ever');
 
 -- ── A Space goes, with suggestions waiting in it ───────────────────────────────────────────────────────────────────
 -- Olive shares Pond with Ed: one of its times is his, cl suggests deleting it, and Ed's AI a title. Deleting the Space
@@ -2894,9 +3161,9 @@ delete from auth.users where id = :ben;
 
 -- ── Leave nothing behind ───────────────────────────────────────────────────────────────────────────────────────────
 -- Deleting the accounts deletes everything of theirs, connections and log included.
--- Olive's own: old disconnected, "by old", cl's ping to gp, her 2,000-character ping, tok disconnected, tok's ping, Brief
--- disconnected, gp disconnected, cl disconnected.
-select t.is((select count(*) from public.activity where user_id = :olive and space_id is null), 9, 'Olive''s own log has rows');
+-- Olive's own: old disconnected, "by old", cl's ping to gp, her 2,000-character ping, tok disconnected, tok's ping, her
+-- three about E, one about Gone and one about the bin, Brief disconnected, Edgy's row, gp disconnected, cl disconnected.
+select t.is((select count(*) from public.activity where user_id = :olive and space_id is null), 15, 'Olive''s own log has rows');
 select t.is(((select count(*) from public.work where space_id like 'aiw%') > 0 and (select count(*) from public.inbox) > 0)::int, 1,
   'there''s work and inbox to delete');
 -- Ed's goes first: his AI's note is in Shared, Olive's. It stays, naming no AI, and that isn't an edit: its stamp is as
