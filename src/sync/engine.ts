@@ -356,7 +356,13 @@ export function createSync(
     if (byRows) for (const d of r.departed) touched.add(d.folder);
     // (A Space's personal flag can change with the same server id: rehome compares the flags before and after.)
     const folders = allFolders(view, was, r.state).filter((f) => !touched.has(f));
-    const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was));
+    // rehome works from the phone as it was before this pull, so it can send again your placement in a Space this pull
+    // takes the idea out of (taken out on another phone of yours: its placement's tombstone goes up before the idea's
+    // rows, so a pull between them has only the tombstone). That placement is never sent: it would put the idea back.
+    const unlinked = new Set(r.changes.filter((c) => c.table === 'folder_spaces' && !c.row).map((c) => c.key));
+    const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was)).filter(
+      (p) => !(p.table === 'placements' && p.kind === 'whole' && unlinked.has(`${p.id}\u0000${p.spaceId}`)),
+    );
     pushes.push(...revived(view, r.revive, after, homesNow, personalOf(r.state)));
     if (byRows) pushes.push(...wholeSync.leftBehind(r, view, after));
     const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(homesNow, pushes)) };

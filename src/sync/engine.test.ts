@@ -2622,9 +2622,11 @@ test('whole: … and when a Space it’s in becomes shared (shared in place), yo
   everyLiveOnce(srv);
 });
 
-test('whole: sharing your own Space in place doesn’t take ideas out of it on your other phones', async () => {
+test('whole: sharing in place a Space an idea stays in after its home moved — the server sending that Space again does no harm', async () => {
   // FakeServer doesn't re-send a Space shared in place; the real server sends its live rows and your live placements
-  // in it once to each of your phones (shared_txid). `resend` stands in for that by stamping them again.
+  // in it once to each of your phones (shared_txid). `resend` stands in for that by stamping them again. This shows the
+  // re-send leaves your phones' links as they were. (With it, this would pass even without the placement sent again with
+  // the move: it carries the live placement and not the row's tombstone. The move itself is the tests above.)
   for (const resend of [false, true]) {
     const srv = new FakeServer();
     const r = srv.remote('u-olive');
@@ -2650,4 +2652,50 @@ test('whole: sharing your own Space in place doesn’t take ideas out of it on y
     assert.deepEqual(b.store.pendingPushes(10), [], tag);
     everyLiveOnce(srv);
   }
+});
+
+test('whole: an idea taken out of my own Space on my other phone stays out when a Space shared there moves its home in the same pull', async () => {
+  const srv = new FakeServer();
+  const a = phone(srv, 'u-olive');
+  const ed = phone(srv, 'u-ed');
+  const work = a.store.createSpace('Work', '#222222')!;
+  const p2 = a.store.createSpace('P2', '#333333')!;
+  const x = a.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'x' }], spaceIds: [work.id, p2.id] }, 'Made')!;
+  await a.sync.enableWhole();
+  await a.sync.now();
+  const rb = srv.remote('u-olive');
+  const b = phone(srv, 'u-olive', rb);
+  await b.sync.enableWhole();
+  await b.sync.now();
+  assert.deepEqual(live(srv, x.id), [serverOf(a.store, work.id)], 'X lives in Work');
+  const bP2 = spaceNamed(b.store, 'P2').id;
+  // B takes X out of Work, then shares P2 in place. A syncs just after B's placement tombstone lands, before X's rows:
+  // its pull has P2 shared and Work's link gone, and from the phone as it was, X's home moves from Work to P2.
+  b.store.setFolderSpaces(x.id, [bP2]);
+  let mid = false;
+  const unplace = rb.unplace.bind(rb);
+  rb.unplace = async (spaces, ids) => {
+    await unplace(spaces, ids);
+    if (mid) return;
+    mid = true;
+    await a.sync.now();
+  };
+  await ed.sync.join(await b.sync.share(bP2), 'Ed');
+  assert.ok(mid, 'A synced between B’s writes');
+  for (let i = 0; i < 3; i++) {
+    await a.sync.now();
+    await b.sync.now();
+  }
+  const c = phone(srv, 'u-olive');
+  await c.sync.enableWhole();
+  await c.sync.now();
+  assert.deepEqual(spaceNames(a.store, x.id), ['P2'], 'A');
+  assert.deepEqual(spaceNames(b.store, x.id), ['P2'], 'B');
+  assert.deepEqual(spaceNames(c.store, x.id), ['P2'], 'a fresh phone');
+  assert.deepEqual(livePlacements(srv, x.id), [serverOf(a.store, p2.id)], 'no placement in Work');
+  assert.deepEqual(live(srv, x.id), [serverOf(a.store, p2.id)]);
+  assert.deepEqual(titles(ed.store), ['X']);
+  assert.deepEqual(a.store.pendingPushes(10), []);
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
 });
