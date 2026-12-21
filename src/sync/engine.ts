@@ -18,7 +18,7 @@
 import type { Row, Table } from '../data/rows';
 import type { Pending, Store } from '../data/store';
 import {
-  homeSpace, homesAfter, isRestamp, outgoing, rehome, serverRow,
+  homeSpace, homesAfter, isRestamp, ORDER, outgoing, rehome, serverRow,
   type Homes, type Push, type PushTable, type SharedMap, type SyncTable, type View,
 } from '../logic/sync/outgoing';
 import { incoming, waitingFrom, type Member, type Pulled, type SyncState } from '../logic/sync/incoming';
@@ -111,16 +111,6 @@ export interface Remote {
   join(code: string, name: string): Promise<string>;
   leave(spaceId: string): Promise<void>;
 }
-
-/**
- * The order of a batch's writes. Parents before children: a line needs its folder there first; an occurrence, its
- * schedule. An idea's placements taken away go before its row (`unplace`; all of one idea's in one write), new ones
- * after it. A batch is one transaction, so no pull lands between its writes; the order still holds within it, and for
- * an action whose writes are split across two batches (a queue longer than one), another phone of yours that pulls
- * between them never sees an idea deleted from its home while it still seems to be in another of your Spaces (it would
- * keep it, and send it back).
- */
-const ORDER: (PushTable | 'unplace')[] = ['spaces', 'unplace', 'folders', 'placements', 'schedules', 'blocks', 'occurrences'];
 
 /**
  * Folds one row's queued writes into the one that has the same effect: a whole row with later patches merged in, the

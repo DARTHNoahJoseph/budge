@@ -2484,6 +2484,55 @@ test('whole: my other phone syncing halfway through my delete of an idea in two 
   assert.deepEqual(livePlacements(srv, w.both.id), []);
 });
 
+test('whole: my other phone syncing between two batches of my delete of an idea in two of my Spaces doesn’t bring it back', async () => {
+  const srv = new FakeServer();
+  const r = srv.remote('u-a');
+  // B syncs right after A's first batch of 200 lands, before the next one.
+  let between: (() => Promise<unknown>) | null = null;
+  const send = r.pushBatch.bind(r);
+  r.pushBatch = async (ops) => {
+    const out = await send(ops);
+    const go = between;
+    between = null;
+    if (go) await go();
+    return out;
+  };
+  const w = wholeSetup(srv, {}, r);
+  await w.a.sync.enableWhole();
+  await w.a.sync.now();
+  const b = phone(srv, 'u-a');
+  await b.sync.enableWhole();
+  assert.equal(b.store.getState().folderSpaces[w.both.id].length, 2);
+  // 198 writes already queued, then the delete: the first batch ends inside it.
+  for (let i = 0; i < 198; i++) w.a.store.updateFolder(w.homeOnly.id, { title: `Home only ${i}` });
+  assert.ok(w.a.store.deleteFolder(w.both.id));
+  const q = w.a.store.pendingPushes(1000);
+  const at = (table: string, kind: string) => q.flatMap((p, i) => (p.table === table && p.kind === kind && p.id === w.both.id ? [i] : []));
+  const [row] = at('folders', 'tombstone');
+  const links = at('placements', 'tombstone');
+  assert.equal(links.length, 2);
+  assert.ok(links.some((i) => i < 200 !== row < 200), 'the batch boundary falls between its row’s tombstone and a placement’s');
+  between = () => b.sync.now();
+  await w.a.sync.now();
+  assert.equal(between, null, 'B synced in between');
+  for (let i = 0; i < 3; i++) {
+    await b.sync.now();
+    await w.a.sync.now();
+  }
+  const c = phone(srv, 'u-a');
+  await c.sync.enableWhole();
+  await c.sync.now();
+  assert.equal(b.store.getState().folders[w.both.id], undefined, 'gone from B');
+  assert.equal(w.a.store.getState().folders[w.both.id], undefined, 'and stays gone from A');
+  assert.equal(c.store.getState().folders[w.both.id], undefined, 'and from a fresh phone');
+  assert.deepEqual(live(srv, w.both.id), [], 'and from the server');
+  assert.deepEqual(livePlacements(srv, w.both.id), []);
+  assert.equal(w.a.store.getState().folders[w.homeOnly.id].title, 'Home only 197');
+  assert.deepEqual(liveRows(srv, 'folders', w.homeOnly.id).map((x) => x.title), ['Home only 197']);
+  assert.deepEqual(w.a.store.pendingPushes(10), []);
+  assert.deepEqual(b.store.pendingPushes(10), []);
+});
+
 test('whole: two phones turned off and on again, in either order — one server copy of each Space, and no Space twice on either phone', async () => {
   for (const first of ['A', 'B'] as const) {
     const srv = new FakeServer();

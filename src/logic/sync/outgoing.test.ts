@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changedFields, homeSpace, outgoing, placementsFor, rehome, serverRow, UNSORTED, type View } from './outgoing';
+import { changedFields, homeSpace, inOrder, outgoing, placementsFor, rehome, serverRow, UNSORTED, type Push, type View } from './outgoing';
 import type { Row, Table } from '../../data/rows';
 
 /** A tiny phone: rows by table, and folder → Spaces. */
@@ -312,5 +312,28 @@ test('the placement sent again with a move is a re-stamp; one for a new link isn
   const re = rehome(view(rows, { f1: ['p', 'q'] }), ['f1'], m, m, new Map([['f1', 'p']]), new Set(['p', UNSORTED]), new Set(['p', 'q', UNSORTED]));
   assert.deepEqual(re.filter((p) => p.table === 'placements'), [
     { kind: 'whole', table: 'placements', id: 'f1', spaceId: 'p', row: { folder_id: 'f1', restamp: 1 } },
+  ]);
+});
+
+// A queue longer than one batch can split one action's writes across two, so they're queued in the order the server
+// takes them: a phone that pulls between two batches never sees an idea's row deleted while its placements still say
+// it's in another Space.
+test('an action’s writes are queued in the server’s order: placements taken away, then rows (parents first), then new placements; otherwise as they came', () => {
+  const p = (kind: 'whole' | 'tombstone', table: Push['table'], id: string, spaceId = 'w'): Push =>
+    kind === 'tombstone' ? { kind, table, id, spaceId, row: null } : { kind, table, id, spaceId, row: { id } };
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
+  // Deleting an idea in two Spaces: its row's tombstone comes out of outgoing() before its placements'.
+  const out = outgoing([{ table: 'folders', key: 'f1' }, { table: 'blocks', key: 'b1' }, fs('f1', 'w'), fs('f1', 'h')],
+    view(rows, { f1: ['w', 'h'] }), view({}, {}), new Map([['w', 'a1'], ['h', 'a2'], [UNSORTED, 'u1']]), new Map([['f1', 'w']]), new Set(['w', 'h', UNSORTED]));
+  assert.deepEqual(kinds(inOrder(out)), [
+    'tombstone placements:f1@w', 'tombstone placements:f1@h', 'tombstone folders:f1@w', 'tombstone blocks:b1@w',
+  ]);
+  assert.deepEqual(kinds(inOrder([
+    p('whole', 'occurrences', 'o1'), p('whole', 'blocks', 'b2'), p('whole', 'placements', 'f2'), p('whole', 'blocks', 'b1'),
+    p('tombstone', 'folders', 'f1'), p('whole', 'schedules', 's1'), p('whole', 'folders', 'f2'), p('tombstone', 'placements', 'f1'),
+    p('whole', 'spaces', 'w'),
+  ])), [
+    'whole spaces:w@w', 'tombstone placements:f1@w', 'tombstone folders:f1@w', 'whole folders:f2@w', 'whole placements:f2@w',
+    'whole schedules:s1@w', 'whole blocks:b2@w', 'whole blocks:b1@w', 'whole occurrences:o1@w',
   ]);
 });

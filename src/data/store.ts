@@ -24,7 +24,7 @@ import { between } from '../logic/board/order';
 import { colorForGravity, gravityForColor } from '../logic/folder/urgency';
 import { applyRecovery } from '../logic/services/brief';
 import type { ScheduleBlock } from '../logic/types';
-import type { Push, View as SyncView } from '../logic/sync/outgoing';
+import { inOrder, type Push, type View as SyncView } from '../logic/sync/outgoing';
 import type { Sql, SqlValue } from './sql';
 import type { Plan } from '../logic/budge1/plan';
 import { TUCKED_KEY, withTucked } from '../logic/board/tucked';
@@ -581,8 +581,14 @@ export function createStore(
     return out;
   }
 
-  function enqueue(p: Push): void {
-    db.run('insert into outbox (kind, tbl, id, space, row) values (?, ?, ?, ?, ?)', [p.kind, p.table, p.id, p.spaceId, p.row ? JSON.stringify(p.row) : null]);
+  /**
+   * Queues one write's pushes for the server, in the order it takes them (`inOrder`): a batch can end anywhere in the
+   * queue, and another phone that pulls between two batches must never see half of an action in the wrong order.
+   */
+  function enqueue(pushes: readonly Push[]): void {
+    for (const p of inOrder(pushes)) {
+      db.run('insert into outbox (kind, tbl, id, space, row) values (?, ?, ?, ?, ?)', [p.kind, p.table, p.id, p.spaceId, p.row ? JSON.stringify(p.row) : null]);
+    }
   }
 
   /**
@@ -623,7 +629,7 @@ export function createStore(
         for (const s of snaps) writeRow(s.table, s.key, tables[s.table].get(s.key) ?? null);
         if (queue && opts.outgoing) {
           const out = opts.outgoing(snaps, syncView(prevTables), syncView(tables), state.kv);
-          for (const p of out.pushes) enqueue(p);
+          enqueue(out.pushes);
           syncKv = out.kv;
           for (const [k, v] of Object.entries(syncKv ?? {})) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
         }
@@ -1238,7 +1244,7 @@ export function createStore(
           if (e.snaps.length) db.run('update undo set op = ? where seq = ?', [entryOp(e), e.seq]);
           else db.run('delete from undo where seq = ?', [e.seq]);
         }
-        for (const p of pushes) enqueue(p);
+        enqueue(pushes);
       }, Object.keys(newKv).length ? (st) => ({ ...st, kv: { ...st.kv, ...newKv } }) : undefined, false);
       if (ok === null) return false;
       for (const e of rebased) {
@@ -1261,7 +1267,7 @@ export function createStore(
       if (readOnly) return refuse();
       try {
         db.transaction(() => {
-          for (const p of pushes) enqueue(p);
+          enqueue(pushes);
           for (const [k, v] of Object.entries(kv ?? {})) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
         });
       } catch (e) {

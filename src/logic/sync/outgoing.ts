@@ -279,6 +279,28 @@ export function placementsFor(view: View & { foldersIn(id: string): readonly str
   return out;
 }
 
+/**
+ * The order the server takes writes in. Parents before children: a line needs its folder there first; an occurrence,
+ * its schedule. An idea's placements taken away go before its row (`unplace`; all of one idea's in one write), new ones
+ * after it.
+ *
+ * Each batch is sent in this order (engine.ts `push`), and each write's pushes are queued in it (`inOrder`). A batch is
+ * one transaction, so no pull lands inside one; but a queue longer than one batch can split an action's writes across
+ * two, and queued in this order, another phone of yours that pulls between them never sees an idea deleted from its
+ * home while it still seems to be in another of your Spaces (it would keep it, and send it back).
+ */
+export const ORDER: readonly (PushTable | 'unplace')[] = ['spaces', 'unplace', 'folders', 'placements', 'schedules', 'blocks', 'occurrences'];
+
+/**
+ * One write's pushes in `ORDER`, otherwise as they came (a stable sort, whatever the JavaScript engine's own sort does).
+ * Safe for the queue's merge (engine.ts `fold`, where the later of two writes to one row wins): only a placement's rank
+ * depends on its kind, and no one write queues both a new placement and a tombstone for the same link.
+ */
+export function inOrder(pushes: readonly Push[]): Push[] {
+  const rank = (p: Push) => ORDER.indexOf(p.table === 'placements' && p.kind === 'tombstone' ? 'unplace' : p.table);
+  return pushes.map((p, i) => ({ p, i, r: rank(p) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.p);
+}
+
 /** Where folders live after these writes: a folder sent whole lives there; one removed from its home lives nowhere. */
 export function homesAfter(homes: Homes, pushes: readonly Push[]): Map<string, string> {
   const out = new Map(homes);
