@@ -1,5 +1,6 @@
--- The AI work layer, part 1: the safety line (plan docs/superpowers/plans/2026-12-21-ai-work-layer.md; spec
--- docs/superpowers/specs/2026-12-19-budge-ai-station-design.md). Never edit a shipped migration — add the next one.
+-- The AI work layer (plan docs/superpowers/plans/2026-12-21-ai-work-layer.md; spec
+-- docs/superpowers/specs/2026-12-19-budge-ai-station-design.md): the safety line, then holding tasks. Never edit a
+-- shipped migration — add the next one.
 --
 -- The safety line. A person can connect AI apps (Claude, ChatGPT, a model on their own computer) to their Budge. Each
 -- app signs in through Supabase's OAuth server and gets a token with the same rights as the person's own session, plus
@@ -18,6 +19,11 @@
 --
 -- The rules on the synced tables below are restrictive: Postgres requires each on top of the table's existing rules, so
 -- they can only take rights away, and for a person's session they always hold.
+--
+-- Holding tasks. An AI claims a task before working on it, so others see who's on it; a claim runs out after 30
+-- minutes unless renewed, and the task drops back to open. A task is handed on to another of the person's AIs or to the
+-- person, with a message to the receiver's inbox; anyone can ping the person or one of their AIs. Every step is in the
+-- log. A person's own session uses the same functions and acts as themself; a person's hold never runs out.
 
 -- ── Who's asking ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -35,7 +41,7 @@ $$;
 create table public.connections (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  client_id text not null check (length(client_id) <= 200),
+  client_id text not null check (length(client_id) between 1 and 200),
   name text not null check (length(name) between 1 and 60),
   kind text not null default 'other' check (kind in ('claude', 'chatgpt', 'local', 'other')),
   created_at timestamptz not null default now(),
@@ -47,13 +53,24 @@ create unique index connections_live on public.connections (user_id, client_id) 
 create index connections_user on public.connections (user_id);
 
 -- The live connection of the AI asking, or null: for a person's session, for an app the person disconnected, and for
--- one never connected. security definer so it reads connections past their row-level security, which itself asks
--- this. Never raises: the rules below call it.
+-- one never connected. Also null for a token issued before the app was last disconnected. The same app connecting
+-- again is a new connection under the same client_id, so without this a token the person meant to cut off would work
+-- again the moment the app came back. A token says when it was issued (iat, in seconds since 1970); one that doesn't,
+-- or says it in a way that can't be read, counts as old. It's compared with when the old connection was cut off, never
+-- with when the new one was made, so a token issued after the disconnect (the app's new sign-in) always works.
+-- security definer so it reads connections past their row-level security, which itself asks this. Never raises: the
+-- rules below call it.
 create function public.ai_conn() returns uuid
 language sql stable security definer set search_path = '' as $$
-  select c.id from public.connections c
-  where public.is_ai() and c.user_id = (select auth.uid()) and c.client_id = (auth.jwt() ->> 'client_id')
+  with token as (
+    select auth.jwt() ->> 'client_id' as client,
+      case when jsonb_typeof(auth.jwt() -> 'iat') = 'number' and (auth.jwt() ->> 'iat') ~ '^[0-9]{1,11}(\.[0-9]+)?$'
+        then to_timestamp((auth.jwt() ->> 'iat')::double precision) end as issued)
+  select c.id from public.connections c, token
+  where token.client is not null and c.user_id = (select auth.uid()) and c.client_id = token.client
     and c.revoked_at is null
+    and not exists (select 1 from public.connections r where r.user_id = c.user_id and r.client_id = c.client_id
+      and r.revoked_at is not null and (token.issued is null or r.revoked_at > token.issued))
 $$;
 
 -- ── "AIs can work here" ─────────────────────────────────────────────────────────────────────────────────────────
@@ -84,6 +101,8 @@ end $$;
 -- disconnected), and notes that it was seen. A person's session gets null. Internal.
 -- Noting it takes the connection's row lock until the AI's call ends, so a disconnect waits for a call already under
 -- way; and the update checks the row again once it has the lock, so a call that started after a disconnect is refused.
+-- Every function an AI works through calls this first, so each takes its locks in the same order: its connection,
+-- then the tasks it touches.
 create function public.me_conn() returns uuid
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -121,14 +140,24 @@ create index activity_conn on public.activity (actor_conn);
 -- from a foreign key gets through, as it must: deleting a Space or an account takes its log with it ("Delete
 -- everything", turning whole-Budge sync off, stopping sharing), and deleting a connection leaves its rows naming none.
 -- Postgres runs a cascade from inside the foreign key's own trigger, so this trigger is then nested in it
--- (pg_trigger_depth() 2 or more), where a direct update or delete reaches it at depth 1. Even nested, an update may only
--- clear actor_conn: that's all a cascade does here.
+-- (pg_trigger_depth() 2 or more), where a direct update or delete reaches it at depth 1. Being nested isn't enough on
+-- its own, since any trigger nests: a delete gets through only once the row's Space or its person is gone, and an
+-- update only once the connection it names is gone, and then it may only clear that (all a cascade does here).
+-- security definer so it sees every Space, person and connection, whoever's statement it's nested in.
 create function public.guard_activity() returns trigger
-language plpgsql set search_path = '' as $$
+language plpgsql security definer set search_path = '' as $$
 begin
   if tg_op <> 'TRUNCATE' and pg_trigger_depth() > 1 then
-    if tg_op = 'DELETE' then return old; end if;
-    if new.actor_conn is null and to_jsonb(new) - 'actor_conn' = to_jsonb(old) - 'actor_conn' then return new; end if;
+    if tg_op = 'DELETE' then
+      if (old.space_id is not null and not exists (select 1 from public.spaces s where s.id = old.space_id))
+         or not exists (select 1 from auth.users u where u.id = old.user_id) then
+        return old;
+      end if;
+    elsif old.actor_conn is not null and new.actor_conn is null
+       and to_jsonb(new) - 'actor_conn' = to_jsonb(old) - 'actor_conn'
+       and not exists (select 1 from public.connections c where c.id = old.actor_conn) then
+      return new;
+    end if;
   end if;
   raise exception 'the activity log can''t be changed' using errcode = '42501';
 end $$;
@@ -169,8 +198,12 @@ begin
 end $$;
 
 -- Cuts an AI off: its connection is marked revoked, so from now on it reads nothing and does nothing, even with a token
--- that hasn't run out yet, and the person's log says so. The row stays, so the log still names it. Disconnecting one
--- that already is changes nothing. Its row is locked first, so nothing it does can slip in between.
+-- that hasn't run out yet, and the person's log says so. Every task it held is left with nobody on it, so nothing waits
+-- on an AI that's gone. The row stays, so the log still names it. Disconnecting one that already is changes nothing.
+-- Its row is locked first, so nothing it does can slip in between: the lock is the one each of its calls takes
+-- (me_conn), so a call under way finishes first and one that starts meanwhile waits, then is refused. It's not the
+-- strongest lock, which would also hold up every write that merely points at the connection (a log line naming it, a
+-- ping to it) until the disconnect commits.
 create function public.disconnect_ai(id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
 #variable_conflict use_column
@@ -179,10 +212,12 @@ declare
 begin
   perform public.not_ai();
   if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
-  select * into conn from public.connections c where c.id = disconnect_ai.id and c.user_id = auth.uid() for update;
+  select * into conn from public.connections c where c.id = disconnect_ai.id and c.user_id = auth.uid()
+    for no key update;
   if not found then raise exception 'no such connection' using errcode = '42501'; end if;
   if conn.revoked_at is not null then return; end if;
   update public.connections c set revoked_at = now() where c.id = conn.id;
+  perform public.drop_holds(conn.id);
   insert into public.activity (user_id, actor_user, action, summary, ref)
     values (conn.user_id, auth.uid(), 'disconnected', conn.name || ' was disconnected', jsonb_build_object('connection', conn.id));
 end $$;
@@ -210,20 +245,374 @@ begin
       case when allowed then 'AIs can work here' else 'AIs can no longer work here' end, jsonb_build_object('allowed', allowed));
 end $$;
 
+-- ── Holding tasks ───────────────────────────────────────────────────────────────────────────────────────────────
+
+-- An idea's row is found by its id alone wherever it lives (its Space can change when it moves), so it needs an index.
+create index folders_by_id on public.folders (id);
+
+-- Who holds a task, and since when. One row per idea the AI layer has touched (a claim, a handoff, a logged task
+-- makes one), in the Space its live row is in. Holder is an actor: holder_user with holder_conn is that person's AI,
+-- holder_user alone is the person, neither is nobody. A claim runs out at claim_expires_at; a person's never does,
+-- and a handoff waits on its receiver with no end until they claim it. expired_at says the last claim ran out (until
+-- it's claimed again). since is when it took its current state and holder. Read by whoever may read its Space; only
+-- the functions below write it.
+create table public.work (
+  space_id text not null references public.spaces (id) on delete cascade,
+  folder_id text not null,
+  state text not null check (state in ('open', 'claimed', 'waiting', 'done')),
+  holder_user uuid,
+  holder_conn uuid references public.connections (id) on delete set null,
+  claim_expires_at timestamptz,
+  expired_at timestamptz,
+  since timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (space_id, folder_id)
+);
+create index work_due on public.work (claim_expires_at) where state = 'claimed';
+create index work_folder on public.work (folder_id);
+create index work_conn on public.work (holder_conn);
+
+-- Pings and handoffs, to the person (to_conn null) or to one of their AIs. Every item belongs to one person's inbox
+-- system (user_id): the person reads all of it, each of their AIs only what's addressed to it, and nobody else any of
+-- it. A message about an idea names it, and its Space. Only the functions below write here, and nothing deletes an
+-- item but its account (or its Space) going.
+create table public.inbox (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  to_conn uuid references public.connections (id) on delete cascade,
+  from_user uuid,
+  from_conn uuid references public.connections (id) on delete set null,
+  space_id text references public.spaces (id) on delete cascade,
+  folder_id text,
+  message text not null check (length(message) between 1 and 2000),
+  created_at timestamptz not null default now(),
+  read_at timestamptz,
+  done_at timestamptz
+);
+create index inbox_user on public.inbox (user_id, created_at);
+create index inbox_to on public.inbox (to_conn);
+create index inbox_from on public.inbox (from_conn);
+create index inbox_space on public.inbox (space_id);
+
+-- How the log names an actor: an AI by the name its person gave it; a person by the name they go by in that Space,
+-- else "Someone". Internal.
+create function public.actor_name(u uuid, c uuid, sid text) returns text
+language sql stable security definer set search_path = '' as $$
+  select coalesce(
+    case when c is not null then (select x.name from public.connections x where x.id = c)
+      else (select nullif(btrim(m.display_name), '') from public.members m where m.space_id = sid and m.user_id = u) end,
+    'Someone')
+$$;
+
+-- Writes one row of the log: whose log it is, its Space (null: the person's own) and idea, and who did it (an AI is
+-- its person and its connection; both null is nobody, as when a claim runs out). The summary starts with the actor's
+-- name, and is cut short if it's longer than the log keeps. A row whose person's account is gone goes in the Space
+-- owner's log instead, so tidying up after them never fails. Internal.
+create function public.log(whose uuid, sid text, fid text, by_user uuid, by_conn uuid, action text, what text,
+  ref jsonb default null) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.activity (user_id, space_id, folder_id, actor_user, actor_conn, action, summary, ref)
+  values (
+    coalesce((select u.id from auth.users u where u.id = log.whose), (select s.owner_id from public.spaces s where s.id = log.sid)),
+    log.sid, log.fid, log.by_user, log.by_conn, log.action,
+    left(case when log.by_user is null and log.by_conn is null then log.what
+      else public.actor_name(log.by_user, log.by_conn, log.sid) || ' ' || log.what end, 500),
+    log.ref);
+end $$;
+
+-- The live row of idea folder_id that the caller may see: an AI only in a Space it may work in. If it's live in more
+-- than one (a move half pulled), the latest. Internal: every function that works on a task asks this first.
+create function public.task_row(folder_id text) returns public.folders
+language plpgsql stable security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  f public.folders;
+begin
+  select * into f from public.folders r
+    where r.id = task_row.folder_id and r.deleted_at is null and public.ai_can_see(r.space_id)
+    order by r.updated_at desc, r.space_id limit 1;
+  if not found then raise exception 'no such idea' using errcode = 'P0002'; end if;
+  return f;
+end $$;
+
+-- The work row of idea f, locked for this call: the one it has, else a new one (open, nobody on it). When an idea
+-- moves to another Space, its work row moves with it, from a Space where its row is now a tombstone and that the
+-- caller may see. Only then: anyone can give an idea of their own any id, and an idea elsewhere that merely shares
+-- this one's id mustn't take its work row. Internal.
+create function public.task_work(f public.folders) returns public.work
+language plpgsql security definer set search_path = '' as $$
+declare
+  w public.work;
+begin
+  select * into w from public.work x where x.space_id = f.space_id and x.folder_id = f.id for update;
+  if found then return w; end if;
+  select * into w from public.work x
+    where x.folder_id = f.id and x.space_id <> f.space_id and public.ai_can_see(x.space_id)
+      and exists (select 1 from public.folders d where d.space_id = x.space_id and d.id = x.folder_id and d.deleted_at is not null)
+    order by x.updated_at desc, x.space_id limit 1 for update;
+  if found then
+    begin
+      update public.work x set space_id = f.space_id, updated_at = now()
+        where x.space_id = w.space_id and x.folder_id = w.folder_id returning * into w;
+      return w;
+    exception when unique_violation then
+      null; -- another call made its row here meanwhile: that one is it
+    end;
+  end if;
+  insert into public.work (space_id, folder_id, state) values (f.space_id, f.id, 'open') on conflict do nothing;
+  select * into w from public.work x where x.space_id = f.space_id and x.folder_id = f.id for update;
+  return w;
+end $$;
+
+-- Frees what disconnected AIs held: each such task is open with nobody on it, logged in its Space. Only connection
+-- conn_id's, or every disconnected AI's when null. disconnect_ai frees the AI it cuts off; every AI call frees the
+-- rest, because a handoff to an AI that commits just after that AI's disconnect would otherwise wait on it for good.
+-- Tasks are locked in key order, as expire_claims locks them, so two calls never wait on each other in a circle.
+-- Internal.
+create function public.drop_holds(conn_id uuid default null) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  w public.work;
+begin
+  for w in select * from public.work x
+      where x.state in ('claimed', 'waiting') and x.holder_conn is not null
+        and (drop_holds.conn_id is null or x.holder_conn = drop_holds.conn_id)
+        and exists (select 1 from public.connections r where r.id = x.holder_conn and r.revoked_at is not null)
+      order by x.space_id, x.folder_id for update loop
+    update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
+      since = now(), updated_at = now()
+      where x.space_id = w.space_id and x.folder_id = w.folder_id;
+    perform public.log(w.holder_user, w.space_id, w.folder_id, null, null, 'dropped',
+      public.actor_name(null, w.holder_conn, w.space_id) || ' was disconnected, so nobody is on this',
+      jsonb_build_object('connection', w.holder_conn));
+  end loop;
+end $$;
+
+-- Claims that ran out drop back to open, with nobody on them, each logged in its Space ("Claude's claim ran out").
+-- Nothing runs on a timer: every function an AI works through calls this first, so a claim is gone by the time anyone
+-- looks. Also frees what disconnected AIs still held (drop_holds). Tasks are locked in key order, so calls running at
+-- once queue rather than deadlock. Internal.
+create function public.expire_claims() returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  w public.work;
+begin
+  for w in select * from public.work x where x.state = 'claimed' and x.claim_expires_at <= now()
+      order by x.space_id, x.folder_id for update loop
+    update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
+      expired_at = now(), since = now(), updated_at = now()
+      where x.space_id = w.space_id and x.folder_id = w.folder_id;
+    perform public.log(w.holder_user, w.space_id, w.folder_id, null, null, 'claim_ran_out',
+      public.actor_name(w.holder_user, w.holder_conn, w.space_id) || '''s claim ran out',
+      jsonb_build_object('connection', w.holder_conn));
+  end loop;
+  perform public.drop_holds();
+end $$;
+
+-- The functions an AI works through, and a person's own session too (then the actor is the person). Each one, in
+-- order: notes who's asking (me_conn, which refuses an AI that's cut off, and takes its connection's lock first),
+-- drops claims that ran out, finds the idea as the caller may see it, then locks its work row. None is stable (each
+-- writes), and none deletes anything.
+
+-- Claims idea folder_id for the caller, for 30 minutes (a person's claim has no end), and returns its work row.
+-- Claiming what you hold renews it, from now, and isn't logged. Refused while anyone else holds it: a live claim, a
+-- person's, or a handoff waiting on someone else.
+create function public.ai_claim(folder_id text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  c uuid;
+  f public.folders;
+  w public.work;
+  mine boolean;
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  f := public.task_row(ai_claim.folder_id);
+  w := public.task_work(f);
+  if w.state = 'done' then raise exception 'this is done' using errcode = 'P0001'; end if;
+  mine := coalesce(w.holder_user = auth.uid() and w.holder_conn is not distinct from c, false);
+  if not mine and (w.holder_user is not null or w.holder_conn is not null) then
+    raise exception '% is on this', public.actor_name(w.holder_user, w.holder_conn, w.space_id) using errcode = 'P0001';
+  end if;
+  if mine and w.state = 'claimed' then
+    update public.work x set claim_expires_at = case when c is null then null else now() + interval '30 minutes' end,
+      updated_at = now()
+      where x.space_id = w.space_id and x.folder_id = w.folder_id returning * into w;
+    return to_jsonb(w);
+  end if;
+  update public.work x set state = 'claimed', holder_user = auth.uid(), holder_conn = c,
+    claim_expires_at = case when c is null then null else now() + interval '30 minutes' end,
+    expired_at = null, since = now(), updated_at = now()
+    where x.space_id = w.space_id and x.folder_id = w.folder_id returning * into w;
+  perform public.log(auth.uid(), w.space_id, w.folder_id, auth.uid(), c, 'claim', 'claimed this');
+  return to_jsonb(w);
+end $$;
+
+-- Lets go of idea folder_id: only its holder can, and then it's open with nobody on it. A note, if there is one, goes
+-- into the log line.
+create function public.ai_release(folder_id text, note text default null) returns void
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  c uuid;
+  f public.folders;
+  w public.work;
+  n text := nullif(btrim(ai_release.note), '');
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  f := public.task_row(ai_release.folder_id);
+  w := public.task_work(f);
+  if w.state = 'done' then raise exception 'this is done' using errcode = 'P0001'; end if;
+  if w.holder_user is null and w.holder_conn is null then
+    raise exception 'nobody is on this' using errcode = 'P0001';
+  end if;
+  if not coalesce(w.holder_user = auth.uid() and w.holder_conn is not distinct from c, false) then
+    raise exception '% is on this', public.actor_name(w.holder_user, w.holder_conn, w.space_id) using errcode = 'P0001';
+  end if;
+  update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
+    since = now(), updated_at = now()
+    where x.space_id = w.space_id and x.folder_id = w.folder_id;
+  perform public.log(auth.uid(), w.space_id, w.folder_id, auth.uid(), c, 'release',
+    case when n is null then 'let this go' else 'let this go: ' || n end);
+end $$;
+
+-- Hands idea folder_id to another of the person's live AIs (to_conn), or to the person (null), with a message to their
+-- inbox. Only its holder hands it on, or anyone while nobody's on it. It then waits on the receiver, with no end, until
+-- they claim it. The log says who handed it to whom; the message stays in the inbox.
+create function public.ai_hand_off(folder_id text, message text, to_conn uuid default null) returns void
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  c uuid;
+  m text := btrim(ai_hand_off.message);
+  f public.folders;
+  w public.work;
+  item uuid;
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  if m is null or m = '' or length(m) > 2000 then
+    raise exception 'a message is 1 to 2,000 characters' using errcode = '22023';
+  end if;
+  if ai_hand_off.to_conn is not null and not exists (select 1 from public.connections x
+      where x.id = ai_hand_off.to_conn and x.user_id = auth.uid() and x.revoked_at is null) then
+    raise exception 'no such connection' using errcode = '22023';
+  end if;
+  f := public.task_row(ai_hand_off.folder_id);
+  w := public.task_work(f);
+  if w.state = 'done' then raise exception 'this is done' using errcode = 'P0001'; end if;
+  if (w.holder_user is not null or w.holder_conn is not null)
+     and not coalesce(w.holder_user = auth.uid() and w.holder_conn is not distinct from c, false) then
+    raise exception '% is on this', public.actor_name(w.holder_user, w.holder_conn, w.space_id) using errcode = 'P0001';
+  end if;
+  update public.work x set state = 'waiting', holder_user = auth.uid(), holder_conn = ai_hand_off.to_conn,
+    claim_expires_at = null, expired_at = null, since = now(), updated_at = now()
+    where x.space_id = w.space_id and x.folder_id = w.folder_id;
+  insert into public.inbox (user_id, to_conn, from_user, from_conn, space_id, folder_id, message)
+    values (auth.uid(), ai_hand_off.to_conn, auth.uid(), c, w.space_id, w.folder_id, m)
+    returning id into item;
+  perform public.log(auth.uid(), w.space_id, w.folder_id, auth.uid(), c, 'hand_off',
+    'handed this to ' || public.actor_name(auth.uid(), ai_hand_off.to_conn, w.space_id),
+    jsonb_build_object('inbox_id', item, 'to_conn', ai_hand_off.to_conn));
+end $$;
+
+-- Pings the person (to_conn null) or another of their live AIs, maybe about an idea; returns the inbox item's id. The
+-- log says who pinged whom (in the idea's Space, if it's about one); the message stays in the inbox.
+create function public.ai_ping(message text, to_conn uuid default null, folder_id text default null) returns uuid
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  c uuid;
+  m text := btrim(ai_ping.message);
+  f public.folders;
+  item uuid;
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  if m is null or m = '' or length(m) > 2000 then
+    raise exception 'a message is 1 to 2,000 characters' using errcode = '22023';
+  end if;
+  if ai_ping.to_conn is not null and not exists (select 1 from public.connections x
+      where x.id = ai_ping.to_conn and x.user_id = auth.uid() and x.revoked_at is null) then
+    raise exception 'no such connection' using errcode = '22023';
+  end if;
+  if ai_ping.folder_id is not null then f := public.task_row(ai_ping.folder_id); end if;
+  insert into public.inbox (user_id, to_conn, from_user, from_conn, space_id, folder_id, message)
+    values (auth.uid(), ai_ping.to_conn, auth.uid(), c, f.space_id, f.id, m)
+    returning id into item;
+  perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'ping',
+    'pinged ' || public.actor_name(auth.uid(), ai_ping.to_conn, f.space_id), jsonb_build_object('inbox_id', item));
+  return item;
+end $$;
+
+-- Marks an inbox item read, or done (and so read). Only one addressed to the caller: to an AI, only its own; to the
+-- person, only theirs. Any other is "no such message", so nothing can be learned by asking.
+create function public.ai_mark_read(id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  c uuid;
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  update public.inbox n set read_at = coalesce(n.read_at, now())
+    where n.id = ai_mark_read.id and n.user_id = auth.uid() and n.to_conn is not distinct from c;
+  if not found then raise exception 'no such message' using errcode = 'P0002'; end if;
+end $$;
+
+create function public.ai_mark_done(id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  c uuid;
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  update public.inbox n set read_at = coalesce(n.read_at, now()), done_at = coalesce(n.done_at, now())
+    where n.id = ai_mark_done.id and n.user_id = auth.uid() and n.to_conn is not distinct from c;
+  if not found then raise exception 'no such message' using errcode = 'P0002'; end if;
+end $$;
+
 -- ── Who reads and writes the new tables ─────────────────────────────────────────────────────────────────────────
 
 alter table public.connections enable row level security;
 alter table public.activity enable row level security;
+alter table public.work enable row level security;
+alter table public.inbox enable row level security;
 -- Supabase gives a new table to the API roles whole; start from nothing. They only read: functions write.
-revoke all on public.connections, public.activity from anon, authenticated;
+revoke all on public.connections, public.activity, public.work, public.inbox from anon, authenticated;
 revoke all on sequence public.activity_id_seq from anon, authenticated;
-grant select on public.connections, public.activity to authenticated;
+grant select on public.connections, public.activity, public.work, public.inbox to authenticated;
 -- A person sees their own connections; their AI sees them too, but only while it's connected itself.
 create policy connections_own on public.connections for select to authenticated
   using (user_id = (select auth.uid()) and (not (select public.is_ai()) or (select public.ai_conn()) is not null));
+
+-- Whether the caller reads a row of Space sid's log, written at `written` in whose log: they may read the Space, and
+-- the row is their own or was written since they joined (an AI goes by its person's join). Someone who joins never
+-- reads what came before, which can name ideas deleted since (a Space shared after its owner's AIs worked in it).
+-- security definer so it reads members past their row-level security. Never raises: the rule below calls it.
+create function public.log_readable(sid text, whose uuid, written timestamptz) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.ai_can_see(sid) and (whose = (select auth.uid()) or exists (select 1 from public.members m
+    where m.space_id = sid and m.user_id = (select auth.uid()) and m.joined_at <= written))
+$$;
 create policy activity_read on public.activity for select to authenticated
-  using ((space_id is not null and public.ai_can_see(space_id))
+  using ((space_id is not null and public.log_readable(space_id, user_id, at))
     or (space_id is null and user_id = (select auth.uid()) and not (select public.is_ai())));
+-- A task's holder: whoever may read its Space. An inbox: its person all of it, and each of their AIs (while connected)
+-- what's addressed to it.
+create policy work_read on public.work for select to authenticated using (public.ai_can_see(space_id));
+create policy inbox_read on public.inbox for select to authenticated
+  using (user_id = (select auth.uid()) and (not (select public.is_ai()) or to_conn = (select public.ai_conn())));
 
 -- ── AI tokens on the synced tables: read only what they may, write nothing ──────────────────────────────────────
 
@@ -314,7 +703,9 @@ create policy placements_no_ai_delete on public.placements as restrictive for de
 -- ── Sharing and joining stay a person's ─────────────────────────────────────────────────────────────────────────
 
 -- share_personal() as before (20261221000001_whole_followups.sql), plus: an AI can't share. It's security definer, so
--- the rules above don't reach it.
+-- the rules above don't reach it. And a Space shared again starts closed to AIs: one that was open to them, then became
+-- its owner's alone, would otherwise let everyone's AIs in on whoever joins now, though the owner never chose that for
+-- them. The owner chooses again.
 create or replace function public.share_personal(sid text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -346,7 +737,7 @@ begin
     or (h.tbl = 'blocks' and exists (select 1 from public.blocks r where r.space_id = sid and r.id = h.row_id and r.deleted_at is not null))
     or (h.tbl = 'schedules' and exists (select 1 from public.schedules r where r.space_id = sid and r.id = h.row_id and r.deleted_at is not null))
     or (h.tbl = 'occurrences' and exists (select 1 from public.occurrences r where r.space_id = sid and r.id = h.row_id and r.deleted_at is not null)));
-  update public.spaces set personal = false, shared_txid = pg_current_xact_id() where id = sid;
+  update public.spaces set personal = false, shared_txid = pg_current_xact_id(), ai_allowed = false where id = sid;
   perform set_config('budge.sharing_personal', '', true);
 end $$;
 
@@ -384,9 +775,17 @@ end $$;
 
 revoke execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(text), public.not_ai(), public.me_conn(),
   public.guard_activity(), public.connect_ai(text, text, text), public.rename_ai(uuid, text), public.disconnect_ai(uuid),
-  public.set_ai_allowed(text, boolean) from public, anon, authenticated;
+  public.set_ai_allowed(text, boolean), public.log_readable(text, uuid, timestamptz), public.actor_name(uuid, uuid, text),
+  public.log(uuid, text, text, uuid, uuid, text, text, jsonb), public.task_row(text), public.task_work(public.folders),
+  public.drop_holds(uuid), public.expire_claims(), public.ai_claim(text), public.ai_release(text, text),
+  public.ai_hand_off(text, text, uuid), public.ai_ping(text, uuid, text), public.ai_mark_read(uuid),
+  public.ai_mark_done(uuid) from public, anon, authenticated;
 -- The rules above call these as the caller.
-grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(text) to authenticated;
+grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(text),
+  public.log_readable(text, uuid, timestamptz) to authenticated;
 -- A person's own (each refuses an AI).
 grant execute on function public.connect_ai(text, text, text), public.rename_ai(uuid, text), public.disconnect_ai(uuid),
   public.set_ai_allowed(text, boolean) to authenticated;
+-- What an AI works through (a person's session may use them too, as themself).
+grant execute on function public.ai_claim(text), public.ai_release(text, text), public.ai_hand_off(text, text, uuid),
+  public.ai_ping(text, uuid, text), public.ai_mark_read(uuid), public.ai_mark_done(uuid) to authenticated;

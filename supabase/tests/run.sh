@@ -38,3 +38,76 @@ cur2=$(printf '%s' "$mid" | sed 's/.*"cursor": "\([0-9]*\)".*/\1/')
 wait
 late=$(q "select public.pull('$cur2')->'folders'")
 case "$mid$late" in *"slow edited"*) echo "ok overlapping commits" ;; *) echo "FAIL: the slow edit was skipped — mid: $mid late: $late"; exit 1 ;; esac
+
+# Holding tasks, with real sessions (plan 2026-12-21-ai-work-layer.md). Cleo has a Space of her own and several AIs.
+u=00000000-0000-0000-0000-0000000000c1
+person="set role authenticated; select set_config('request.jwt.claim.sub', '$u', false), set_config('request.jwt.claims', '{\"sub\": \"$u\"}', false);"
+ai() { echo "set role authenticated; select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '{\"sub\": \"$u\", \"client_id\": \"$1\"}', false);"; }
+conn() { psql -X -At -c "$person" -c "select public.connect_ai('$1', '$2', 'other')" | tail -1; }
+fail() { echo "FAIL: $*"; exit 1; }
+# Waits until the session in the background is in its pg_sleep: its transaction is open, with its work done.
+sleeping() {
+  n=0
+  until [ "$(psql -X -At -c "select count(*) from pg_stat_activity where wait_event = 'PgSleep'")" = 1 ]; do
+    n=$((n + 1)); [ $n -lt 200 ] || fail "the session in the background never got to its sleep"; sleep 0.05
+  done
+}
+psql -c "insert into auth.users (id) values ('$u')"
+psql -c "select set_config('request.jwt.claim.sub', '$u', false); insert into public.spaces (id, name, color, personal) values ('spaceclaims', 'Claims', 't', true); insert into public.folders (id, space_id, title, created_at, touched_at) values ('claimnew001', 'spaceclaims', 'New', 1, 1), ('claimopen01', 'spaceclaims', 'Open', 1, 1), ('claimheld01', 'spaceclaims', 'Held', 1, 1)" >/dev/null
+one=$(conn race-one One)
+two=$(conn race-two Two)
+
+# Two AIs claim the same task at the same moment: exactly one holds it, and the other is told who's on it. The first
+# keeps its transaction open for a second after claiming. On a task with no work row yet, and on an open one.
+psql -X -c "$(ai race-two)" -c "select public.ai_claim('claimopen01')" -c "select public.ai_release('claimopen01')" >/dev/null
+for task in claimnew001 claimopen01; do
+  psql -X -c "$(ai race-one)" -c "begin; select public.ai_claim('$task'); select pg_sleep(1); commit;" >/dev/null &
+  sleeping
+  out=$(psql -X -v VERBOSITY=verbose -c "$(ai race-two)" -c "select public.ai_claim('$task')" 2>&1) &&
+    fail "claim race on $task: the second claim went through too"
+  wait
+  case "$out" in *"P0001: One is on this"*) ;; *) fail "claim race on $task: the second session got: $out" ;; esac
+  held=$(psql -X -At -c "select holder_conn from public.work where folder_id = '$task' and state = 'claimed'")
+  [ "$held" = "$one" ] || fail "claim race on $task: held by '$held', want $one"
+  n=$(psql -X -At -c "select count(*) from public.activity where folder_id = '$task' and action = 'claim' and actor_conn = '$one'")
+  [ "$n" = 1 ] || fail "claim race on $task: $n claims logged for the winner, want 1"
+  echo "ok claim race ($task)"
+done
+
+# Disconnecting an AI while it works.
+# 1) The disconnect commits while the AI's call waits for the connection: the call is refused.
+three=$(conn race-three Three)
+psql -X -c "$person" -c "begin; select public.disconnect_ai('$three'); select pg_sleep(1); commit;" >/dev/null &
+sleeping
+out=$(psql -X -v VERBOSITY=verbose -c "$(ai race-three)" -c "select public.ai_claim('claimheld01')" 2>&1) &&
+  fail "disconnect race: the call went through"
+wait
+case "$out" in *"42501: this AI isn't connected"*) ;; *) fail "disconnect race: the call got: $out" ;; esac
+echo "ok disconnect race: a call that waited on a disconnect is refused"
+# 2) The AI's call is under way when the person disconnects it: the disconnect waits for it, then drops what it claimed.
+four=$(conn race-four Four)
+psql -X -c "$(ai race-four)" -c "begin; select public.ai_claim('claimheld01'); select pg_sleep(1); commit;" >/dev/null &
+sleeping
+psql -X -c "$person" -c "select public.disconnect_ai('$four')" >/dev/null
+wait
+r=$(psql -X -At -c "select w.state || ' ' || (w.holder_conn is null) || ' ' || (c.last_seen_at < c.revoked_at) from public.work w, public.connections c where w.folder_id = 'claimheld01' and c.id = '$four'")
+[ "$r" = "open true true" ] || fail "disconnect race: after a disconnect mid-claim the task is '$r', want 'open true true'"
+echo "ok disconnect race: a disconnect waits for a call under way, then drops what it claimed"
+# 3) While a disconnect is still to commit, other AIs' writes that point at that connection (a ping to it) go ahead.
+five=$(conn race-five Five)
+psql -X -c "$person" -c "begin; select public.disconnect_ai('$five'); select pg_sleep(1); commit;" >/dev/null &
+sleeping
+psql -X -c "$(ai race-one)" -c "select public.ai_ping('Are you there?', '$five')" >/dev/null
+still=$(psql -X -At -c "select count(*) from pg_stat_activity where wait_event = 'PgSleep'")
+wait
+[ "$still" = 1 ] || fail "disconnect race: a ping to an AI being disconnected waited for the disconnect to commit"
+echo "ok disconnect race: writes that point at an AI being disconnected aren't held up"
+# 4) Two disconnects of the same AI at once (from two phones): it's cut off once, and logged once.
+six=$(conn race-six Six)
+psql -X -c "$person" -c "begin; select public.disconnect_ai('$six'); select pg_sleep(1); commit;" >/dev/null &
+sleeping
+psql -X -c "$person" -c "select public.disconnect_ai('$six')" >/dev/null
+wait
+n=$(psql -X -At -c "select count(*) from public.activity where action = 'disconnected' and ref = jsonb_build_object('connection', '$six'::uuid)")
+[ "$n" = 1 ] || fail "two disconnects at once: logged $n times, want 1"
+echo "ok disconnect race: two disconnects at once cut it off once"

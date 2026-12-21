@@ -1,7 +1,8 @@
--- AI work layer, part 1: the safety line (plan 2026-12-21-ai-work-layer.md). An AI app's OAuth token has its person's
--- rights plus a client_id claim. With that claim nothing can be written to the synced tables, directly or through any
+-- AI work layer (plan 2026-12-21-ai-work-layer.md). The safety line: an AI app's OAuth token has its person's rights
+-- plus a client_id claim. With that claim nothing can be written to the synced tables, directly or through any
 -- function, and the AI reads only while its connection is live, and only its person's own Spaces and the shared ones
 -- whose owner let AIs work there. Also: connections, "AIs can work here", and the activity log nobody can change.
+-- Then holding tasks: claims that run out, handoffs, pings, inboxes, and who reads which part of the log.
 -- Runs as the real API role (authenticated) with a JWT, like whole_budge.test.sql. Any failed check raises and stops
 -- the run.
 --
@@ -51,6 +52,13 @@ begin
   perform set_config('request.jwt.claims',
     jsonb_build_object('sub', who, 'role', 'authenticated', 'client_id', client)::text, false);
 end $$;
+-- The same, with the time the token was issued (iat, as Supabase's tokens carry it: seconds since 1970).
+create or replace function t.ai_iat(who text, client text, iat jsonb) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claim.sub', '', false);
+  perform set_config('request.jwt.claims',
+    jsonb_build_object('sub', who, 'role', 'authenticated', 'client_id', client, 'iat', iat)::text, false);
+end $$;
 
 -- A table's rows in Space sid as the database has them, whoever is asking (security definer: no row-level security).
 create or replace function t.truth(tbl text, sid text) returns bigint language plpgsql security definer as $$
@@ -89,7 +97,7 @@ declare
   p jsonb;
 begin
   foreach tbl in array array['spaces', 'members', 'invites', 'folders', 'blocks', 'schedules', 'occurrences', 'history',
-      'placements', 'activity', 'connections'] loop
+      'placements', 'activity', 'connections', 'work', 'inbox'] loop
     execute format('select count(*) from public.%I', tbl) into n;
     if n <> 0 then raise exception 'FAIL: % — sees % rows of %', what, n, tbl; end if;
   end loop;
@@ -107,7 +115,7 @@ declare
   x text;
 begin
   foreach tbl in array array['spaces', 'members', 'invites', 'folders', 'blocks', 'schedules', 'occurrences', 'history',
-      'placements', 'activity', 'connections'] loop
+      'placements', 'activity', 'connections', 'work', 'inbox'] loop
     execute format('select md5(coalesce(string_agg(to_jsonb(r)::text, '','' order by to_jsonb(r)::text), '''')) from public.%I r', tbl)
       into x;
     d := d || tbl || ':' || x || ' ';
@@ -174,18 +182,38 @@ select t.is(has_function_privilege(r, f, 'execute')::int, case when r = 'authent
   from (values ('public.is_ai()', 1), ('public.ai_conn()', 1), ('public.ai_can_see(text)', 1),
     ('public.connect_ai(text, text, text)', 1), ('public.rename_ai(uuid, text)', 1), ('public.disconnect_ai(uuid)', 1),
     ('public.set_ai_allowed(text, boolean)', 1), ('public.not_ai()', 0), ('public.me_conn()', 0),
-    ('public.guard_activity()', 0)) as v (f, want),
+    ('public.guard_activity()', 0), ('public.log_readable(text, uuid, timestamptz)', 1),
+    ('public.ai_claim(text)', 1), ('public.ai_release(text, text)', 1), ('public.ai_hand_off(text, text, uuid)', 1),
+    ('public.ai_ping(text, uuid, text)', 1), ('public.ai_mark_read(uuid)', 1), ('public.ai_mark_done(uuid)', 1),
+    ('public.task_row(text)', 0), ('public.task_work(public.folders)', 0), ('public.expire_claims()', 0),
+    ('public.drop_holds(uuid)', 0), ('public.actor_name(uuid, uuid, text)', 0),
+    ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)', 0)) as v (f, want),
   (values ('anon'), ('authenticated')) as rr (r);
 select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
   where p.oid = f::regprocedure and a.grantee = 0), 0, f || ': not PUBLIC')
   from (values ('public.is_ai()'), ('public.ai_conn()'), ('public.ai_can_see(text)'), ('public.connect_ai(text, text, text)'),
     ('public.rename_ai(uuid, text)'), ('public.disconnect_ai(uuid)'), ('public.set_ai_allowed(text, boolean)'),
-    ('public.not_ai()'), ('public.me_conn()'), ('public.guard_activity()')) as v (f);
+    ('public.not_ai()'), ('public.me_conn()'), ('public.guard_activity()'), ('public.log_readable(text, uuid, timestamptz)'),
+    ('public.ai_claim(text)'), ('public.ai_release(text, text)'), ('public.ai_hand_off(text, text, uuid)'),
+    ('public.ai_ping(text, uuid, text)'), ('public.ai_mark_read(uuid)'), ('public.ai_mark_done(uuid)'),
+    ('public.task_row(text)'), ('public.task_work(public.folders)'), ('public.expire_claims()'), ('public.drop_holds(uuid)'),
+    ('public.actor_name(uuid, uuid, text)'), ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)')) as v (f);
+-- What an AI works through: each notes its connection as seen (a write), so none may be marked stable, where Postgres
+-- could skip or reuse a call; each runs as the tables' owner, checking first.
+select t.is((select count(*) from pg_proc p where p.oid = f::regprocedure and p.provolatile = 'v' and p.prosecdef), 1,
+  f || ': volatile, security definer')
+  from (values ('public.ai_claim(text)'), ('public.ai_release(text, text)'), ('public.ai_hand_off(text, text, uuid)'),
+    ('public.ai_ping(text, uuid, text)'), ('public.ai_mark_read(uuid)'), ('public.ai_mark_done(uuid)')) as v (f);
+-- An AI can never hard-delete anything: no function it works through, or that they call, has a delete in it.
+select t.is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = any (array['ai_claim',
+    'ai_release', 'ai_hand_off', 'ai_ping', 'ai_mark_read', 'ai_mark_done', 'task_row', 'task_work', 'expire_claims',
+    'drop_holds', 'actor_name', 'log', 'me_conn']) and p.prosrc ~* '\mdelete\M'), 0, 'no AI function deletes');
 select t.is((has_any_column_privilege(r, tb, 'insert') or has_any_column_privilege(r, tb, 'update')
     or has_table_privilege(r, tb, 'delete') or has_table_privilege(r, tb, 'truncate'))::int, 0, tb || ': no writes for ' || r)
-  from (values ('public.connections'), ('public.activity')) as v (tb), (values ('anon'), ('authenticated')) as rr (r);
+  from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox')) as v (tb),
+    (values ('anon'), ('authenticated')) as rr (r);
 select t.is(has_any_column_privilege('anon', tb, 'select')::int, 0, tb || ': anon reads nothing')
-  from (values ('public.connections'), ('public.activity')) as v (tb);
+  from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox')) as v (tb);
 select t.is((has_column_privilege('authenticated', 'public.spaces', 'ai_allowed', 'insert')
   or has_column_privilege('authenticated', 'public.spaces', 'ai_allowed', 'update'))::int, 0, 'nobody sets ai_allowed directly');
 -- Every synced table has the four restrictive rules (what each does is checked below).
@@ -278,6 +306,13 @@ select t.is((select count(*) from public.activity a join aiw_ids i on i.k = 'old
   and a.action = 'disconnected' and a.summary = 'Old was disconnected'), 1,
   '…logged in Olive''s own log, once (disconnecting again changes nothing)');
 select t.is((select count(*) from public.connections where user_id = :olive and client_id = 'x-client'), 0, 'no bad one was made');
+-- The table itself holds no connection without a client_id, or with one too long, however it's written.
+select t.refused($$insert into public.connections (user_id, client_id, name) values ('00000000-0000-0000-0000-0000000000a1', '', 'X')$$,
+  '23514', 'new row for relation "connections" violates check constraint "connections_client_id_check"',
+  'the database can''t keep an empty client_id either');
+select t.refused($$insert into public.connections (user_id, client_id, name) values ('00000000-0000-0000-0000-0000000000a1', repeat('c', 201), 'X')$$,
+  '23514', 'new row for relation "connections" violates check constraint "connections_client_id_check"',
+  '…or one over 200 characters');
 
 -- me_conn (internal: the functions an AI works through call it): the AI's live connection, noted as seen.
 select t.person(:olive);
@@ -430,7 +465,10 @@ insert into aiw_writes values
   (18, $$update public.spaces set name = 'AI was here' where id in ('aiwpersonal', 'aiwshared01')$$),
   (19, $$delete from public.spaces where id in ('aiwpersonal', 'aiwshared01')$$),
   (20, $$update public.members set display_name = 'AI' where space_id in ('aiwpersonal', 'aiwshared01')$$),
-  (21, $$delete from public.members where space_id = 'aiwshared01' and user_id = '00000000-0000-0000-0000-0000000000a2'$$);
+  (21, $$delete from public.members where space_id = 'aiwshared01' and user_id = '00000000-0000-0000-0000-0000000000a2'$$),
+  -- With no filter the delete reads no column, so the rule against reading invites doesn't apply: only the rule
+  -- against an AI deleting them stands between cl and S's invite (Olive, the owner, deletes it).
+  (22, $$delete from public.invites$$);
 delete from aiw_digest;
 insert into aiw_digest select t.digest();
 set role authenticated;
@@ -543,6 +581,22 @@ select t.is((select count(*) from aiw_ids a, aiw_ids b, public.connections c
   'reconnecting a disconnected app: a new, live connection');
 -- A connection is only ever deleted with its account; if one is, the log keeps its rows, naming no connection.
 insert into public.activity (user_id, actor_conn, action, summary) select :olive, id, 'test', 'by old' from aiw_ids where k = 'old';
+-- Nested in another trigger (where a cascade runs), a delete or the change a cascade makes still can't touch a row
+-- while its Space, its person and its connection are all still there: only a real cascade gets through.
+create table t.poke_with (stmt text);
+create function t.run_stmt() returns trigger language plpgsql as $$
+begin
+  execute new.stmt;
+  return new;
+end $$;
+create trigger run_stmt after insert on t.poke_with for each row execute function t.run_stmt();
+select t.refused($$insert into t.poke_with values ('delete from public.activity where space_id = ''aiwpersonal''')$$, '42501',
+  'the activity log can''t be changed', 'from inside a trigger: no deleting rows of a Space that''s still there');
+select t.refused($$insert into t.poke_with values ('delete from public.activity where space_id is null')$$, '42501',
+  'the activity log can''t be changed', '…or a person''s own rows while they''re still there');
+select t.refused($$insert into t.poke_with values ('update public.activity set actor_conn = null where summary = ''by old''')$$,
+  '42501', 'the activity log can''t be changed', '…or clearing a connection that''s still there');
+select t.is((select count(*) from public.activity where summary = 'by old' and actor_conn is not null), 1, '…it''s all still there');
 delete from public.connections where id = (select id from aiw_ids where k = 'old');
 select t.is((select count(*) from public.activity where summary = 'by old' and actor_conn is null), 1,
   'deleting a connection: its log rows stay, naming none');
@@ -563,12 +617,462 @@ reset role;
 select t.is((select count(*) from public.spaces where id = 'aiwshared01'), 0, 'Olive stops sharing S');
 select t.is((select count(*) from public.activity where space_id = 'aiwshared01'), 0, '…and its log goes with it');
 
+-- ── Holding tasks: claims that run out, handoffs, pings, inboxes ───────────────────────────────────────────────────
+-- Olive's own Space T with ideas A to E; she's "Olive" there. Her AIs: cl (Claude) and gp (GPT, connected now).
+-- The whole log as it is now, and later as these calls leave it: not one row of it may change after.
+create function t.log_upto(n bigint) returns text language sql security definer as $$
+  select md5(coalesce(string_agg(to_jsonb(a)::text, ',' order by a.id), '')) from public.activity a where a.id <= n
+$$;
+create temp table aiw_log (k text primary key, upto bigint, d text);
+insert into aiw_log select 'start', max(id), t.log_upto(max(id)) from public.activity;
+set role authenticated;
+select t.person(:olive);
+insert into aiw_ids select 'gp', public.connect_ai('gpt-test', 'GPT', 'chatgpt');
+reset role;
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal) values ('aiwtasks001', 'T', 't', true);
+update public.members set display_name = 'Olive' where space_id = 'aiwtasks001' and user_id = :olive;
+insert into public.folders (id, space_id, title, created_at, touched_at) values
+  ('aiwtaska001', 'aiwtasks001', 'A', 1, 1), ('aiwtaskb001', 'aiwtasks001', 'B', 1, 1),
+  ('aiwtaskc001', 'aiwtasks001', 'C', 1, 1), ('aiwtaskd001', 'aiwtasks001', 'D', 1, 1),
+  ('aiwtaske001', 'aiwtasks001', 'E', 1, 1);
+create temp table aiw_at (k text primary key, at timestamptz);
+
+-- cl claims A: it's cl's for 30 minutes.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_res select 'claim A', public.ai_claim('aiwtaska001');
+reset role;
+select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.space_id = 'aiwtasks001'
+  and w.folder_id = 'aiwtaska001' and w.state = 'claimed' and w.holder_user = :olive and w.holder_conn = i.id
+  and w.claim_expires_at between now() + interval '30 minutes' - interval '5 seconds'
+    and now() + interval '30 minutes' + interval '5 seconds'
+  and w.expired_at is null), 1, 'cl claims A: it''s cl''s for 30 minutes');
+select t.is((select count(*) from aiw_res r, aiw_ids i where r.k = 'claim A' and i.k = 'cl' and r.r->>'state' = 'claimed'
+  and r.r->>'holder_conn' = i.id::text and r.r->>'folder_id' = 'aiwtaska001'), 1, '…and gets the work row back');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'cl' and a.actor_conn = i.id and a.action = 'claim'
+  and a.user_id = :olive and a.actor_user = :olive and a.space_id = 'aiwtasks001' and a.folder_id = 'aiwtaska001'
+  and a.summary = 'Claude claimed this'), 1, '…logged, naming cl by its connection');
+-- Claiming again renews it, from now, and isn't logged; when it started stays.
+update public.work set claim_expires_at = now() + interval '5 minutes', since = since - interval '25 minutes'
+  where folder_id = 'aiwtaska001';
+insert into aiw_at select 'A since', since from public.work where folder_id = 'aiwtaska001';
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwtaska001');
+reset role;
+select t.is((select count(*) from public.work w, aiw_at s where s.k = 'A since' and w.folder_id = 'aiwtaska001' and w.since = s.at
+  and w.claim_expires_at between now() + interval '30 minutes' - interval '5 seconds'
+    and now() + interval '30 minutes' + interval '5 seconds'), 1, 'claiming again renews it for 30 minutes; since stays');
+select t.is((select count(*) from public.activity where action = 'claim' and folder_id = 'aiwtaska001'), 1, '…and logs nothing new');
+-- Nobody else takes it while it's live; an idea the caller can't see isn't there for it.
+set role authenticated;
+select t.ai(:olive, 'gpt-test');
+select t.refused($$select public.ai_claim('aiwtaska001')$$, 'P0001', 'Claude is on this', 'gp can''t claim A while cl''s claim is live');
+select t.refused($$select public.ai_claim('aiwnoidea01')$$, 'P0002', 'no such idea', 'an idea that isn''t there');
+select t.ai(:ed, 'chatgpt-test');
+select t.refused($$select public.ai_claim('aiwtaska001')$$, 'P0002', 'no such idea', 'Ed''s AI: A isn''t there for it');
+select t.person(:zed);
+select t.refused($$select public.ai_claim('aiwtaska001')$$, 'P0002', 'no such idea', '…nor for Zed');
+reset role;
+
+-- A claim runs out: the next call, anyone's, drops it back to open with nobody on it, and logs it.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwtaske001');
+select public.ai_claim('aiwtaskd001');
+reset role;
+update public.work set claim_expires_at = now() - interval '1 second' where folder_id = 'aiwtaske001';
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwtaskd001');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaske001' and state = 'open' and holder_user is null
+  and holder_conn is null and claim_expires_at is null and expired_at > now() - interval '5 seconds'
+  and since > now() - interval '5 seconds'), 1, 'cl''s claim on E ran out: open, nobody on it since now, marked expired');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'cl' and a.action = 'claim_ran_out'
+  and a.summary = 'Claude''s claim ran out' and a.space_id = 'aiwtasks001' and a.folder_id = 'aiwtaske001'
+  and a.user_id = :olive and a.actor_user is null and a.actor_conn is null and a.ref = jsonb_build_object('connection', i.id)), 1,
+  '…logged: "Claude''s claim ran out", done by nobody');
+-- cl's claim on A runs out too: then gp's claim works.
+update public.work set claim_expires_at = now() - interval '1 second' where folder_id = 'aiwtaska001';
+set role authenticated;
+select t.ai(:olive, 'gpt-test');
+insert into aiw_res select 'gp claims A', public.ai_claim('aiwtaska001');
+reset role;
+select t.is((select count(*) from public.work w, aiw_ids i, aiw_at s where i.k = 'gp' and s.k = 'A since'
+  and w.folder_id = 'aiwtaska001' and w.state = 'claimed' and w.holder_user = :olive and w.holder_conn = i.id
+  and w.expired_at is null and w.since > s.at), 1, 'A''s claim ran out, and gp''s claim succeeds (a new one)');
+select t.is((select count(*) from public.activity where action = 'claim_ran_out' and folder_id = 'aiwtaska001'
+  and summary = 'Claude''s claim ran out'), 1, '…the log has "Claude''s claim ran out"');
+select t.is((select count(*) from public.activity where action = 'claim' and folder_id = 'aiwtaska001' and summary = 'GPT claimed this'), 1,
+  '…and gp''s claim');
+
+-- Letting go, and handing on.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_hand_off('aiwtaska001', 'Take it')$$, 'P0001', 'GPT is on this', 'cl can''t hand A on while gp has it');
+select t.refused($$select public.ai_release('aiwtaska001')$$, 'P0001', 'GPT is on this', '…or let it go');
+select t.ai(:olive, 'gpt-test');
+select public.ai_release('aiwtaska001', '  Draft is in the notes  ');
+select t.refused($$select public.ai_release('aiwtaska001')$$, 'P0001', 'nobody is on this', 'letting go again: nobody holds it');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaska001' and state = 'open' and holder_user is null
+  and holder_conn is null and claim_expires_at is null and since > now() - interval '5 seconds'), 1, 'gp lets A go: open, nobody on it');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'gp' and a.actor_conn = i.id and a.action = 'release'
+  and a.folder_id = 'aiwtaska001' and a.summary = 'GPT let this go: Draft is in the notes'), 1, '…logged, with its note');
+-- cl hands A (nobody on it) to Olive with a message: it waits on her, and her inbox has it. cl pings gp twice.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_hand_off('aiwtaska001', 'Need your OK on the draft');
+insert into aiw_ids select 'ping gp', public.ai_ping('Can you check the numbers?', (select id from aiw_ids where k = 'gp'));
+insert into aiw_ids select 'ping gp B', public.ai_ping('About B', (select id from aiw_ids where k = 'gp'), 'aiwtaskb001');
+reset role;
+insert into aiw_ids select 'to olive', id from public.inbox where to_conn is null and folder_id = 'aiwtaska001';
+select t.is((select count(*) from public.work where folder_id = 'aiwtaska001' and state = 'waiting' and holder_user = :olive
+  and holder_conn is null and claim_expires_at is null and since > now() - interval '5 seconds'), 1,
+  'cl hands A to Olive: waiting on her, with no end');
+select t.is((select count(*) from public.inbox n, aiw_ids i where i.k = 'cl' and n.user_id = :olive and n.to_conn is null
+  and n.from_user = :olive and n.from_conn = i.id and n.space_id = 'aiwtasks001' and n.folder_id = 'aiwtaska001'
+  and n.message = 'Need your OK on the draft' and n.read_at is null and n.done_at is null), 1, '…and her inbox has the message');
+select t.is((select count(*) from public.activity a, aiw_ids n where n.k = 'to olive' and a.action = 'hand_off'
+  and a.folder_id = 'aiwtaska001' and a.summary = 'Claude handed this to Olive' and a.ref->>'inbox_id' = n.id::text), 1,
+  '…logged (the message stays in her inbox, out of the log)');
+select t.is((select count(*) from public.inbox n, aiw_ids p, aiw_ids g where p.k = 'ping gp' and g.k = 'gp' and n.id = p.id
+  and n.user_id = :olive and n.to_conn = g.id and n.space_id is null and n.folder_id is null
+  and n.message = 'Can you check the numbers?'), 1, 'cl pings gp');
+select t.is((select count(*) from public.activity a, aiw_ids p where p.k = 'ping gp' and a.action = 'ping' and a.space_id is null
+  and a.folder_id is null and a.user_id = :olive and a.summary = 'Claude pinged GPT'
+  and a.ref = jsonb_build_object('inbox_id', p.id)), 1, '…logged in Olive''s own log, by its inbox id');
+select t.is((select count(*) from public.activity a, aiw_ids p where p.k = 'ping gp B' and a.action = 'ping'
+  and a.space_id = 'aiwtasks001' and a.folder_id = 'aiwtaskb001' and a.ref = jsonb_build_object('inbox_id', p.id)), 1,
+  '…and the ping about B in T''s log, about B');
+-- Each inbox is its reader's own: an AI reads only what's addressed to it; the person reads her whole inbox system.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.is((select count(*) from public.inbox), 0, 'cl reads no inbox: not Olive''s, not gp''s');
+select t.ai(:olive, 'gpt-test');
+select t.is((select count(*) from public.inbox), 2, 'gp reads its two pings');
+select t.is((select count(*) from public.inbox where to_conn is null), 0, '…and nothing of Olive''s');
+select t.person(:olive);
+select t.is((select count(*) from public.inbox), 3, 'Olive reads hers and her AIs''');
+select t.person(:ed);
+select t.is((select count(*) from public.inbox), 0, 'Ed reads none of it');
+select t.ai(:ed, 'chatgpt-test');
+select t.is((select count(*) from public.inbox), 0, '…nor does his AI');
+-- Marking read and done: only what's addressed to the caller.
+select t.ai(:olive, 'gpt-test');
+select public.ai_mark_read((select id from aiw_ids where k = 'ping gp'));
+select public.ai_mark_done((select id from aiw_ids where k = 'ping gp B'));
+select t.refused($$select public.ai_mark_read((select id from aiw_ids where k = 'to olive'))$$, 'P0002', 'no such message',
+  'gp can''t mark Olive''s message');
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_mark_done((select id from aiw_ids where k = 'ping gp'))$$, 'P0002', 'no such message',
+  'cl can''t mark gp''s');
+select t.person(:olive);
+select t.refused($$select public.ai_mark_read((select id from aiw_ids where k = 'ping gp'))$$, 'P0002', 'no such message',
+  'Olive reads gp''s inbox, but what''s addressed to gp is gp''s to mark');
+select public.ai_mark_done((select id from aiw_ids where k = 'to olive'));
+select t.person(:ed);
+select t.refused($$select public.ai_mark_done((select id from aiw_ids where k = 'to olive'))$$, 'P0002', 'no such message',
+  'Ed can''t mark Olive''s');
+reset role;
+select t.is((select count(*) from public.inbox n, aiw_ids p where p.k = 'ping gp' and n.id = p.id and n.read_at is not null
+  and n.done_at is null), 1, 'gp''s ping: read');
+select t.is((select count(*) from public.inbox n, aiw_ids p where p.k = 'ping gp B' and n.id = p.id and n.read_at is not null
+  and n.done_at is not null), 1, '…the other: done, and so read');
+select t.is((select count(*) from public.inbox n, aiw_ids p where p.k = 'to olive' and n.id = p.id and n.done_at is not null), 1,
+  'Olive''s: done');
+
+-- Olive takes A (it waits on her). A person's hold never runs out: cl can't take it, even two hours on.
+set role authenticated;
+select t.person(:olive);
+select public.ai_claim('aiwtaska001');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaska001' and state = 'claimed' and holder_user = :olive
+  and holder_conn is null and claim_expires_at is null), 1, 'Olive claims A: hers, with no end');
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_claim('aiwtaska001')$$, 'P0001', 'Olive is on this', 'cl can''t take it from her');
+reset role;
+-- Two hours on: every time on the row moves back two hours.
+update public.work set since = since - interval '2 hours', updated_at = updated_at - interval '2 hours',
+  claim_expires_at = claim_expires_at - interval '2 hours' where folder_id = 'aiwtaska001';
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_claim('aiwtaska001')$$, 'P0001', 'Olive is on this', '…nor two hours on');
+select t.person(:olive);
+select public.ai_claim('aiwtaska001');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaska001' and state = 'claimed' and holder_user = :olive
+  and holder_conn is null and claim_expires_at is null and expired_at is null), 1, '…her hold didn''t run out');
+select t.is((select count(*) from public.activity where action = 'claim' and folder_id = 'aiwtaska001' and actor_user = :olive
+  and actor_conn is null and summary = 'Olive claimed this'), 1, '…logged once (her second claim renewed it), naming her as she is in T');
+
+-- Whom an AI may address: its person, or another live connection of hers. A message is 1 to 2,000 characters.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_hand_off('aiwtaskd001', 'Yours', (select id from aiw_ids where k = 'ed'))$$, '22023',
+  'no such connection', 'cl can''t hand D to Ed''s AI');
+select t.refused($$select public.ai_ping('Hi', (select id from aiw_ids where k = 'ed'))$$, '22023', 'no such connection',
+  '…or ping it');
+select t.refused($$select public.ai_hand_off('aiwtaskd001', 'Yours', gen_random_uuid())$$, '22023', 'no such connection',
+  '…or hand it to one that isn''t there');
+select t.refused($$select public.ai_hand_off('aiwtaskd001', repeat('x', 2001))$$, '22023', 'a message is 1 to 2,000 characters',
+  'a 2,001-character handoff message');
+select t.refused($$select public.ai_ping(repeat('x', 2001))$$, '22023', 'a message is 1 to 2,000 characters', '…or ping');
+select t.refused($$select public.ai_ping('   ')$$, '22023', 'a message is 1 to 2,000 characters', '…or a blank one');
+select t.refused($$select public.ai_ping(null)$$, '22023', 'a message is 1 to 2,000 characters', '…or none');
+select t.refused($$select public.ai_ping('About it', null, 'aiwnoidea01')$$, 'P0002', 'no such idea',
+  'a ping about an idea the AI can''t see');
+insert into aiw_ids select 'ping 2000', public.ai_ping(repeat('y', 2000));
+reset role;
+select t.is((select count(*) from public.inbox n, aiw_ids p where p.k = 'ping 2000' and n.id = p.id and length(n.message) = 2000
+  and n.to_conn is null), 1, '2,000 characters is fine (a ping to Olive)');
+select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.folder_id = 'aiwtaskd001' and w.state = 'claimed'
+  and w.holder_conn = i.id), 1, 'the refused handoffs changed nothing: D is still cl''s');
+
+-- An idea that moves to another Space of hers takes its work row along (its row in the old Space is a tombstone).
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal) values ('aiwtasksu01', 'U', 't', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwtaskm001', 'aiwtasks001', 'M', 1, 1);
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwtaskm001');
+select t.person(:olive);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwtaskm001', 'aiwtasksu01', 'M', 1, 1);
+update public.folders set deleted_at = now() where space_id = 'aiwtasks001' and id = 'aiwtaskm001';
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwtaskm001');
+reset role;
+select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'cl' and w.folder_id = 'aiwtaskm001'
+  and w.space_id = 'aiwtasksu01' and w.state = 'claimed' and w.holder_conn = i.id), 1,
+  'M moved to U: its work row moved with it, still cl''s');
+select t.is((select count(*) from public.work where folder_id = 'aiwtaskm001'), 1, '…the only one');
+select t.is((select count(*) from public.activity where folder_id = 'aiwtaskm001' and action = 'claim'), 1, '…and that was a renewal');
+-- Someone else's idea with the same id doesn't take it: Ed makes one in a Space of his own.
+select t.person(:ed);
+insert into public.spaces (id, name, color, personal) values ('aiwedspace1', 'E', 't', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwtaskm001', 'aiwedspace1', 'Not M', 1, 1);
+set role authenticated;
+select t.person(:ed);
+select public.ai_claim('aiwtaskm001');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaskm001' and space_id = 'aiwtasksu01' and state = 'claimed'), 1,
+  'Ed''s idea with M''s id: M''s work row stays where it is');
+select t.is((select count(*) from public.work where folder_id = 'aiwtaskm001' and space_id = 'aiwedspace1' and holder_user = :ed
+  and holder_conn is null), 1, '…and Ed''s gets one of its own');
+
+-- Only the functions write work and inboxes. Who reads work: whoever may read its Space.
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused($$update public.work set state = 'open'$$, '42501', 'permission denied for table work', 'cl can''t change work');
+select t.refused($$insert into public.work (space_id, folder_id, state) values ('aiwtasks001', 'aiwtaskb001', 'open')$$, '42501',
+  'permission denied for table work', '…or add to it');
+select t.refused($$update public.inbox set read_at = now()$$, '42501', 'permission denied for table inbox', '…or change an inbox');
+select t.is((select count(*) from public.work where space_id = 'aiwtasks001'), t.truth('work', 'aiwtasks001'), 'cl reads T''s work');
+select t.person(:olive);
+select t.refused($$delete from public.work$$, '42501', 'permission denied for table work', 'nor can Olive: no deleting work');
+select t.refused($$delete from public.inbox$$, '42501', 'permission denied for table inbox', '…or inbox items');
+select t.refused($$insert into public.inbox (user_id, message) values ('00000000-0000-0000-0000-0000000000a1', 'x')$$, '42501',
+  'permission denied for table inbox', '…or adding one directly');
+select t.person(:ed);
+select t.is((select count(*) from public.work where space_id <> 'aiwedspace1'), 0, 'Ed reads no work of Olive''s');
+reset role;
+select t.is(t.truth('work', 'aiwtasks001'), 3, 'T''s tasks: A, D and E (a ping about B didn''t make it one; M moved)');
+
+-- An old token never works again. The same app, disconnected and connected again, is a new connection under the same
+-- client_id, so a token issued before the disconnect would name it too: it reads nothing and does nothing. A token
+-- issued after the reconnect works; one with no issue time, or a bad one, counts as old.
+set role authenticated;
+select t.person(:olive);
+insert into aiw_ids select 'tok', public.connect_ai('tok-test', 'Tok', 'other');
+select public.disconnect_ai((select id from aiw_ids where k = 'tok'));
+reset role;
+-- The person connects the app again a while later (here: the disconnect moves ten seconds back).
+update public.connections c set revoked_at = revoked_at - interval '10 seconds' from aiw_ids i where i.k = 'tok' and c.id = i.id;
+set role authenticated;
+select t.person(:olive);
+insert into aiw_ids select 'tok again', public.connect_ai('tok-test', 'Tok', 'other');
+reset role;
+select floor(extract(epoch from c.revoked_at))::bigint as tok_revoked from public.connections c, aiw_ids i
+  where i.k = 'tok' and c.id = i.id \gset
+set role authenticated;
+select t.ai_iat(:olive, 'tok-test', to_jsonb(:tok_revoked - 60));
+select t.sees_nothing('a token issued before the disconnect, after the app connected again');
+select t.refused($$select public.ai_ping('Still here')$$, '42501', 'this AI isn''t connected', '…and its calls are refused');
+select t.ai(:olive, 'tok-test');
+select t.sees_nothing('…a token with no iat counts as old');
+select t.ai_iat(:olive, 'tok-test', to_jsonb((:tok_revoked + 1)::text));
+select t.sees_nothing('…and one with a bad iat: a string');
+select t.ai_iat(:olive, 'tok-test', '-5');
+select t.sees_nothing('…negative');
+select t.ai_iat(:olive, 'tok-test', '1e15');
+select t.sees_nothing('…out of range');
+select t.ai_iat(:olive, 'tok-test', 'null');
+select t.sees_nothing('…null');
+-- Issued after the disconnect, though before the new connection was made (the app's sign-in gets its token, then
+-- the connection is recorded): it works.
+select t.ai_iat(:olive, 'tok-test', to_jsonb(:tok_revoked + 1));
+select t.is((select count(*) from public.folders where space_id = 'aiwtasks001'), t.truth('folders', 'aiwtasks001'),
+  'a token issued after the disconnect works: it reads T');
+insert into aiw_ids select 'tok ping', public.ai_ping('Back again');
+reset role;
+select t.is((select count(*) from public.inbox n, aiw_ids p, aiw_ids c where p.k = 'tok ping' and c.k = 'tok again'
+  and n.id = p.id and n.from_conn = c.id), 1, '…and acts as the new connection');
+
+-- Who reads a Space's log: its members, from when they joined, and always their own rows; an AI as its person. Olive's
+-- AI works in G while it's hers alone; then she shares it and Ed joins: he never sees what came before, which could
+-- name ideas deleted since.
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal) values ('aiwgrows001', 'G', 't', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('aiwgrowf001', 'aiwgrows001', 'G idea', 1, 1);
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwgrowf001');
+select t.person(:olive);
+select public.share_personal('aiwgrows001');
+insert into public.invites (space_id) values ('aiwgrows001');
+reset role;
+create temp table aiw_gcode as select code from public.invites where space_id = 'aiwgrows001';
+grant select on aiw_gcode to authenticated;
+select t.is(t.truth('activity', 'aiwgrows001'), 1, 'G''s log has cl''s claim from before');
+set role authenticated;
+select t.person(:ed);
+select public.join_space((select code from aiw_gcode), 'Ed');
+select t.is((select count(*) from public.activity where space_id = 'aiwgrows001'), 0, 'Ed joins G: none of its log from before');
+select t.person(:olive);
+select public.set_ai_allowed('aiwgrows001', true);
+select t.ai(:olive, 'claude-test');
+select public.ai_release('aiwgrowf001');
+select t.person(:ed);
+select t.is((select count(*) from public.activity where space_id = 'aiwgrows001'), 2,
+  '…but what came after: AIs let in, cl letting go');
+select t.ai(:ed, 'chatgpt-test');
+select t.is((select count(*) from public.activity where space_id = 'aiwgrows001'), 2, 'Ed''s AI goes by Ed''s join');
+select t.ai(:olive, 'claude-test');
+select t.is((select count(*) from public.activity where space_id = 'aiwgrows001'), 3, 'Olive''s AI reads all of it');
+select t.person(:olive);
+select t.is((select count(*) from public.activity where space_id = 'aiwgrows001'), 3, '…as Olive does');
+-- Ed's own rows he always reads: he takes G's idea and lets it go, leaves, and while he's out cl claims it. Back in,
+-- he reads his two rows from before, and nothing from while he was out.
+select t.person(:ed);
+select public.ai_claim('aiwgrowf001');
+select public.ai_release('aiwgrowf001');
+delete from public.members where space_id = 'aiwgrows001' and user_id = :ed;
+select t.ai(:olive, 'claude-test');
+select public.ai_claim('aiwgrowf001');
+select t.person(:olive);
+insert into public.invites (space_id) values ('aiwgrows001');
+reset role;
+delete from aiw_gcode;
+insert into aiw_gcode select code from public.invites where space_id = 'aiwgrows001' and used_at is null;
+set role authenticated;
+select t.person(:ed);
+select public.join_space((select code from aiw_gcode), 'Ed');
+select t.is((select count(*) from public.activity where space_id = 'aiwgrows001'), 2,
+  'Ed back in G: his own two rows, nothing from while he was out');
+select t.is((select count(*) from public.activity where space_id = 'aiwgrows001' and summary in ('Ed claimed this', 'Ed let this go')), 2,
+  '…named as he is in G');
+-- A Space shared again starts closed to AIs, and its owner chooses again: G was open to them; Ed leaves, G is Olive's
+-- alone again, then she shares it once more.
+delete from public.members where space_id = 'aiwgrows001' and user_id = :ed;
+select t.person(:olive);
+update public.spaces set personal = true where id = 'aiwgrows001';
+reset role;
+select t.is((select count(*) from public.spaces where id = 'aiwgrows001' and personal and ai_allowed), 1,
+  'G is Olive''s alone again, still marked open to AIs');
+set role authenticated;
+select t.person(:olive);
+select public.share_personal('aiwgrows001');
+select t.ai(:olive, 'claude-test');
+select t.is((select count(*) from public.folders where space_id = 'aiwgrows001'), 0, 'shared again: cl sees none of G');
+reset role;
+select t.is((select count(*) from public.spaces where id = 'aiwgrows001' and not personal and not ai_allowed), 1,
+  '…AIs can''t work there until Olive chooses again');
+
+-- gp is on B, and C waits on it (cl handed it on). Disconnecting gp leaves both with nobody on them.
+set role authenticated;
+select t.ai(:olive, 'gpt-test');
+select public.ai_claim('aiwtaskb001');
+select t.refused($$update public.activity set summary = 'x'$$, '42501', 'permission denied for table activity', 'gp can''t change the log');
+select t.refused($$delete from public.activity$$, '42501', 'permission denied for table activity', '…or delete from it');
+select t.ai(:olive, 'claude-test');
+select public.ai_hand_off('aiwtaskc001', 'Over to you', (select id from aiw_ids where k = 'gp'));
+reset role;
+select t.is((select count(*) from public.work w, aiw_ids i where i.k = 'gp' and w.holder_conn = i.id
+  and ((w.folder_id = 'aiwtaskb001' and w.state = 'claimed') or (w.folder_id = 'aiwtaskc001' and w.state = 'waiting'))), 2,
+  'gp is on B, and C waits on it');
+select t.is((select count(*) from public.inbox n, aiw_ids i where i.k = 'gp' and n.to_conn = i.id and n.folder_id = 'aiwtaskc001'
+  and n.message = 'Over to you'), 1, '…with the message in gp''s inbox');
+select t.is((select count(*) from public.activity where action = 'hand_off' and folder_id = 'aiwtaskc001'
+  and summary = 'Claude handed this to GPT'), 1, '…logged');
+insert into aiw_log select 'held', max(id), t.log_upto(max(id)) from public.activity;
+set role authenticated;
+select t.person(:olive);
+select public.disconnect_ai((select id from aiw_ids where k = 'gp'));
+reset role;
+select t.is((select count(*) from public.work where folder_id in ('aiwtaskb001', 'aiwtaskc001') and state = 'open'
+  and holder_user is null and holder_conn is null and claim_expires_at is null and since > now() - interval '5 seconds'), 2,
+  'disconnect_ai(gp): B and C have nobody on them');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'gp' and a.action = 'dropped'
+  and a.space_id = 'aiwtasks001' and a.folder_id in ('aiwtaskb001', 'aiwtaskc001') and a.user_id = :olive
+  and a.actor_user is null and a.actor_conn is null and a.summary = 'GPT was disconnected, so nobody is on this'
+  and a.ref = jsonb_build_object('connection', i.id)), 2, '…each logged in T');
+select t.is((select count(*) from public.activity a, aiw_ids i where i.k = 'gp' and a.action = 'disconnected'
+  and a.space_id is null and a.ref = jsonb_build_object('connection', i.id)), 1, '…and the disconnect in Olive''s own log');
+-- A handoff to gp that raced its disconnect (committing just after it) would leave a task waiting on it. The next call
+-- by anyone frees it.
+update public.work w set state = 'waiting', holder_user = :olive, holder_conn = i.id, since = now() from aiw_ids i
+  where i.k = 'gp' and w.folder_id = 'aiwtaskb001';
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused($$select public.ai_hand_off('aiwtaskd001', 'Yours', (select id from aiw_ids where k = 'gp'))$$, '22023',
+  'no such connection', 'cl can''t hand D to gp now: it''s disconnected');
+select t.refused($$select public.ai_ping('Hi', (select id from aiw_ids where k = 'gp'))$$, '22023', 'no such connection', '…or ping it');
+select public.ai_claim('aiwtaskd001');
+reset role;
+select t.is((select count(*) from public.work where folder_id = 'aiwtaskb001' and state = 'open' and holder_conn is null), 1,
+  'a task left waiting on a disconnected AI is freed by the next call');
+select t.is((select count(*) from public.activity where action = 'dropped' and folder_id = 'aiwtaskb001'), 2, '…and logged');
+
+-- cl is disconnected: what it held goes to nobody, and with its token still valid every call is refused.
+set role authenticated;
+select t.person(:olive);
+select public.disconnect_ai((select id from aiw_ids where k = 'cl'));
+reset role;
+select t.is((select count(*) from public.work where holder_conn = (select id from aiw_ids where k = 'cl')), 0, 'cl holds nothing now');
+select t.is((select count(*) from public.work where folder_id = 'aiwtaskd001' and state = 'open' and holder_user is null), 1,
+  '…D has nobody on it');
+delete from aiw_digest;
+insert into aiw_digest select t.digest();
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+select t.refused(stmt, '42501', 'this AI isn''t connected', 'revoked cl: ' || stmt) from (values
+  ($$select public.ai_claim('aiwtaskd001')$$), ($$select public.ai_release('aiwtaskd001', 'bye')$$),
+  ($$select public.ai_hand_off('aiwtaskd001', 'Yours')$$), ($$select public.ai_ping('Still here')$$),
+  ($$select public.ai_mark_read((select id from aiw_ids where k = 'ping gp'))$$),
+  ($$select public.ai_mark_done((select id from aiw_ids where k = 'to olive'))$$)) as v (stmt);
+select t.sees_nothing('revoked cl');
+reset role;
+select t.unchanged((select d from aiw_digest), 'revoked cl''s calls changed nothing');
+
+-- The log only grew: every row from before these calls, and every row they wrote, is as it was.
+select t.is((select count(*) from aiw_log where t.log_upto(upto) = d), 2, 'not one row of the log changed, through any of it');
+select t.is(((select max(id) from public.activity) > (select upto from aiw_log where k = 'held'))::int, 1, '…while it grew');
+
 -- ── Leave nothing behind ───────────────────────────────────────────────────────────────────────────────────────────
 -- Deleting the accounts deletes everything of theirs, connections and log included.
-select t.is((select count(*) from public.activity where user_id = :olive and space_id is null), 2, 'Olive''s own log has rows');
+-- Olive's own: old disconnected, "by old", cl's ping to gp, her 2,000-character ping, tok disconnected, tok's ping, gp
+-- disconnected, cl disconnected.
+select t.is((select count(*) from public.activity where user_id = :olive and space_id is null), 8, 'Olive''s own log has rows');
+select t.is(((select count(*) from public.work where space_id like 'aiw%') > 0 and (select count(*) from public.inbox) > 0)::int, 1,
+  'there''s work and inbox to delete');
 delete from auth.users where id in (:olive, :ed, :zed);
 select t.is((select count(*) from public.connections where user_id in (:olive, :ed, :zed)), 0, 'deleting an account deletes its connections');
 select t.is((select count(*) from public.activity where user_id in (:olive, :ed, :zed)), 0, '…and its log');
 select t.is((select count(*) from public.spaces where id like 'aiw%'), 0, '…and its Spaces');
+select t.is((select count(*) from public.work where space_id like 'aiw%'), 0, '…their work');
+select t.is((select count(*) from public.inbox where user_id in (:olive, :ed, :zed)), 0, '…and their inboxes');
 reset role;
 drop schema t cascade;
