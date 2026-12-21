@@ -2395,6 +2395,20 @@ select t.removal('a check-in was there all along', '{}', 'select 1', 'approved',
   $$insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status)
     values ('aiwpronook1', '$fo', $q, '$fs', '2026-12-25', 540, 30, 'user', 'planned')$$);
 select t.removal('a time, and she sets its travel', '{"schedule_id": "$fs"}', $$update public.schedules set travel_minutes = 5 where id = '$fs'$$, 'stale');
+-- Suggested again after she added a line, it's a new suggestion, about the idea as it is now: the old one is out of date,
+-- and approving the new one takes her line too.
+select t.idea('aiwproagain', 'aiwpronook1', 'Again');
+insert into aiw_ids select 'again', t.suggest('aiwproagain', '{"kind": "remove"}');
+insert into public.blocks (space_id, id, folder_id, kind, body, position) values ('aiwpronook1', 'aiwproagainx', 'aiwproagain', 'text', 'mine', 9000);
+insert into aiw_ids select 'again 2', t.suggest('aiwproagain', '{"kind": "remove"}');
+select t.is((select count(*) from aiw_ids a, aiw_ids b where a.k = 'again' and b.k = 'again 2' and a.id <> b.id), 1, 'suggested again: a new one');
+select t.says(t.status((select id from aiw_ids where k = 'again')), 'stale', '…the old one is out of date');
+select t.is((select count(*) from public.inbox n, aiw_ids s where s.k = 'again' and n.proposal_id = s.id and ((n.to_conn is null and n.done_at is not null)
+  or (n.to_conn is not null and n.message = 'Again was changed, so your suggestion is out of date'))), 2, '…done in her inbox, and cl is told');
+insert into aiw_ids select 'again 3', t.suggest('aiwproagain', '{"kind": "remove"}');
+select t.is((select count(*) from aiw_ids a, aiw_ids b where a.k = 'again 2' and b.k = 'again 3' and a.id = b.id), 1, '…the new one still stands');
+select t.says(public.approve_proposal((select id from aiw_ids where k = 'again 2')), 'approved', '…and is approved');
+select t.is(t.live('aiwproagain'), 0, '…her line goes too');
 reset role;
 
 -- A task is named by its Space: Twin is live in Nook and Attic. Told neither, cl is refused; told Attic, the suggestion
@@ -2455,11 +2469,109 @@ set role authenticated;
 select t.idea('aiwprosolo1', 'aiwpronook1', 'Solo');
 select t.idea('aiwprosolo1', 'aiwproattic', 'Solo');
 update public.folders set deleted_at = now() where id = 'aiwprosolo1' and space_id = 'aiwproattic';
+select t.idea('aiwprosolo1', 'aiwunsort01', 'Solo');
+update public.folders set deleted_at = now() where id = 'aiwprosolo1' and space_id = 'aiwunsort01';
+create temp table aiw_solo as select txid, deleted_at from public.folders where id = 'aiwprosolo1' and space_id = 'aiwunsort01'
+  union all select txid, deleted_at from public.blocks where folder_id = 'aiwprosolo1' and space_id = 'aiwunsort01';
 insert into aiw_ids select 'solo', t.suggest('aiwprosolo1', '{"kind": "remove"}');
 select t.says(public.approve_proposal((select id from aiw_ids where k = 'solo')), 'approved', 'Olive approves deleting Solo');
 reset role;
 select t.is((select count(*) from public.placements where folder_id = 'aiwprosolo1' and deleted_at is null), 0, '…it leaves every Space of hers');
 select t.is((select count(*) from public.folders where id = 'aiwprosolo1' and space_id = 'aiwproedown' and deleted_at is null), 1, '…and Ed''s stays');
+select t.is((select count(*) from (select txid, deleted_at from public.folders where id = 'aiwprosolo1' and space_id = 'aiwunsort01'
+  union all select txid, deleted_at from public.blocks where folder_id = 'aiwprosolo1' and space_id = 'aiwunsort01'
+  except all select * from aiw_solo) x), 0, '…and a deleted one of hers in no Space is left alone');
+
+-- A copy in no Space has no placement to keep it by, so it's sent again with the deletion, whole: Lone is live in Nook,
+-- and among Olive's ideas in no Space, with a line cl wrote and a check-in there, and a line, a time and a check-in that
+-- are deleted. Ed has one of the same id among his. Some of hers was last written by nobody (a row can be, by an upkeep job), which history would notice.
+select t.person(:ed);
+insert into public.spaces (id, name, color, personal, unsorted) values ('aiwproeduns', '', 't', true, true);
+select t.idea('aiwprolone1', 'aiwproeduns', 'Lone');
+select t.person(:olive);
+select t.idea('aiwprolone1', 'aiwpronook1', 'Lone');
+select t.idea('aiwprolone1', 'aiwunsort01', 'Lone, kept');
+delete from public.placements where folder_id = 'aiwprolone1' and space_id = 'aiwunsort01';
+insert into public.blocks (space_id, id, folder_id, kind, body, position, deleted_at) values
+  ('aiwunsort01', 'aiwprolone1x', 'aiwprolone1', 'text', 'gone long ago', 9, now());
+insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status) values
+  ('aiwunsort01', 'aiwprolone1o', 'aiwprolone1', 'aiwprolone1s', '2026-12-25', 540, 30, 'user', 'done');
+insert into public.schedules (space_id, id, folder_id, recur, days, start_minute, deleted_at) values
+  ('aiwunsort01', 'aiwprolone1y', 'aiwprolone1', 'daily', '', 60, now());
+insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status, deleted_at) values
+  ('aiwunsort01', 'aiwprolone1z', 'aiwprolone1', 'aiwprolone1y', '2026-12-24', 60, 30, 'user', 'done', now());
+set role authenticated;
+select t.ai(:olive, 'claude-test');
+insert into aiw_k select 'lone line', public.ai_add_note('aiwprolone1', 'cl wrote this', 'aiwunsort01')->>'block_id';
+reset role;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+update public.folders set color = 'x' where id = 'aiwprolone1' and space_id = 'aiwunsort01';
+update public.blocks set pinned = 0 where id = 'aiwprolone1b' and space_id = 'aiwunsort01';
+update public.schedules set travel_minutes = null where id = 'aiwprolone1t' and space_id = 'aiwunsort01';
+update public.occurrences set recovery_choice = null where id = 'aiwprolone1o' and space_id = 'aiwunsort01';
+set role authenticated;
+insert into aiw_ids select 'lone', t.suggest('aiwprolone1', '{"kind": "remove"}', 'aiwpronook1');
+insert into aiw_ids select 'lone kept', t.suggest('aiwprolone1', '{"kind": "remove"}', 'aiwunsort01');
+insert into aiw_ids select 'lone title', t.suggest('aiwprolone1', '{"kind": "title", "title": "Kept"}', 'aiwunsort01');
+insert into aiw_ids select 'lone tick', t.suggest('aiwprolone1', '{"kind": "block", "block_id": "aiwprolone1a", "checked": 1}', 'aiwunsort01');
+insert into aiw_ids select 'lone time', t.suggest('aiwprolone1',
+  '{"kind": "schedule", "schedule_id": "aiwprolone1s", "fields": {"start_minute": 5}}', 'aiwunsort01');
+reset role;
+select t.person(:olive);
+-- Every row of a copy, but for its stamp; and its fingerprints.
+create function t.copy(sid text, f text) returns text language sql as $$
+  select string_agg((x.r - array['txid', 'updated_at', 'updated_by'])::text || public.row_print(x.r), ' ' order by x.k) from (
+    select 'f', to_jsonb(r) from public.folders r where r.space_id = sid and r.id = f
+    union all select 'b' || r.id, to_jsonb(r) from public.blocks r where r.space_id = sid and r.folder_id = f
+    union all select 's' || r.id, to_jsonb(r) from public.schedules r where r.space_id = sid and r.folder_id = f
+    union all select 'o' || r.id, to_jsonb(r) from public.occurrences r where r.space_id = sid and r.folder_id = f) x (k, r)
+$$;
+insert into aiw_k select 'lone before', t.copy('aiwunsort01', 'aiwprolone1');
+insert into aiw_k select 'lone history', count(*)::text from public.history where space_id = 'aiwunsort01';
+insert into aiw_k select 'lone gone', txid::text from public.blocks where id = 'aiwprolone1x';
+insert into aiw_k select 'lone ed', string_agg(txid::text, ' ' order by id) from public.blocks where space_id = 'aiwproeduns';
+insert into aiw_k select 'lone cursor', pg_current_xact_id()::text;
+set role authenticated;
+select t.says(public.approve_proposal((select id from aiw_ids where k = 'lone')), 'approved', 'Olive approves deleting Nook''s Lone');
+insert into aiw_res select 'lone pull', public.pull_whole((select v from aiw_k where k = 'lone cursor'));
+reset role;
+create function t.pulled(what text, alive boolean) returns text language sql as $$
+  select string_agg((x->>'space_id') || ' ' || (x->>'id'), ', ' order by x->>'id') from aiw_res r, jsonb_array_elements(r.r->what) x
+    where r.k = 'lone pull' and coalesce(x->>'folder_id', x->>'id') = 'aiwprolone1' and (x->>'deleted_at' is null) = alive
+$$;
+select t.says(t.pulled('folders', false), 'aiwpronook1 aiwprolone1', 'her phone hears that Nook''s is gone');
+select t.says(t.pulled('blocks', false), 'aiwpronook1 aiwprolone1a, aiwpronook1 aiwprolone1b, aiwpronook1 aiwprolone1n', '…with its lines');
+select t.says(t.pulled('folders', true), 'aiwunsort01 aiwprolone1', '…and, in the same pull, that hers in no Space is live');
+select t.is((select count(*) from aiw_res r, jsonb_array_elements(r.r->'blocks') x where r.k = 'lone pull' and x->>'space_id' = 'aiwunsort01'
+  and x->>'folder_id' = 'aiwprolone1' and x->>'deleted_at' is null
+  and x->>'id' in ('aiwprolone1a', 'aiwprolone1b', 'aiwprolone1n', (select v from aiw_k where k = 'lone line'))), 4, '…with all its live lines, cl''s too');
+select t.says(t.pulled('schedules', true), 'aiwunsort01 aiwprolone1s, aiwunsort01 aiwprolone1t', '…its times');
+select t.says(t.pulled('occurrences', true), 'aiwunsort01 aiwprolone1o', '…and its check-in');
+select t.says(t.copy('aiwunsort01', 'aiwprolone1'), (select v from aiw_k where k = 'lone before'), 'nothing in it changed, nor any fingerprint');
+select t.says((select count(*)::text from public.history where space_id = 'aiwunsort01'), (select v from aiw_k where k = 'lone history'),
+  '…no history is kept of it');
+select t.says((select txid::text from public.blocks where id = 'aiwprolone1x'), (select v from aiw_k where k = 'lone gone'),
+  '…what''s deleted in it isn''t sent again');
+select t.says((select string_agg(txid::text, ' ' order by id) from public.blocks where space_id = 'aiwproeduns'), (select v from aiw_k where k = 'lone ed'),
+  '…and Ed''s own is left alone');
+select t.says(p.status || ' ' || public.still_holds(p), 'pending true', 'what waits on it still stands: ' || i.k) from aiw_ids i, public.proposals p
+  where p.id = i.id and i.k in ('lone kept', 'lone title', 'lone tick', 'lone time');
+-- History is kept as ever after that, in the same transaction too.
+begin;
+select t.person(:olive);
+select t.idea('aiwprolone2', 'aiwpronook1', 'Lone 2');
+select t.idea('aiwprolone2', 'aiwunsort01', 'Lone 2');
+select t.suggest('aiwprolone2', '{"kind": "remove"}', 'aiwpronook1');
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+update public.folders set color = 'x' where id = 'aiwprolone2' and space_id = 'aiwunsort01';
+select t.person(:olive);
+select t.says(public.approve_proposal((select id from public.proposals where folder_id = 'aiwprolone2')), 'approved', 'and Lone 2');
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+update public.folders set color = 'y' where id = 'aiwprolone2' and space_id = 'aiwunsort01';
+select t.is((select count(*) from public.history where space_id = 'aiwunsort01' and row_id = 'aiwprolone2' and old->>'updated_by' = :olive), 2,
+  'someone else''s edits before and after it both keep their history');
+rollback;
+select t.person(:olive);
 
 -- What a phone wouldn't keep, or Budge doesn't know, is refused before anything is written. So is a change to what isn't
 -- there, or what cl can't see. A person changes things herself.
@@ -2907,10 +3019,14 @@ insert into aiw_ids select 'pile title 2', (public.ai_propose_edit('aiwpropile1'
 reset role;
 select t.is((select count(distinct id) from aiw_ids where k in ('pile', 'pile line', 'pile line b', 'pile title 2')), 4,
   '…and so is one for another line, or with other words');
--- 95 more make 99; then a 100th.
+set role authenticated;
+select t.ai(:olive, 'piler-test');
+insert into aiw_ids select 'pile all', (public.ai_propose_edit('aiwpropile1', '{"kind": "remove"}')->>'proposal_id')::uuid;
+reset role;
+-- 94 more make 99; then a 100th.
 insert into public.proposals (user_id, conn_id, space_id, folder_id, target_table, target_id, change, base)
   select :olive, i.id, 'aiwpronook1', 'aiwpropile1', 'folders', 'aiwpropile1', jsonb_build_object('kind', 'title', 'title', n::text),
-    '{"space_id": "aiwpronook1", "title": "Pile"}' from generate_series(1, 95) n, aiw_ids i where i.k = 'piler';
+    '{"space_id": "aiwpronook1", "title": "Pile"}' from generate_series(1, 94) n, aiw_ids i where i.k = 'piler';
 set role authenticated;
 select t.ai(:olive, 'piler-test');
 insert into aiw_ids select 'pile 100', (public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "the 100th"}')->>'proposal_id')::uuid;
@@ -2918,6 +3034,14 @@ select t.refused($$select public.ai_propose_edit('aiwpropile1', '{"kind": "title
   '100 of your suggestions are waiting already: wait until some are decided', 'a 101st');
 select t.says(public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "the 100th"}')->>'proposal_id', (select id::text from aiw_ids where k = 'pile 100'),
   '…though the 100th again is just the 100th');
+-- One that's out of date gives its place to the same suggested again, and no more than that.
+select t.person(:olive);
+insert into public.blocks (space_id, id, folder_id, kind, body, position) values ('aiwpronook1', 'aiwpropile1x', 'aiwpropile1', 'text', 'mine', 9000);
+select t.ai(:olive, 'piler-test');
+insert into aiw_ids select 'pile all 2', (public.ai_propose_edit('aiwpropile1', '{"kind": "remove"}')->>'proposal_id')::uuid;
+select t.says(t.status(id), case k when 'pile all' then 'stale' else 'pending' end, 'at 100, ' || k) from aiw_ids where k in ('pile all', 'pile all 2');
+select t.refused($$select public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "the 101st"}')$$, 'P0001',
+  '100 of your suggestions are waiting already: wait until some are decided', '…still no 101st');
 select t.ai(:olive, 'claude-test');
 select public.ai_propose_edit('aiwpropile1', '{"kind": "title", "title": "cl isn''t held back"}');
 select t.person(:olive);

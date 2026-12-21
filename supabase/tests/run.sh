@@ -287,6 +287,17 @@ case "$out" in *"this is done"*) ;; *) fail "done race: the claim got: $out" ;; 
 r=$(psql -X -At -c "select state from public.work where folder_id = 'racedone001'")
 [ "$r" = done ] || fail "done race: the task is $r, want done"
 echo "ok done race: a task marked done at the same moment isn't claimed"
+# Cleo declines an out-of-date suggestion as its AI makes it again: hers stays declined, and the new one waits.
+idea raceagain01
+p=$(suggest raceagain01 '{"kind": "remove"}')
+psql -X -c "$person" -c "insert into public.blocks (space_id, id, folder_id, kind, body, position) values ('spaceclaims', 'raceagain01x', 'raceagain01', 'text', 'mine', 2048)" >/dev/null
+psql -X -c "$person" -c "begin; select public.decline_proposal('$p'); select pg_sleep(1); commit;" >/dev/null &
+sleeping
+p2=$(suggest raceagain01 '{"kind": "remove"}')
+wait
+r="$(status "$p") $(status "$p2")"
+[ "$r" = "declined pending" ] || fail "again race: '$r', want 'declined pending'"
+echo "ok again race: a suggestion declined as it's made again stays declined"
 # An AI fixes the title it just gave a task, while Cleo is changing it herself: the fix waits for hers, sees it isn't its
 # own title any more, and asks.
 f=$(psql -X -At -c "$(ai race-one)" -c "select public.ai_log_task('Tyle', 'spaceclaims')->>'folder_id'" | tail -1)

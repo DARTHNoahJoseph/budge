@@ -1295,15 +1295,20 @@ end $$;
 -- the idea is touched; new words date a line; a line goes with its own time; an idea goes with its lines, times,
 -- check-ins and the person's placements in every Space, each marked deleted. But an idea can be live in two of their
 -- Spaces under one id (a move half pulled, say), and removing one copy must leave the other where they put it: then only
--- the placement in this Space goes, or their phone would drop the idea they still have. Finishing or removing an idea
--- also finishes or frees its task. Internal: the callers check who's asking, and that the change fits, with the rows
--- locked.
+-- the placement in this Space goes, or their phone would drop the idea they still have. A copy among their ideas in no
+-- Space has no placement to keep it by; a phone keeps it only if it arrives live in the same pull as the deletion. So
+-- that copy is stamped again, whole: the idea, and its live lines, times and check-ins, since a line that doesn't arrive
+-- with it goes by the deleted copy's. Nothing in it changes, so nothing is kept in history, and what's suggested about it
+-- still stands. (Only there: in a shared Space it would put their name on other people's lines.)
+-- Finishing or removing an idea also finishes or frees its task. Internal: the callers check who's asking, and that the
+-- change fits, with the rows locked.
 create function public.apply_change(sid text, fid text, ch jsonb) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   t bigint := floor(extract(epoch from now()) * 1000)::bigint;
   what text := ch->>'kind';
   tm jsonb;
+  loose text; -- the Space of their ideas in no Space, if this one is live there too
 begin
   if ch = '{"kind": "remove"}' then
     update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
@@ -1316,6 +1321,17 @@ begin
     update public.schedules x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     update public.blocks x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     update public.occurrences x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
+    select s.id into loose from public.spaces s join public.folders x on x.space_id = s.id
+      where s.owner_id = auth.uid() and s.unsorted and x.id = fid and x.deleted_at is null;
+    if found then
+      -- The switch keep_history knows: whoever wrote these rows last, nobody is editing them now.
+      perform set_config('budge.blanking', loose, true);
+      update public.folders x set deleted_at = null where x.space_id = loose and x.id = fid and x.deleted_at is null;
+      update public.schedules x set deleted_at = null where x.space_id = loose and x.folder_id = fid and x.deleted_at is null;
+      update public.blocks x set deleted_at = null where x.space_id = loose and x.folder_id = fid and x.deleted_at is null;
+      update public.occurrences x set deleted_at = null where x.space_id = loose and x.folder_id = fid and x.deleted_at is null;
+      perform set_config('budge.blanking', '', true);
+    end if;
     return;
   end if;
   update public.folders x set touched_at = t, title = case when what = 'title' then ch->>'title' else x.title end,
@@ -1388,7 +1404,9 @@ create trigger stale_proposals after update on public.schedules for each row exe
 -- title, a line or the time is changed at once, and logged with its new fingerprint: {applied: true}. The 10 minutes run
 -- from when it was added, not from the last fix; finishing or removing always waits. A person changes things directly.
 -- Asking for what this AI already has waiting (the same change to the same row) gives that suggestion's id and stores
--- nothing; and at most 100 of one AI's wait at once, so nobody's inbox is buried.
+-- nothing, while that one still stands. If it doesn't (a line was added to an idea it would remove, say), it ends as out
+-- of date and this one takes its place, or the AI could never ask again. At most 100 of one AI's wait at once, so
+-- nobody's inbox is buried.
 create function public.ai_propose_edit(folder_id text, change jsonb, reason text default null, space text default null)
   returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -1407,6 +1425,7 @@ declare
   says text;
   pid uuid;
   own boolean; -- its own fresh addition, still as it left it
+  same public.proposals; -- the same, already waiting
 begin
   c := public.me_conn();
   if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
@@ -1445,9 +1464,13 @@ begin
     and exists (select 1 from public.activity a where a.space_id = f.space_id and a.folder_id = f.id and a.actor_conn = c
       and a.action in ('log_task', 'add_note') and a.ref->'prints' ? (tbl || ':' || tid) and a.at > now() - interval '10 minutes');
   if not own then
-    select x.id into pid from public.proposals x where x.conn_id = c and x.status = 'pending' and x.space_id = f.space_id
-      and x.target_table = tbl and x.target_id = tid and x.change = ch;
-    if found then return jsonb_build_object('proposal_id', pid); end if;
+    -- Locked, so one being declined right now is left declined.
+    select * into same from public.proposals x where x.conn_id = c and x.status = 'pending' and x.space_id = f.space_id
+      and x.target_table = tbl and x.target_id = tid and x.change = ch for update;
+    if found then
+      if public.still_holds(same) then return jsonb_build_object('proposal_id', same.id); end if;
+      perform public.end_proposal(same.id, 'stale', public.idea_name(f.title) || ' was changed, so your suggestion is out of date');
+    end if;
     if (select count(*) from public.proposals x where x.conn_id = c and x.status = 'pending') >= 100 then
       raise exception '100 of your suggestions are waiting already: wait until some are decided' using errcode = 'P0001';
     end if;

@@ -527,3 +527,59 @@ test('deleting one of two live copies of an idea leaves the other on the phone, 
     assert.deepEqual(keys(r.changes).filter((k) => !k.includes('spaces:nook') && !/^\+spaces:/.test(k)), [`-folder_spaces:${f}/nook`], home);
   }
 });
+
+test('deleting an idea from a Space, when it’s also live in no Space, leaves that one on the phone, whole', () => {
+  // What the server's pull_whole sends after Olive approves an AI's suggestion to delete Lone from Nook, while a copy is
+  // also live among her ideas in no Space (copied from a run of supabase/tests, cut to those Spaces): Nook's rows,
+  // deleted, and in the same pull the whole of the other, live. A phone has no link to keep that one by, so without it
+  // here the idea would go. Lines and times have the same ids in both; one line is Nook's alone, one the other's alone.
+  const olive = '00000000-0000-0000-0000-0000000000a1';
+  const at = '2026-12-21T18:38:30.557051-05:00';
+  const f = 'aiwprolone1';
+  const stamped = { folder_id: f, created_by: olive, updated_at: at, updated_by: olive };
+  const nook = { ...stamped, space_id: 'aiwpronook1', deleted_at: at };
+  const none = { ...stamped, space_id: 'aiwunsort01', deleted_at: null };
+  const space = (id: string, name: string, unsorted: boolean) => ({ id, name, color: 't', symbol: null, owner_id: olive, personal: true, unsorted, ai_allowed: false, client_ref: null, created_by: olive, updated_at: at, updated_by: olive });
+  const folder = (space_id: string, title: string, deleted_at: string | null) => ({ id: f, kind: null, color: null, title, symbol: null, gravity: null, space_id, created_at: 1, created_by: olive, deleted_at, touched_at: 1, updated_at: at, updated_by: olive, completed_at: null, notes_custom: 0 });
+  const line = (id: string, body: string, position: number) => ({ id, body, kind: 'check', pinned: 0, checked: 0, position, edited_at: null, created_at: 1, author_conn: null });
+  const weekly = { id: 'aiwprolone1s', date: null, days: '1,5', recur: 'weekly', block_id: null, assigned_to: null, start_minute: 540, travel_source: null, travel_minutes: null, duration_minutes: 30 };
+  const once = { id: 'aiwprolone1t', date: '2026-12-30', days: '', recur: 'once', block_id: 'aiwprolone1a', assigned_to: null, start_minute: 600, travel_source: null, travel_minutes: null, duration_minutes: 60 };
+  const a = line('aiwprolone1a', 'buy washer', 1024);
+  const b = line('aiwprolone1b', 'call Ed', 2048);
+  const fromServer = {
+    cursor: '1721',
+    spaces: [space('aiwunsort01', '', true), space('aiwpronook1', 'Nook', false)],
+    members: [],
+    folders: [folder('aiwpronook1', 'Lone', at), folder('aiwunsort01', 'Lone, kept', null)],
+    blocks: [
+      ...[a, b, line('aiwprolone1z', 'only in Nook', 3072)].map((x) => ({ ...x, ...nook })),
+      ...[a, { ...line('2637d05c83ea3619c8f02a73', 'cl wrote this', 4096), kind: 'text', author_conn: 'a2322d88-7475-4fe7-8e32-0697bc5b1de8' }, b].map((x) => ({ ...x, ...none })),
+    ],
+    schedules: [{ ...weekly, ...nook }, { ...once, ...nook }, { ...weekly, ...none }, { ...once, ...none }],
+    occurrences: [{ id: 'aiwprolone1o', date: '2026-12-25', origin: 'user', status: 'done', schedule_id: 'aiwprolone1s', completed_at: null, start_minute: 540, recovery_choice: null, duration_minutes: 30, assigned_to: null, ...none }],
+    placements: [{ owner_id: olive, space_id: 'aiwpronook1', folder_id: f, deleted_at: at, updated_at: at }],
+  } as unknown as Pulled;
+  const own = (server: string) => ({ server, owner: true, personal: true as const });
+  const state: SyncState = { cursor: '5', spaces: { [UNSORTED]: own('aiwunsort01'), nook: own('aiwpronook1') } };
+  const p = phone(
+    {
+      spaces: [{ id: 'nook' }], folders: [{ id: f }], blocks: ['aiwprolone1a', 'aiwprolone1b', 'aiwprolone1z'].map((id) => ({ id, folder_id: f })),
+      schedules: [{ id: 'aiwprolone1s', folder_id: f }, { id: 'aiwprolone1t', folder_id: f }], occurrences: [{ id: 'aiwprolone1o', folder_id: f }],
+    },
+    { [f]: ['nook'] },
+  );
+  // Whichever of the two copies this phone takes for its home, and whichever the server lists first.
+  for (const home of ['aiwpronook1', 'aiwunsort01']) {
+    for (const flip of [false, true]) {
+      const order = <T,>(rows: T[]) => (flip ? [...rows].reverse() : rows);
+      const pull = { ...fromServer, folders: order(fromServer.folders), blocks: order(fromServer.blocks), schedules: order(fromServer.schedules) };
+      const r = incoming(pull, p, state, olive, new Map(), 1, new Set(), true, new Map([[f, home]]));
+      assert.deepEqual(keys(r.changes.filter((c) => c.table !== 'spaces')).sort(), [
+        '+blocks:2637d05c83ea3619c8f02a73', '+blocks:aiwprolone1a', '+blocks:aiwprolone1b', `+folders:${f}`,
+        '+occurrences:aiwprolone1o', '+schedules:aiwprolone1s', '+schedules:aiwprolone1t', '-blocks:aiwprolone1z', `-folder_spaces:${f}/nook`,
+      ], `home ${home}, ${flip ? 'reversed' : 'in order'}`);
+      assert.equal(r.changes.find((c) => c.table === 'folders')!.row!.title, 'Lone, kept');
+      assert.deepEqual(r.departed, []);
+    }
+  }
+});
