@@ -10,9 +10,8 @@ import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { Row } from '../data/rows';
 import type { Pulled } from '../logic/sync/incoming';
-import type { Remote } from './engine';
+import type { BatchResult, Remote } from './engine';
 
 const URL = 'https://cjqqpokymxlrwvbjlllr.supabase.co';
 const KEY = 'sb_publishable_Yan9nJQQZQ_YPS54uvikbQ_6P_7_k6a';
@@ -94,15 +93,10 @@ export const remote: Remote = {
     // pull_whole: every Space you're in, your own too (pull leaves those out, for builds from before them).
     return check(await supabase().rpc('pull_whole', { since: cursor })) as Pulled;
   },
-  async upsert(table, rows: Row[]) {
-    check(await supabase().from(table).upsert(rows, { onConflict: 'space_id,id' }));
-  },
-  async patch(table, spaceId, id, fields) {
-    // Only a live row: a change for one deleted meanwhile comes back as 0, and the engine sends the row whole.
-    return (check(await supabase().from(table).update(fields).eq('space_id', spaceId).eq('id', id).is('deleted_at', null).select('id')) as unknown[]).length;
-  },
-  async tombstone(table, spaceId, ids) {
-    check(await supabase().from(table).update({ deleted_at: new Date().toISOString() }).eq('space_id', spaceId).in('id', ids));
+  async pushBatch(ops) {
+    // push_batch: the whole batch in one transaction, so another phone of yours never pulls half of it.
+    const r = check(await supabase().rpc('push_batch', { ops })) as { results?: BatchResult[] } | null;
+    return r?.results ?? [];
   },
   async createSpace(fields) {
     return (check(await supabase().from('spaces').insert(fields).select('id').single()) as { id: string }).id;
@@ -120,13 +114,6 @@ export const remote: Remote = {
     if (!me) throw new Error('not signed in');
     // Row-level security lets the owner delete others' member rows; their placements there go with them (a trigger).
     check(await supabase().from('members').delete().eq('space_id', spaceId).neq('user_id', me));
-  },
-  async place(rows) {
-    // Owner is the signed-in person (the column's default); an existing one comes back from a tombstone.
-    check(await supabase().from('placements').upsert(rows.map((r) => ({ ...r, deleted_at: null })), { onConflict: 'owner_id,space_id,folder_id' }));
-  },
-  async unplace(spaceIds, folderIds) {
-    check(await supabase().from('placements').update({ deleted_at: new Date().toISOString() }).in('space_id', spaceIds).in('folder_id', folderIds));
   },
   async disableWhole() {
     check(await supabase().rpc('disable_whole'));

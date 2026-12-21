@@ -298,3 +298,19 @@ test('rehome: a home moving to a Space just shared re-sends your placement where
   assert.ok(fromNone.includes(`tombstone folders:f1@${UNSORTED}`));
   assert.deepEqual(fromNone.filter((k) => k.includes('placements')), []);
 });
+
+// The placement sent again with a move only re-stamps your placement there: sent late (after you took the idea out of
+// that Space on another phone), it must never bring the link back. A placement for a link you make is a real one.
+test('the placement sent again with a move is a re-stamp; one for a new link isn’t', () => {
+  const rows = { folders: [folder('f1')] };
+  const out = outgoing([fs('f1', 's')], view(rows, { f1: ['p'] }), view(rows, { f1: ['p', 's'] }), on, new Map([['f1', 'p']]), personal);
+  assert.deepEqual(out.filter((p) => p.table === 'placements'), [
+    { kind: 'whole', table: 'placements', id: 'f1', spaceId: 'p', row: { folder_id: 'f1', restamp: 1 } },
+    { kind: 'whole', table: 'placements', id: 'f1', spaceId: 's', row: { folder_id: 'f1' } },
+  ]);
+  const m = new Map([['p', 'a1'], ['q', 'a2'], [UNSORTED, 'u1']]);
+  const re = rehome(view(rows, { f1: ['p', 'q'] }), ['f1'], m, m, new Map([['f1', 'p']]), new Set(['p', UNSORTED]), new Set(['p', 'q', UNSORTED]));
+  assert.deepEqual(re.filter((p) => p.table === 'placements'), [
+    { kind: 'whole', table: 'placements', id: 'f1', spaceId: 'p', row: { folder_id: 'f1', restamp: 1 } },
+  ]);
+});

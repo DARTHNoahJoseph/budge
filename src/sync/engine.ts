@@ -18,13 +18,13 @@
 import type { Row, Table } from '../data/rows';
 import type { Pending, Store } from '../data/store';
 import {
-  homeSpace, homesAfter, outgoing, rehome, serverRow,
+  homeSpace, homesAfter, isRestamp, outgoing, rehome, serverRow,
   type Homes, type Push, type PushTable, type SharedMap, type SyncTable, type View,
 } from '../logic/sync/outgoing';
 import { incoming, waitingFrom, type Member, type Pulled, type SyncState } from '../logic/sync/incoming';
 import { nextHomes } from '../logic/sync/homes';
 import {
-  fitName, homesKv, isPermanent, ME_KEY, MEMBERS_KEY, personalOf, readHomes, readMembers, readState, sharedMap, SYNC_KEY,
+  fitName, homesKv, ME_KEY, MEMBERS_KEY, personalOf, readHomes, readMembers, readState, sharedMap, SYNC_KEY,
 } from './state';
 import { createWhole, wholeOn, WHOLE_KEY, WHOLE_SWEEP_KEY, WHOLE_TODO_KEY } from './whole';
 
@@ -48,24 +48,54 @@ export function syncHook(shared: () => SharedMap, personal: () => ReadonlySet<st
   };
 }
 
-type ContentTable = Exclude<SyncTable, 'spaces'>;
+export type ContentTable = Exclude<SyncTable, 'spaces'>;
 const CONTENT: readonly PushTable[] = ['folders', 'blocks', 'schedules', 'occurrences'];
+
+/** A placement as the server keys it: this person's link from an idea to a Space (server id). */
+export type PlacementKey = { space_id: string; folder_id: string };
+
+/**
+ * One write in a batch (push_batch on the server, supabase/migrations/20261221000001_whole_followups.sql):
+ * - `upsert`: insert rows, or overwrite the keys each one has (each carries its server space_id);
+ * - `patch`: change only these fields of one row, while it's live (its result counts 0 if the server doesn't have it);
+ * - `tombstone`: mark rows deleted;
+ * - `space`: a Space's name, color and symbol;
+ * - `place`: this person's placements, made or back after a tombstone;
+ * - `restamp`: this person's placements stamped again, only those still live (never made, never brought back);
+ * - `unplace`: these ideas' placements in these Spaces (each idea's in each Space) marked deleted.
+ */
+export type BatchOp =
+  | { op: 'upsert'; table: ContentTable; rows: Row[] }
+  | { op: 'patch'; table: ContentTable; space_id: string; id: string; fields: Row }
+  | { op: 'tombstone'; table: ContentTable; space_id: string; ids: string[] }
+  | { op: 'space'; id: string; fields: Row }
+  | { op: 'place' | 'restamp'; rows: PlacementKey[] }
+  | { op: 'unplace'; space_ids: string[]; folder_ids: string[] };
+
+/**
+ * What the server did with one op. Done: `count` is how many rows a single update changed; `refused`, the indexes of
+ * the rows of an upsert or place it tried one by one and refused. Not done: refused for good, with the error's code.
+ */
+export type BatchResult = { ok: true; count?: number; refused?: number[] } | { ok: false; code: string };
 
 export interface Remote {
   /** The signed-in person's id, or null. */
   me(): string | null;
   /** Everything that changed in every Space you're in since the cursor, your own included (pull_whole). */
   pull(cursor: string): Promise<Pulled>;
-  /** Insert rows, or overwrite them whole (each carries its server space_id). */
-  upsert(table: ContentTable, rows: Row[]): Promise<void>;
-  /** Change only these fields of one row; resolves how many rows that was (0: the server doesn't have it). */
-  patch(table: ContentTable, spaceId: string, id: string, fields: Row): Promise<number>;
-  /** Mark rows deleted. */
-  tombstone(table: ContentTable, spaceId: string, ids: string[]): Promise<void>;
+  /**
+   * One batch of writes, applied in order in one transaction: another phone's pull sees all of it or none of it.
+   * Resolves one result per op; a write the server refuses for good comes back refused, alone. If it rejects, none of
+   * the batch landed.
+   */
+  pushBatch(ops: BatchOp[]): Promise<BatchResult[]>;
   /** `client_ref`: the phone's tag for finding it after a lost answer. `unsorted` is refused (23505) if there's one. */
   createSpace(fields: { name: string; color: string; symbol: string | null; client_ref?: string; personal?: boolean; unsorted?: boolean }): Promise<string>;
-  /** Name, color, symbol; or `personal: true` (whole-Budge sync; only the owner, and never with anyone else in it). */
-  updateSpace(id: string, fields: Row | { personal: true }): Promise<void>;
+  /**
+   * Whole-Budge sync: a shared Space of yours becomes yours alone again (only the owner, and never with anyone else in
+   * it). A Space's name, color and symbol go up in a batch.
+   */
+  updateSpace(id: string, fields: { personal: true }): Promise<void>;
   /**
    * Owner only: one of your own Spaces kept on the server stops being personal, to be shared — what was deleted in it
    * is blanked first, so whoever joins gets none of it (share_personal).
@@ -75,10 +105,6 @@ export interface Remote {
   deleteSpace(id: string): Promise<void>;
   /** Owner only: everyone else leaves this Space (their placements in it go too). */
   removeOthers(spaceId: string): Promise<void>;
-  /** This person's placements: an idea shown in a Space (made, or back after a tombstone). */
-  place(rows: { space_id: string; folder_id: string }[]): Promise<void>;
-  /** Mark these ideas' placements in these Spaces deleted (each idea's in each Space), in one write. */
-  unplace(spaceIds: string[], folderIds: string[]): Promise<void>;
   /** Deletes this person's server copy in one step: every placement and every personal Space (unsorted too). */
   disableWhole(): Promise<void>;
   invite(spaceId: string): Promise<string>;
@@ -87,22 +113,27 @@ export interface Remote {
 }
 
 /**
- * Parents before children: a line needs its folder there first; an occurrence, its schedule. An idea's placements
- * taken away go before its row (`unplace`; all of one idea's in one write), new ones after it: another phone of yours
- * that pulls between two of these writes never sees an idea deleted from its home while it still seems to be in
- * another of your Spaces (it would keep it, and send it back).
+ * The order of a batch's writes. Parents before children: a line needs its folder there first; an occurrence, its
+ * schedule. An idea's placements taken away go before its row (`unplace`; all of one idea's in one write), new ones
+ * after it. A batch is one transaction, so no pull lands between its writes; the order still holds within it, and for
+ * an action whose writes are split across two batches (a queue longer than one), another phone of yours that pulls
+ * between them never sees an idea deleted from its home while it still seems to be in another of your Spaces (it would
+ * keep it, and send it back).
  */
 const ORDER: (PushTable | 'unplace')[] = ['spaces', 'unplace', 'folders', 'placements', 'schedules', 'blocks', 'occurrences'];
 
 /**
  * Folds one row's queued writes into the one that has the same effect: a whole row with later patches merged in, the
- * latest tombstone, or the patches merged.
+ * latest tombstone, or the patches merged. A re-stamp only keeps a live placement live, so it never takes the place of
+ * a placement or a tombstone queued for the same link (that would undo a removal, or drop an add); a later one takes
+ * its place.
  */
 export function fold(items: readonly Pending[]): Map<string, Push> {
   const out = new Map<string, Push>();
   for (const p of items) {
     const key = `${p.table}\u0001${p.spaceId}\u0001${p.id}`;
     const had = out.get(key);
+    if (had && isRestamp(p)) continue;
     if (p.kind !== 'patch' || !had || had.kind === 'tombstone') out.set(key, p.kind === 'patch' && had?.kind === 'tombstone' ? had : p);
     else out.set(key, { ...had, row: { ...had.row, ...p.row } });
   }
@@ -183,35 +214,6 @@ export function createSync(
   tell(state());
   const wholeSync = createWhole({ store, remote, state, on, tell, pull, stopping: () => stopping });
 
-  // A write the server refuses for good is dropped (the phone keeps its own copy); anything else is retried later.
-  async function attempt(send: () => Promise<void>): Promise<void> {
-    try {
-      await send();
-    } catch (e) {
-      if (!isPermanent(e)) throw e;
-    }
-  }
-
-  async function sendRows(table: ContentTable, rows: Row[]): Promise<void> {
-    if (!rows.length) return;
-    try {
-      await remote.upsert(table, rows);
-    } catch (e) {
-      if (!isPermanent(e)) throw e;
-      if (rows.length > 1) for (const r of rows) await sendRows(table, [r]); // one bad row can't hold up the rest
-    }
-  }
-
-  async function sendPlacements(rows: { space_id: string; folder_id: string }[]): Promise<void> {
-    if (!rows.length) return;
-    try {
-      await remote.place(rows);
-    } catch (e) {
-      if (!isPermanent(e)) throw e;
-      if (rows.length > 1) for (const r of rows) await sendPlacements([r]); // one refused can't hold up the rest
-    }
-  }
-
   /**
    * A row as it's sent whole to a Space (phone id). A time or check-in keeps who it's for only if that person is in the
    * Space (in your own Spaces, only you): the server refuses any other (assigned_to must be a member there), and a
@@ -225,17 +227,41 @@ export function createSync(
     return there ? row : { ...row, assigned_to: null };
   }
 
-  /** Rows sent whole to the Space each lives in now (skipping any whose Space no longer syncs). */
-  async function sendWhole(pushes: Push[]): Promise<void> {
-    const s = state();
-    const members = readMembers(store.getState().kv);
-    for (const w of pushes) {
-      if (!s.spaces[w.spaceId]) continue;
-      const t = w.table as ContentTable;
-      await sendRows(t, [{ ...fit(t, w.row!, w.spaceId, s, members), space_id: s.spaces[w.spaceId].server, deleted_at: null }]);
-    }
+  /**
+   * Sends one batch in one call. A write the server refuses for good comes back refused and is dropped (the phone keeps
+   * its own copy); anything else rejects, nothing in the batch landed, and it's all sent again later. An answer that
+   * doesn't account for every write counts as a failure.
+   */
+  async function send(ops: BatchOp[]): Promise<BatchResult[]> {
+    if (!ops.length) return [];
+    const results = await remote.pushBatch(ops);
+    if (!Array.isArray(results) || results.length !== ops.length) throw new Error('push_batch answered for the wrong number of writes');
+    return results;
   }
 
+  /**
+   * Rows sent whole to the Space each lives in now (skipping any whose Space no longer syncs): one upsert per table, in
+   * `ORDER` (a folder before its lines). A whole row is also back from the dead if it was deleted there.
+   */
+  function wholeOps(pushes: Push[]): BatchOp[] {
+    const s = state();
+    const members = readMembers(store.getState().kv);
+    const byTable = new Map<PushTable | 'unplace', Map<string, Row>>();
+    for (const w of pushes) {
+      if (!s.spaces[w.spaceId] || !w.row) continue;
+      const t = w.table as ContentTable;
+      const server = s.spaces[w.spaceId].server;
+      const rows = byTable.get(t) ?? new Map<string, Row>();
+      rows.set(`${server}\u0001${w.id}`, { ...fit(t, w.row, w.spaceId, s, members), space_id: server, deleted_at: null });
+      byTable.set(t, rows);
+    }
+    return ORDER.flatMap((t): BatchOp[] => (byTable.has(t) ? [{ op: 'upsert', table: t as ContentTable, rows: [...byTable.get(t)!.values()] }] : []));
+  }
+
+  /**
+   * Sends what's queued, a batch of up to 200 at a time, each in one transaction: another phone of yours that pulls
+   * meanwhile sees all of a batch or none of it (never an idea's new home row without its old home's tombstone).
+   */
   async function push(): Promise<void> {
     for (;;) {
       const batch = store.pendingPushes(200);
@@ -257,6 +283,9 @@ export function createSync(
         byTable.set(p.table, [...(byTable.get(p.table) ?? []), p]);
       }
       const server = (p: Push) => spaces[p.spaceId].server;
+      const ops: BatchOp[] = [];
+      // Where each patch is in `ops`, to read its answer.
+      const patched: { at: number; table: ContentTable; id: string }[] = [];
       for (const table of ORDER) {
         if (table === 'unplace') {
           const off = new Map<string, Set<string>>(); // idea → the Spaces it leaves
@@ -268,43 +297,46 @@ export function createSync(
             g.ids.push(f);
             bySpaces.set(spaces.join('\u0001'), g);
           }
-          for (const g of bySpaces.values()) await attempt(() => remote.unplace(g.spaces, g.ids));
+          for (const g of bySpaces.values()) ops.push({ op: 'unplace', space_ids: g.spaces, folder_ids: g.ids });
           continue;
         }
         const items = byTable.get(table) ?? [];
         if (table === 'spaces') {
-          for (const p of items) if (p.row) await attempt(() => remote.updateSpace(spaces[p.spaceId].server, spaceFields(p.row!)));
+          for (const p of items) if (p.row) ops.push({ op: 'space', id: server(p), fields: spaceFields(p.row) });
           continue;
         }
         if (table === 'placements') {
-          await sendPlacements(items.filter((p) => p.kind === 'whole').map((p) => ({ space_id: server(p), folder_id: p.id })));
+          // Placements made (or back after a tombstone), then those only re-stamped (never made, never brought back).
+          for (const op of ['place', 'restamp'] as const) {
+            const rows = items.filter((p) => p.kind === 'whole' && isRestamp(p) === (op === 'restamp')).map((p) => ({ space_id: server(p), folder_id: p.id }));
+            if (rows.length) ops.push({ op, rows });
+          }
           continue;
         }
         const t = table as ContentTable;
         // A whole row is also back from the dead if it was deleted there (an Undo, or a folder back in the Space).
-        await sendRows(t, items.filter((p) => p.kind === 'whole').map((p) => ({ ...fit(t, p.row!, p.spaceId, st, members), space_id: server(p), deleted_at: null })));
+        const rows = items.filter((p) => p.kind === 'whole').map((p) => ({ ...fit(t, p.row!, p.spaceId, st, members), space_id: server(p), deleted_at: null }));
+        if (rows.length) ops.push({ op: 'upsert', table: t, rows });
         for (const p of items) {
           if (p.kind !== 'patch') continue;
-          // A change for a row the server never got (its whole copy was lost or refused): send the row as it is now.
-          await attempt(async () => {
-            if ((await remote.patch(t, server(p), p.id, p.row!)) > 0) return;
-            const view = store.syncView();
-            const now = view.get(t, p.id);
-            const f = now && String(t === 'folders' ? now.id : now.folder_id);
-            const homes = readHomes(store.getState().kv);
-            const s = state();
-            if (!now || !f || homeSpace(view.spacesOf(f), synced(s), homes.get(f), personalOf(s), new Set()) === null) return;
-            // Sent whole to where it lives now (which may not be where the change was queued); a folder brings its lines.
-            await sendWhole(revived(view, [{ table: t, id: p.id }], synced(s), homes, personalOf(s)));
-          });
+          patched.push({ at: ops.length, table: t, id: p.id });
+          ops.push({ op: 'patch', table: t, space_id: server(p), id: p.id, fields: p.row });
         }
         const gone = new Map<string, string[]>();
         for (const p of items) if (p.kind === 'tombstone') gone.set(server(p), [...(gone.get(server(p)) ?? []), p.id]);
-        for (const [space, ids] of gone) await attempt(() => remote.tombstone(t, space, ids));
+        for (const [space, ids] of gone) ops.push({ op: 'tombstone', table: t, space_id: space, ids });
       }
-      if (strays.size) {
+      const results = await send(ops);
+      // A change for a row the server doesn't have (its whole copy was lost or refused, or it was deleted there), and
+      // the strays: each sent whole to where it lives now (which may not be where it was queued), a folder with its
+      // lines, in a second call.
+      const missing = patched.filter(({ at }) => {
+        const r = results[at];
+        return r.ok && r.count === 0;
+      });
+      if (missing.length || strays.size) {
         const s = state();
-        await sendWhole(revived(store.syncView(), [...strays.values()], synced(s), readHomes(store.getState().kv), personalOf(s)));
+        await send(wholeOps(revived(store.syncView(), [...missing, ...strays.values()], synced(s), readHomes(store.getState().kv), personalOf(s))));
       }
       store.donePushes(batch[batch.length - 1].seq);
     }
@@ -356,9 +388,10 @@ export function createSync(
     if (byRows) for (const d of r.departed) touched.add(d.folder);
     // (A Space's personal flag can change with the same server id: rehome compares the flags before and after.)
     const folders = allFolders(view, was, r.state).filter((f) => !touched.has(f));
-    // rehome works from the phone as it was before this pull, so it can send again your placement in a Space this pull
+    // rehome works from the phone as it was before this pull, so it can re-stamp your placement in a Space this pull
     // takes the idea out of (taken out on another phone of yours: its placement's tombstone goes up before the idea's
-    // rows, so a pull between them has only the tombstone). That placement is never sent: it would put the idea back.
+    // rows, so a pull between two batches of them has only the tombstone). That one isn't sent: there's nothing left
+    // there to keep (and a re-stamp never brings a placement back anyway).
     const unlinked = new Set(r.changes.filter((c) => c.table === 'folder_spaces' && !c.row).map((c) => c.key));
     const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was)).filter(
       (p) => !(p.table === 'placements' && p.kind === 'whole' && unlinked.has(`${p.id}\u0000${p.spaceId}`)),

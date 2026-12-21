@@ -17,7 +17,7 @@
  * when `shared` has `UNSORTED`; with it absent, nothing here differs from before. A folder's home prefers a Space
  * that's really shared over a personal one (so others see it), then a personal one, then `UNSORTED`. Every Space an
  * idea is in is also written as a *placement* (phone Space id, folder id), so the whole phone can be rebuilt. A home that
- * moves away from a Space the idea stays in sends that placement again with the move (`stillIn`).
+ * moves away from a Space the idea stays in re-stamps that placement with the move (`stillIn`).
  *
  * Pure: it's given the rows before and after one action, and returns the writes for the server.
  */
@@ -46,7 +46,8 @@ export type PushTable = SyncTable | 'placements';
  * - `whole`: the row as it is (new here, back after an undo, or arriving in a Space) — inserted or overwritten;
  * - `patch`: only these fields changed;
  * - `tombstone`: it's gone.
- * A placement's `id` is the folder, `spaceId` the phone Space it's in, and `row` is `{ folder_id }` (or null).
+ * A placement's `id` is the folder, `spaceId` the phone Space it's in, and `row` is `{ folder_id }` (or null), or
+ * `{ folder_id, restamp: 1 }` for a re-stamp (`restamp`).
  */
 export type Push =
   | { kind: 'whole' | 'patch'; table: PushTable; id: string; spaceId: string; row: Row }
@@ -125,14 +126,27 @@ function folderOf(table: SyncTable, row: Row): string {
 }
 
 /**
- * An idea whose home moved away from a Space it's still in (whole-Budge sync on): your placement there is sent again.
+ * A placement only stamped again: the server touches it only if it's still live there, so your other phones pull it
+ * again. It never makes one, and never brings back one that's been taken away, so sent late (after you took the idea
+ * out of that Space on another phone) it can't put the idea back. A queued placement or tombstone for the same link
+ * always wins over it (engine.ts `fold`).
+ */
+export function restamp(folderId: string, spaceId: string): Push {
+  return { kind: 'whole', table: 'placements', id: folderId, spaceId, row: { folder_id: folderId, restamp: 1 } };
+}
+export function isRestamp(p: { kind: string; table: string; row: Row | null }): boolean {
+  return p.table === 'placements' && p.kind === 'whole' && p.row?.restamp === 1;
+}
+
+/**
+ * An idea whose home moved away from a Space it's still in (whole-Budge sync on): your placement there is re-stamped.
  * Your other phones (and this one, when its own writes come back) read the tombstone of its row in that Space as the
- * idea leaving it, and your placement there, written long before, isn't pulled again with it. Sent again with the
+ * idea leaving it, and your placement there, written long before, isn't pulled again with it. Re-stamped with the
  * move, it is (with the tombstone, or in the next pull), and the idea stays in that Space everywhere.
  */
 function stillIn(f: string, from: string | null, spaces: readonly string[], shared: SharedMap): Push[] {
   if (!shared.has(UNSORTED) || from === null || from === UNSORTED || !spaces.includes(from)) return [];
-  return [{ kind: 'whole', table: 'placements', id: f, spaceId: from, row: { folder_id: f } }];
+  return [restamp(f, from)];
 }
 
 /**

@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openNodeSql } from '../data/sqlNode';
 import { createStore, type Store } from '../data/store';
-import { UNSORTED, type SharedMap } from '../logic/sync/outgoing';
+import { UNSORTED, type Push, type SharedMap } from '../logic/sync/outgoing';
 import type { Row } from '../data/rows';
 import type { Sql } from '../data/sql';
 import type { Pulled } from '../logic/sync/incoming';
-import { createSync, deleteEverything, HOMES_KEY, readMembers, replaceEverything, syncHook, wholeOn, WHOLE_KEY, type Remote, type Sync } from './engine';
+import {
+  createSync, deleteEverything, fold, HOMES_KEY, isPermanent, readMembers, replaceEverything, syncHook, wholeOn, WHOLE_KEY,
+  type BatchOp, type BatchResult, type Remote, type Sync,
+} from './engine';
 
 /**
  * An in-memory stand-in for the server: membership-checked, txid-stamped, tombstones, invites. Like PostgREST's
@@ -21,10 +24,14 @@ import { createSync, deleteEverything, HOMES_KEY, readMembers, replaceEverything
  * disable_whole() deletes all your placements and personal Spaces at once.
  *
  * Follow-ups (20261221000001_whole_followups.sql): one personal Space per owner and tag (`client_ref`, the phone Space
- * it was made from); a second is refused, 23505.
+ * it was made from); a second is refused, 23505. A phone's batch of writes is one call (push_batch), all or nothing: its
+ * writes share one txid, a pull never sees half of one, an op refused for good is undone alone and reported (an upsert
+ * or place of several rows is tried again row by row), and any other error undoes the whole call.
  */
 class FakeServer {
   txid = 1;
+  /** A test's hook: the error an op meets on the server (refused for good, or anything else), or null. */
+  trip: ((op: BatchOp) => Error | null) | null = null;
   /** As the server sends them (personal and unsorted are booleans). */
   spaces = new Map<string, Record<string, unknown>>();
   members: { space_id: string; user_id: string; role: string; display_name: string; joined: number }[] = [];
@@ -70,6 +77,24 @@ class FakeServer {
   own(me: string) {
     return [...this.spaces.values()].filter((s) => s.owner_id === me);
   }
+  /** What a write can change (rows are replaced, never changed in place, so copying the maps is enough). */
+  snapshot() {
+    return {
+      rows: Object.fromEntries(Object.entries(this.rows).map(([t, m]) => [t, new Map(m)])),
+      placements: new Map(this.placements),
+      spaces: new Map(this.spaces),
+    };
+  }
+  /** Back as it was (a rolled-back savepoint or transaction), keeping the same maps. */
+  restore(s: ReturnType<FakeServer['snapshot']>) {
+    const put = <V>(to: Map<string, V>, from: Map<string, V>) => {
+      to.clear();
+      for (const [k, v] of from) to.set(k, v);
+    };
+    for (const [t, m] of Object.entries(s.rows)) put(this.rows[t], m);
+    put(this.placements, s.placements);
+    put(this.spaces, s.spaces);
+  }
 
   remote(me: string): Remote {
     const srv = this;
@@ -78,8 +103,130 @@ class FakeServer {
       if (srv.down) throw new Error('offline');
     };
     const refuse = (code: string, msg = code) => Object.assign(new Error(msg), { code });
+    /** Each row on its own: one refused for good is undone and its index listed; anything else fails the call. */
+    const rowByRow = <R>(rows: readonly R[], one: (r: R) => void): number[] => {
+      const refused: number[] = [];
+      rows.forEach((r, i) => {
+        const before = srv.snapshot();
+        try {
+          one(r);
+        } catch (e) {
+          if (!isPermanent(e)) throw e;
+          srv.restore(before);
+          refused.push(i);
+        }
+      });
+      return refused;
+    };
+    /** Several rows in one statement; if that's refused for good, again one by one (push_batch does the same). */
+    const allOrRowByRow = <R>(rows: readonly R[], one: (r: R) => void): BatchResult => {
+      const before = srv.snapshot();
+      try {
+        for (const r of rows) one(r);
+        return { ok: true };
+      } catch (e) {
+        if (!isPermanent(e) || rows.length < 2) throw e;
+        srv.restore(before);
+        return { ok: true, refused: rowByRow(rows, one) };
+      }
+    };
+    /** One op of a batch, at this call's txid. */
+    const write = (op: BatchOp, tx: number): BatchResult => {
+      const tripped = srv.trip?.(op);
+      if (tripped) throw tripped;
+      switch (op.op) {
+        case 'upsert': {
+          const t = srv.rows[op.table];
+          return allOrRowByRow(op.rows, (r) => {
+            if (!member(String(r.space_id))) throw refuse('42501', 'rls');
+            const k = `${r.space_id}|${r.id}`;
+            srv.foreignKeys(op.table, { ...t.get(k), ...r });
+            t.set(k, { deleted_at: null, ...t.get(k), ...r, txid: tx, updated_by: me });
+          });
+        }
+        case 'patch': {
+          if (!member(op.space_id)) throw refuse('42501', 'rls');
+          const k = `${op.space_id}|${op.id}`;
+          const r = srv.rows[op.table].get(k);
+          if (!r || r.deleted_at !== null) return { ok: true, count: 0 };
+          srv.foreignKeys(op.table, { ...r, ...op.fields });
+          srv.rows[op.table].set(k, { ...r, ...op.fields, txid: tx, updated_by: me });
+          return { ok: true, count: 1 };
+        }
+        case 'tombstone': {
+          let count = 0;
+          if (member(op.space_id)) {
+            for (const id of op.ids) {
+              const r = srv.rows[op.table].get(`${op.space_id}|${id}`);
+              if (!r) continue;
+              srv.rows[op.table].set(`${op.space_id}|${id}`, { ...r, deleted_at: 'now', txid: tx });
+              count++;
+            }
+          }
+          return { ok: true, count };
+        }
+        case 'space': {
+          if (Object.keys(op.fields).some((k) => !['name', 'color', 'symbol'].includes(k))) throw refuse('42501', 'only a Space’s name, color and symbol');
+          if (!member(op.id)) throw refuse('42501', 'rls');
+          if ('name' in op.fields && [...String(op.fields.name)].length > 200) throw refuse('23514', 'spaces_name_check');
+          srv.spaces.set(op.id, { ...srv.spaces.get(op.id)!, ...op.fields });
+          return { ok: true, count: 1 };
+        }
+        case 'place':
+          return allOrRowByRow(op.rows, (r) => {
+            if (!member(r.space_id)) throw refuse('42501', 'rls');
+            srv.placements.set(`${me}|${r.space_id}|${r.folder_id}`, { owner_id: me, space_id: r.space_id, folder_id: r.folder_id, deleted_at: null, txid: tx });
+          });
+        case 'restamp': {
+          // Only a live one: never made, never brought back.
+          let count = 0;
+          for (const r of op.rows) {
+            const k = `${me}|${r.space_id}|${r.folder_id}`;
+            const p = srv.placements.get(k);
+            if (!p || p.deleted_at !== null || !member(r.space_id)) continue;
+            srv.placements.set(k, { ...p, txid: tx });
+            count++;
+          }
+          return { ok: true, count };
+        }
+        case 'unplace': {
+          let count = 0;
+          for (const space of op.space_ids) for (const f of op.folder_ids) {
+            const k = `${me}|${space}|${f}`;
+            const p = srv.placements.get(k);
+            if (!p || !member(space)) continue;
+            srv.placements.set(k, { ...p, deleted_at: 'now', txid: tx });
+            count++;
+          }
+          return { ok: true, count };
+        }
+      }
+    };
     return {
       me: () => me,
+      async pushBatch(ops) {
+        guard();
+        // One transaction: one txid, and nothing in between for a pull to see (no await from here on).
+        const tx = srv.txid++;
+        const start = srv.snapshot();
+        const results: BatchResult[] = [];
+        try {
+          for (const op of ops) {
+            const before = srv.snapshot();
+            try {
+              results.push(write(op, tx));
+            } catch (e) {
+              if (!isPermanent(e)) throw e;
+              srv.restore(before);
+              results.push({ ok: false, code: String((e as { code: string }).code) });
+            }
+          }
+        } catch (e) {
+          srv.restore(start);
+          throw e;
+        }
+        return JSON.parse(JSON.stringify(results)) as BatchResult[];
+      },
       async pull(cursor) {
         guard();
         const lo = Number(cursor);
@@ -95,32 +242,6 @@ class FakeServer {
           placements: [...srv.placements.values()].filter((p) => p.owner_id === me && ids.has(String(p.space_id)) && (Number(p.txid) >= lo || fresh.has(String(p.space_id)))),
         };
         return JSON.parse(JSON.stringify(out));
-      },
-      async upsert(table, rows) {
-        guard();
-        for (const r of rows) {
-          if (!member(String(r.space_id))) throw Object.assign(new Error('rls'), { code: '42501' });
-          srv.foreignKeys(table, { ...srv.rows[table].get(`${r.space_id}|${r.id}`), ...r });
-          const k = `${r.space_id}|${r.id}`;
-          srv.rows[table].set(k, { deleted_at: null, ...srv.rows[table].get(k), ...r, txid: srv.txid++, updated_by: me });
-        }
-      },
-      async patch(table, space, id, fields) {
-        guard();
-        if (!member(space)) throw Object.assign(new Error('rls'), { code: '42501' });
-        const r = srv.rows[table].get(`${space}|${id}`);
-        if (!r || r.deleted_at !== null) return 0;
-        srv.foreignKeys(table, { ...r, ...fields });
-        srv.rows[table].set(`${space}|${id}`, { ...r, ...fields, txid: srv.txid++, updated_by: me });
-        return 1;
-      },
-      async tombstone(table, space, ids) {
-        guard();
-        if (!member(space)) return;
-        for (const id of ids) {
-          const r = srv.rows[table].get(`${space}|${id}`);
-          if (r) srv.rows[table].set(`${space}|${id}`, { ...r, deleted_at: 'now', txid: srv.txid++ });
-        }
       },
       async createSpace(f) {
         guard();
@@ -141,9 +262,7 @@ class FakeServer {
         guard();
         if (!member(id)) throw Object.assign(new Error('rls'), { code: '42501' });
         const was = srv.spaces.get(id)!;
-        if ('name' in f && [...String(f.name)].length > 200) throw refuse('23514', 'spaces_name_check');
-        if ('unsorted' in f && !!f.unsorted !== !!was.unsorted) throw refuse('42501', 'unsorted cannot change');
-        if ('personal' in f && !!f.personal !== !!was.personal) {
+        if (!!f.personal !== !!was.personal) {
           if (was.owner_id !== me) throw refuse('42501', 'only the owner can change personal');
           if (!f.personal) throw refuse('42501', 'share it with share_personal');
           if (srv.members.filter((m) => m.space_id === id).length > 1) throw refuse('42501', 'space has other members');
@@ -170,23 +289,6 @@ class FakeServer {
       async deleteSpace(id) {
         guard();
         srv.drop(id);
-      },
-      async place(rows) {
-        guard();
-        for (const r of rows) {
-          if (!member(r.space_id)) throw refuse('42501');
-          const k = `${me}|${r.space_id}|${r.folder_id}`;
-          srv.placements.set(k, { owner_id: me, space_id: r.space_id, folder_id: r.folder_id, deleted_at: null, txid: srv.txid++ });
-        }
-      },
-      async unplace(spaces, folderIds) {
-        guard();
-        const txid = srv.txid++; // one write
-        for (const space of spaces) for (const f of folderIds) {
-          const k = `${me}|${space}|${f}`;
-          const p = srv.placements.get(k);
-          if (p && member(space)) srv.placements.set(k, { ...p, deleted_at: 'now', txid });
-        }
       },
       async disableWhole() {
         guard();
@@ -614,11 +716,10 @@ test('Undo of “added a line” after someone typed in it leaves their line alo
 
 test('a row the server once refused arrives whole with the next edit to it', async () => {
   const srv = new FakeServer();
-  const r = srv.remote('u-olive');
-  const up = r.upsert;
   let refuse = true;
-  r.upsert = async (t, rows) => { if (t === 'blocks' && refuse) throw Object.assign(new Error('fk'), { code: '23503' }); return up(t, rows); };
-  const olive = phone(srv, 'u-olive', r);
+  // Every upsert of lines is refused for good (23503) while `refuse` holds.
+  srv.trip = (op) => (refuse && op.op === 'upsert' && op.table === 'blocks' ? Object.assign(new Error('fk'), { code: '23503' }) : null);
+  const olive = phone(srv, 'u-olive');
   const home = olive.store.createSpace('Home', '#111111')!;
   const f = olive.store.createFolder({ title: 'L' })!;
   olive.store.addToSpace([f.id], home.id);
@@ -750,14 +851,10 @@ test('Undo of “Made a folder” after someone changed it is retired, not half-
 
 test('a folder the server never got arrives with its lines on the next edit to it', async () => {
   const srv = new FakeServer();
-  const r = srv.remote('u-olive');
-  const up = r.upsert;
   let refuse = true;
-  r.upsert = async (t, rows) => {
-    if (refuse) throw Object.assign(new Error('x'), { code: '23514' });
-    return up(t, rows);
-  };
-  const olive = phone(srv, 'u-olive', r);
+  // Every upsert is refused for good (23514) while `refuse` holds.
+  srv.trip = (op) => (refuse && op.op === 'upsert' ? Object.assign(new Error('x'), { code: '23514' }) : null);
+  const olive = phone(srv, 'u-olive');
   const home = olive.store.createSpace('Home', '#111111')!;
   const f = olive.store.createFolderWith({ title: 'F', lines: [{ kind: 'text', body: 'one' }, { kind: 'text', body: 'two' }], spaceIds: [home.id] }, 'Made')!;
   await olive.sync.share(home.id); // every whole refused for good
@@ -1967,11 +2064,7 @@ const holdable = (srv: FakeServer, me: string) => {
   };
   const r: Remote = {
     ...base,
-    async upsert(t, rows) { no(); return base.upsert(t, rows); },
-    async patch(t, s, id, f) { no(); return base.patch(t, s, id, f); },
-    async tombstone(t, s, ids) { no(); return base.tombstone(t, s, ids); },
-    async place(rows) { no(); return base.place(rows); },
-    async unplace(s, f) { no(); return base.unplace(s, f); },
+    async pushBatch(ops) { no(); return base.pushBatch(ops); },
   };
   return { r, ctl };
 };
@@ -2319,31 +2412,42 @@ test('a time assigned to Ed keeps him when its idea moves to another Space he’
   assert.equal(ed.store.getState().schedules[sid].assignedTo, 'u-ed');
 });
 
+/**
+ * A batch is one transaction, so another phone's pull lands between two of its writes only when they fall in two
+ * batches (a queue longer than one). This stands for that: once `between` is set, the next batch with an op `at` matches
+ * is sent as two calls, split just after that op, with `between` run in the gap.
+ */
+function splitting(r: Remote, at: (op: BatchOp) => boolean) {
+  const send = r.pushBatch.bind(r);
+  const ctl: { between: (() => Promise<unknown>) | null } = { between: null };
+  r.pushBatch = async (ops) => {
+    const i = ops.findIndex(at);
+    const go = ctl.between;
+    if (!go || i < 0) return send(ops);
+    ctl.between = null;
+    const first = await send(ops.slice(0, i + 1));
+    await go();
+    const rest = ops.slice(i + 1);
+    return [...first, ...(rest.length ? await send(rest) : [])];
+  };
+  return ctl;
+}
+
 test('whole: my other phone syncing halfway through my delete of an idea in two of my Spaces doesn’t bring it back', async () => {
   const srv = new FakeServer();
   const r = srv.remote('u-a');
-  // Phone B syncs right after A's first content write of the delete (a pull landing between two of A's writes).
-  let between: (() => Promise<unknown>) | null = null;
-  const after = <T>(f: () => Promise<T>) => async () => {
-    const out = await f();
-    const go = between;
-    between = null;
-    if (go) await go();
-    return out;
-  };
-  const tomb = r.tombstone.bind(r);
-  const unplace = r.unplace.bind(r);
-  r.tombstone = (t, s, ids) => after(() => tomb(t, s, ids))();
-  r.unplace = (s, ids) => after(() => unplace(s, ids))();
+  // Phone B syncs right after A's first content write of the delete (a pull landing between two of A's writes, which
+  // only a batch boundary allows now).
+  const split = splitting(r, (op) => op.op === 'unplace' || op.op === 'tombstone');
   const w = wholeSetup(srv, {}, r);
   await w.a.sync.enableWhole();
   const b = phone(srv, 'u-a');
   await b.sync.enableWhole();
   assert.equal(b.store.getState().folderSpaces[w.both.id].length, 2);
   assert.ok(w.a.store.deleteFolder(w.both.id));
-  between = () => b.sync.now();
+  split.between = () => b.sync.now();
   await w.a.sync.now();
-  assert.equal(between, null, 'B synced in between');
+  assert.equal(split.between, null, 'B synced in between');
   for (let i = 0; i < 2; i++) {
     await b.sync.now();
     await w.a.sync.now();
@@ -2669,19 +2773,14 @@ test('whole: an idea taken out of my own Space on my other phone stays out when 
   await b.sync.now();
   assert.deepEqual(live(srv, x.id), [serverOf(a.store, work.id)], 'X lives in Work');
   const bP2 = spaceNamed(b.store, 'P2').id;
-  // B takes X out of Work, then shares P2 in place. A syncs just after B's placement tombstone lands, before X's rows:
-  // its pull has P2 shared and Work's link gone, and from the phone as it was, X's home moves from Work to P2.
+  // B takes X out of Work, then shares P2 in place. A syncs just after B's placement tombstone lands, before X's rows
+  // (B's writes split across two batches): its pull has P2 shared and Work's link gone, and from the phone as it was,
+  // X's home moves from Work to P2.
   b.store.setFolderSpaces(x.id, [bP2]);
-  let mid = false;
-  const unplace = rb.unplace.bind(rb);
-  rb.unplace = async (spaces, ids) => {
-    await unplace(spaces, ids);
-    if (mid) return;
-    mid = true;
-    await a.sync.now();
-  };
+  const split = splitting(rb, (op) => op.op === 'unplace');
+  split.between = () => a.sync.now();
   await ed.sync.join(await b.sync.share(bP2), 'Ed');
-  assert.ok(mid, 'A synced between B’s writes');
+  assert.equal(split.between, null, 'A synced between B’s writes');
   for (let i = 0; i < 3; i++) {
     await a.sync.now();
     await b.sync.now();
@@ -2698,4 +2797,255 @@ test('whole: an idea taken out of my own Space on my other phone stays out when 
   assert.deepEqual(a.store.pendingPushes(10), []);
   assert.deepEqual(b.store.pendingPushes(10), []);
   everyLiveOnce(srv);
+});
+
+// ── Each batch in one call (push_batch): all of it lands, or none of it ──────────────────────────────────────────────
+
+/** A remote that keeps what it sends: the ops of each call, and the answers. */
+function recording(srv: FakeServer, me: string) {
+  const r = srv.remote(me);
+  const calls: BatchOp[][] = [];
+  const answers: BatchResult[][] = [];
+  const send = r.pushBatch.bind(r);
+  r.pushBatch = async (ops) => {
+    calls.push(ops);
+    const out = await send(ops);
+    answers.push(out);
+    return out;
+  };
+  return { r, calls, answers };
+}
+const opName = (o: BatchOp) => ('table' in o ? `${o.op} ${o.table}` : o.op);
+/** Everything a write can change on the server, as text (to see that nothing did). */
+const serverText = (srv: FakeServer) => JSON.stringify([Object.values(srv.rows).map((m) => [...m]), [...srv.placements], [...srv.spaces]]);
+
+test('a batch is one call: three edits in two tables go up together', async () => {
+  const srv = new FakeServer();
+  const { r, calls } = recording(srv, 'u-olive');
+  const olive = phone(srv, 'u-olive', r);
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolderWith({ title: 'F', lines: [{ kind: 'text', body: 'one' }], spaceIds: [home.id] }, 'Made')!;
+  await olive.sync.share(home.id);
+  const line = Object.values(olive.store.getState().blocks).find((b) => b.folderId === f.id)!;
+  calls.length = 0;
+  olive.store.updateFolder(f.id, { title: 'F2' });
+  olive.store.updateBlock(line.id, { body: 'one, edited' });
+  const added = olive.store.addBlock(f.id, 'text')!;
+  assert.equal(await olive.sync.now(), true);
+  assert.equal(calls.length, 1, 'one call');
+  assert.deepEqual(new Set(calls[0].map(opName)), new Set(['patch folders', 'upsert blocks', 'patch blocks']));
+  assert.deepEqual(liveRows(srv, 'folders', f.id).map((x) => x.title), ['F2']);
+  assert.deepEqual(liveRows(srv, 'blocks', line.id).map((x) => x.body), ['one, edited']);
+  assert.equal(liveRows(srv, 'blocks', added.id).length, 1);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+});
+
+test('a refused op is dropped alone: the rest of its batch lands, and nothing stays queued', async () => {
+  const srv = new FakeServer();
+  const { r, answers } = recording(srv, 'u-olive');
+  const olive = phone(srv, 'u-olive', r);
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const work = olive.store.createSpace('Work', '#222222')!;
+  const f = olive.store.createFolderWith({ title: 'F', lines: [], spaceIds: [home.id] }, 'Made')!;
+  const g = olive.store.createFolderWith({ title: 'G', lines: [], spaceIds: [work.id] }, 'Made')!;
+  await olive.sync.share(home.id);
+  await olive.sync.share(work.id);
+  answers.length = 0;
+  srv.trip = (op) => (op.op === 'patch' && op.id === f.id ? Object.assign(new Error('rls'), { code: '42501' }) : null);
+  olive.store.updateFolder(f.id, { title: 'F2' });
+  olive.store.updateFolder(g.id, { title: 'G2' });
+  assert.equal(await olive.sync.now(), true);
+  assert.deepEqual(answers, [[{ ok: false, code: '42501' }, { ok: true, count: 1 }]], 'one call: F refused, G done');
+  assert.deepEqual(liveRows(srv, 'folders', g.id).map((x) => x.title), ['G2'], 'the accepted one is on the server');
+  assert.deepEqual(liveRows(srv, 'folders', f.id).map((x) => x.title), ['F'], 'the refused one isn’t');
+  assert.deepEqual(olive.store.pendingPushes(10), [], 'nothing stays queued');
+  assert.equal(olive.store.getState().folders[f.id].title, 'F2', 'the phone keeps its own');
+});
+
+test('a network failure lands nothing and keeps everything queued', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolderWith({ title: 'F', lines: [{ kind: 'text', body: 'one' }], spaceIds: [home.id] }, 'Made')!;
+  await olive.sync.share(home.id);
+  const line = Object.values(olive.store.getState().blocks).find((b) => b.folderId === f.id)!;
+  olive.store.updateFolder(f.id, { title: 'F2' });
+  const added = olive.store.addBlock(f.id, 'text')!;
+  olive.store.deleteBlock(line.id);
+  const queued = olive.store.pendingPushes(200);
+  const was = serverText(srv);
+  // The connection drops partway through the call, after some of its writes were made: none of them stay.
+  srv.trip = (op) => (op.op === 'tombstone' ? new Error('offline') : null);
+  assert.equal(await olive.sync.now(), false);
+  assert.equal(serverText(srv), was, 'the server is unchanged');
+  assert.deepEqual(olive.store.pendingPushes(200), queued, 'everything is still queued');
+  srv.trip = null;
+  assert.equal(await olive.sync.now(), true);
+  assert.deepEqual(liveRows(srv, 'folders', f.id).map((x) => x.title), ['F2']);
+  assert.equal(liveRows(srv, 'blocks', added.id).length, 1);
+  assert.deepEqual(liveRows(srv, 'blocks', line.id), []);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+});
+
+test('a change for a row the server doesn’t have goes whole where it lives now, in a second call', async () => {
+  const srv = new FakeServer();
+  const { r, calls } = recording(srv, 'u-olive');
+  let refuse = true;
+  srv.trip = (op) => (refuse && op.op === 'upsert' ? Object.assign(new Error('check'), { code: '23514' }) : null);
+  const olive = phone(srv, 'u-olive', r);
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolderWith({ title: 'F', lines: [{ kind: 'text', body: 'one' }, { kind: 'text', body: 'two' }], spaceIds: [home.id] }, 'Made')!;
+  await olive.sync.share(home.id); // every whole row refused for good
+  assert.deepEqual(liveRows(srv, 'folders', f.id), []);
+  refuse = false;
+  calls.length = 0;
+  olive.store.updateFolder(f.id, { title: 'F2' });
+  assert.equal(await olive.sync.now(), true);
+  assert.deepEqual(calls.map((c) => c.map(opName)), [['patch folders'], ['upsert folders', 'upsert blocks']]);
+  assert.deepEqual(liveRows(srv, 'folders', f.id).map((x) => x.title), ['F2']);
+  assert.deepEqual([...srv.rows.blocks.values()].map((x) => x.body).sort(), ['one', 'two']);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+});
+
+// A placement sent again with a move (its idea's home row leaves a Space it stays in) only re-stamps one that's live:
+// it never makes one, and never brings one back.
+test('fold: a re-stamp never takes the place of a placement or its tombstone queued for the same link; a later one takes its place', () => {
+  const tomb: Push = { kind: 'tombstone', table: 'placements', id: 'f1', spaceId: 'w', row: null };
+  const placed: Push = { kind: 'whole', table: 'placements', id: 'f1', spaceId: 'w', row: { folder_id: 'f1' } };
+  const restamp: Push = { kind: 'whole', table: 'placements', id: 'f1', spaceId: 'w', row: { folder_id: 'f1', restamp: 1 } };
+  const one = (...ps: Push[]) => {
+    const out = [...fold(ps.map((p, i) => ({ ...p, seq: i + 1 }))).values()];
+    assert.equal(out.length, 1);
+    return { kind: out[0].kind, row: out[0].row };
+  };
+  assert.deepEqual(one(tomb, restamp), { kind: 'tombstone', row: null });
+  assert.deepEqual(one(placed, restamp), { kind: 'whole', row: { folder_id: 'f1' } });
+  assert.deepEqual(one(restamp, tomb), { kind: 'tombstone', row: null });
+  assert.deepEqual(one(restamp, placed), { kind: 'whole', row: { folder_id: 'f1' } });
+  assert.deepEqual(one(restamp, restamp), { kind: 'whole', row: { folder_id: 'f1', restamp: 1 } });
+});
+
+test('whole: a re-stamp queued after a tombstone for the same link never brings it back', async () => {
+  const srv = new FakeServer();
+  const w = wholeSetup(srv);
+  await w.a.sync.enableWhole();
+  await w.a.sync.now();
+  const homeSrv = serverOf(w.a.store, w.home.id)!;
+  assert.ok(livePlacements(srv, w.both.id).includes(homeSrv), 'its placement in Home is live');
+  assert.ok(w.a.store.queuePushes([
+    { kind: 'tombstone', table: 'placements', id: w.both.id, spaceId: w.home.id, row: null },
+    { kind: 'whole', table: 'placements', id: w.both.id, spaceId: w.home.id, row: { folder_id: w.both.id, restamp: 1 } },
+  ]));
+  assert.equal(await w.a.sync.now(), true);
+  assert.ok(!livePlacements(srv, w.both.id).includes(homeSrv), 'taken out of Home, and it stays out');
+  assert.deepEqual(w.a.store.pendingPushes(10), []);
+});
+
+test('whole: my other phone’s placement sent again with a move, landing after I took the idea out of that Space, never brings it back', async () => {
+  const srv = new FakeServer();
+  const ra = srv.remote('u-olive');
+  const rb = srv.remote('u-olive');
+  const a = phone(srv, 'u-olive', ra);
+  const ed = phone(srv, 'u-ed');
+  const work = a.store.createSpace('Work', '#222222')!;
+  const p2 = a.store.createSpace('P2', '#333333')!;
+  const x = a.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'x' }], spaceIds: [work.id, p2.id] }, 'Made')!;
+  await a.sync.enableWhole();
+  await a.sync.now();
+  const b = phone(srv, 'u-olive', rb);
+  await b.sync.enableWhole();
+  await b.sync.now();
+  assert.deepEqual(live(srv, x.id), [serverOf(a.store, work.id)], 'X lives in Work');
+  const bP2 = spaceNamed(b.store, 'P2').id;
+  // B takes X out of Work, then shares P2 in place. A pulls just after the share, before B's writes: there, X's home
+  // moves from Work to P2, and A sends its placement in Work again. B's writes land first (its tombstone of that
+  // placement among them), then A's.
+  b.store.setFolderSpaces(x.id, [bP2]);
+  let landed = false;
+  const share = rb.sharePersonal.bind(rb);
+  rb.sharePersonal = async (id) => {
+    await share(id);
+    if (landed) return;
+    const send = ra.pushBatch.bind(ra);
+    ra.pushBatch = async (ops) => {
+      ra.pushBatch = send;
+      await b.sync.now();
+      landed = livePlacements(srv, x.id).length === 1;
+      return send(ops);
+    };
+    await a.sync.now();
+  };
+  await ed.sync.join(await b.sync.share(bP2), 'Ed');
+  assert.ok(landed, 'B’s tombstone landed before A’s writes');
+  for (let i = 0; i < 3; i++) {
+    await a.sync.now();
+    await b.sync.now();
+  }
+  const c = phone(srv, 'u-olive');
+  await c.sync.enableWhole();
+  await c.sync.now();
+  assert.deepEqual(livePlacements(srv, x.id), [serverOf(a.store, p2.id)], 'no placement in Work');
+  assert.deepEqual(spaceNames(a.store, x.id), ['P2'], 'A');
+  assert.deepEqual(spaceNames(b.store, x.id), ['P2'], 'B');
+  assert.deepEqual(spaceNames(c.store, x.id), ['P2'], 'a fresh phone');
+  assert.deepEqual(live(srv, x.id), [serverOf(a.store, p2.id)]);
+  assert.deepEqual(titles(ed.store), ['X']);
+  assert.deepEqual(a.store.pendingPushes(10), []);
+  assert.deepEqual(b.store.pendingPushes(10), []);
+  everyLiveOnce(srv);
+});
+
+test('whole: a pull can’t land between an idea’s new home row and its old home’s tombstone', async () => {
+  // Olive's phones A and B: X in her own Work; she puts it in S, shared with Ed, on A. Its home moves from Work to S.
+  // B syncs while A's batch is on its way: before it lands or after, never between its writes.
+  for (const when of ['before', 'after'] as const) {
+    const srv = new FakeServer();
+    const ra = srv.remote('u-olive');
+    const olive = phone(srv, 'u-olive', ra);
+    const ed = phone(srv, 'u-ed');
+    const s = olive.store.createSpace('S', '#111111')!;
+    const work = olive.store.createSpace('Work', '#222222')!;
+    const x = olive.store.createFolderWith({ title: 'X', lines: [{ kind: 'text', body: 'x' }], spaceIds: [work.id] }, 'Made')!;
+    await olive.sync.enableWhole();
+    await olive.sync.now();
+    const b = phone(srv, 'u-olive');
+    await b.sync.enableWhole();
+    await b.sync.now();
+    await ed.sync.join(await olive.sync.share(s.id), 'Ed');
+    await olive.sync.now();
+    await b.sync.now();
+    const sSrv = serverOf(olive.store, s.id)!;
+    const workSrv = serverOf(olive.store, work.id)!;
+    assert.deepEqual(live(srv, x.id), [workSrv], when);
+    let carried: BatchOp[] = [];
+    const send = ra.pushBatch.bind(ra);
+    ra.pushBatch = async (ops) => {
+      ra.pushBatch = send;
+      carried = ops;
+      if (when === 'before') await b.sync.now();
+      const out = await send(ops);
+      if (when === 'after') await b.sync.now();
+      return out;
+    };
+    olive.store.addToSpace([x.id], s.id);
+    await olive.sync.now();
+    // The new row in S and the old one's tombstone in Work went in the same call.
+    assert.ok(carried.some((o) => o.op === 'upsert' && o.table === 'folders' && o.rows.some((r) => r.id === x.id && r.space_id === sSrv)), `${when}: the row in S`);
+    assert.ok(carried.some((o) => o.op === 'tombstone' && o.table === 'folders' && o.space_id === workSrv && o.ids.includes(x.id)), `${when}: …and Work's tombstone`);
+    for (let i = 0; i < 3; i++) {
+      await b.sync.now();
+      await olive.sync.now();
+    }
+    const c = phone(srv, 'u-olive');
+    await c.sync.enableWhole();
+    await c.sync.now();
+    assert.deepEqual(spaceNames(olive.store, x.id), ['S', 'Work'], `${when}: A`);
+    assert.deepEqual(spaceNames(b.store, x.id), ['S', 'Work'], `${when}: B`);
+    assert.deepEqual(spaceNames(c.store, x.id), ['S', 'Work'], `${when}: a fresh phone`);
+    assert.deepEqual(live(srv, x.id), [sSrv], `${when}: one live row, in S`);
+    assert.deepEqual(livePlacements(srv, x.id), [sSrv, workSrv].sort(), when);
+    assert.deepEqual(olive.store.pendingPushes(10), [], when);
+    assert.deepEqual(b.store.pendingPushes(10), [], when);
+    everyLiveOnce(srv);
+  }
 });
