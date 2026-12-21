@@ -26,7 +26,8 @@ import {
  * Follow-ups (20261221000001_whole_followups.sql): one personal Space per owner and tag (`client_ref`, the phone Space
  * it was made from); a second is refused, 23505. A phone's batch of writes is one call (push_batch), all or nothing: its
  * writes share one txid, a pull never sees half of one, an op refused for good is undone alone and reported (an upsert
- * or place of several rows is tried again row by row), and any other error undoes the whole call.
+ * or place of several rows is tried again row by row), and any other error undoes the whole call. So does something it
+ * doesn't know yet (an op, a table, a column: `columns`), so the phone holds it rather than dropping it.
  */
 class FakeServer {
   txid = 1;
@@ -41,6 +42,21 @@ class FakeServer {
   placements = new Map<string, Row>();
   n = 0;
   down = false;
+  /**
+   * The server's columns (its migrations'). push_batch holds a whole call with a key that isn't one of them, as it does
+   * an op or a table it doesn't know: a test stands for a server a step behind the phone by taking one away.
+   */
+  columns: Record<'folders' | 'blocks' | 'schedules' | 'occurrences' | 'spaces' | 'placements', Set<string>> = (() => {
+    const stamps = ['space_id', 'id', 'created_by', 'updated_at', 'updated_by', 'txid', 'deleted_at'];
+    return {
+      folders: new Set([...stamps, 'title', 'color', 'symbol', 'gravity', 'created_at', 'touched_at', 'completed_at', 'kind', 'notes_custom']),
+      blocks: new Set([...stamps, 'folder_id', 'kind', 'body', 'checked', 'position', 'created_at', 'edited_at', 'pinned']),
+      schedules: new Set([...stamps, 'folder_id', 'recur', 'days', 'date', 'start_minute', 'duration_minutes', 'travel_minutes', 'travel_source', 'assigned_to', 'block_id']),
+      occurrences: new Set([...stamps, 'folder_id', 'schedule_id', 'date', 'start_minute', 'duration_minutes', 'origin', 'status', 'completed_at', 'recovery_choice', 'assigned_to']),
+      spaces: new Set(['id', 'name', 'color', 'symbol', 'owner_id', 'created_by', 'updated_at', 'updated_by', 'txid', 'client_ref', 'personal', 'unsorted', 'shared_txid']),
+      placements: new Set(['owner_id', 'space_id', 'folder_id', 'deleted_at', 'updated_at', 'txid']),
+    };
+  })();
   /** createSpace makes the Space, then throws to the caller (a lost answer) — once, for the first one this matches. */
   lose: ((f: Parameters<Remote['createSpace']>[0]) => boolean) | null = null;
 
@@ -130,10 +146,20 @@ class FakeServer {
         return { ok: true, refused: rowByRow(rows, one) };
       }
     };
+    /** Something the server doesn't know yet: not a refusal, so the whole call fails (the phone keeps it all queued). */
+    const held = (msg: string) => Object.assign(new Error(msg), { code: '0A000' });
     /** One op of a batch, at this call's txid. */
     const write = (op: BatchOp, tx: number): BatchResult => {
       const tripped = srv.trip?.(op);
       if (tripped) throw tripped;
+      if (!['upsert', 'patch', 'tombstone', 'space', 'place', 'restamp', 'unplace'].includes(op.op)) throw held(`push_batch: no op ${op.op}`);
+      if ('table' in op && !['folders', 'blocks', 'schedules', 'occurrences'].includes(op.table)) throw held(`push_batch: no writes to ${op.table}`);
+      const table = 'table' in op ? op.table : op.op === 'space' ? 'spaces' : 'placements';
+      const keyed: object[] = op.op === 'upsert' || op.op === 'place' || op.op === 'restamp' ? op.rows : op.op === 'patch' || op.op === 'space' ? [op.fields] : [];
+      for (const r of keyed) {
+        const k = Object.keys(r).find((c) => !srv.columns[table].has(c));
+        if (k !== undefined) throw held(`push_batch: ${table} has no column ${k}`);
+      }
       switch (op.op) {
         case 'upsert': {
           const t = srv.rows[op.table];
@@ -2885,6 +2911,37 @@ test('a network failure lands nothing and keeps everything queued', async () => 
   assert.equal(liveRows(srv, 'blocks', added.id).length, 1);
   assert.deepEqual(liveRows(srv, 'blocks', line.id), []);
   assert.deepEqual(olive.store.pendingPushes(10), []);
+});
+
+test('a change the server doesn’t know yet (a column it doesn’t have) is held, not dropped: the batch goes once the server catches up', async () => {
+  const srv = new FakeServer();
+  const olive = phone(srv, 'u-olive');
+  const home = olive.store.createSpace('Home', '#111111')!;
+  const f = olive.store.createFolderWith({ title: 'F', lines: [], spaceIds: [home.id] }, 'Made')!;
+  const g = olive.store.createFolderWith({ title: 'G', lines: [], spaceIds: [home.id] }, 'Made')!;
+  await olive.sync.share(home.id);
+  // This build sends a column the server doesn't have yet (as if completed_at were new), and the server is migrated later.
+  srv.columns.folders.delete('completed_at');
+  olive.store.updateFolder(f.id, { completedAt: 5 });
+  olive.store.updateFolder(g.id, { title: 'G2' });
+  const queued = olive.store.pendingPushes(200);
+  const was = serverText(srv);
+  assert.equal(await olive.sync.now(), false, 'it couldn’t send');
+  assert.equal(await olive.sync.now(), false, '…however often it tries');
+  assert.equal(serverText(srv), was, 'nothing landed, the other idea’s change included');
+  assert.deepEqual(olive.store.pendingPushes(200), queued, 'everything is still queued');
+  srv.columns.folders.add('completed_at'); // the server catches up
+  assert.equal(await olive.sync.now(), true);
+  assert.deepEqual(liveRows(srv, 'folders', f.id).map((x) => x.completed_at), [5]);
+  assert.deepEqual(liveRows(srv, 'folders', g.id).map((x) => x.title), ['G2']);
+  assert.deepEqual(olive.store.pendingPushes(10), []);
+  // An op or a table the server doesn't know is held the same way: the call fails, and the op before it doesn't land.
+  const r = srv.remote('u-olive');
+  const rename: BatchOp = { op: 'patch', table: 'folders', space_id: String(liveRows(srv, 'folders', g.id)[0].space_id), id: g.id, fields: { title: 'G3' } };
+  for (const odd of [{ op: 'drop' }, { op: 'upsert', table: 'members', rows: [] }, { op: 'place', rows: [{ space_id: 'x', folder_id: g.id, position: 1 }] }]) {
+    await assert.rejects(r.pushBatch([rename, odd as never]), (e: { code?: string }) => e.code === '0A000', JSON.stringify(odd));
+    assert.deepEqual(liveRows(srv, 'folders', g.id).map((x) => x.title), ['G2'], JSON.stringify(odd));
+  }
 });
 
 test('a change for a row the server doesn’t have goes whole where it lives now, in a second call', async () => {

@@ -238,6 +238,12 @@ create unique index spaces_personal_ref on public.spaces (owner_id, client_ref) 
 -- the rest still land, as a refused request was dropped alone before. Any other error undoes the whole call, so nothing
 -- lands and the phone keeps the batch to send again.
 --
+-- Something this server doesn't know yet is held, not refused: an op kind, a table not on the list below, or a key
+-- that isn't one of the table's columns fails the whole call (0A000, outside those classes). A newer phone may send
+-- something this server doesn't know yet; holding it keeps the write on the phone until the server catches up (a
+-- migration), and then it all goes. Refused, it would be dropped from the phone's queue for good. (The table API held
+-- an unknown column the same way.)
+--
 -- ops, each one of (the phone's BatchOp, src/sync/engine.ts):
 --   {op: upsert, table, rows}: insert, or on conflict (space_id, id) update exactly the keys each row has.
 --   {op: patch, table, space_id, id, fields}: update those keys, only while the row is live.
@@ -248,8 +254,8 @@ create unique index spaces_personal_ref on public.spaces (owner_id, client_ref) 
 --     your placement again when an idea's home moves out of a Space it stays in, so your other phones keep it there; a
 --     re-send that lands after you took the idea out of that Space on another phone must never put it back.
 --   {op: unplace, space_ids, folder_ids}: your placements of these ideas in these Spaces, marked deleted.
--- table is folders, blocks, schedules or occurrences; any other is refused (42501), and so is a key that isn't one of
--- the table's columns (42703).
+-- table is folders, blocks, schedules or occurrences; any other is held, and so is a key that isn't a column of the
+-- table it's for (a Space's fields: spaces; a placement's row: placements).
 -- Returns {results: [...]}, one per op, in order: {ok: true}, with count (rows changed) for a single update, or with
 -- refused (the indexes of the rows that didn't land) for an upsert or place of several rows that was refused and
 -- tried again row by row; or {ok: false, code}.
@@ -274,23 +280,33 @@ begin
   for op in select e.value from jsonb_array_elements(ops) with ordinality as e (value, i) order by e.i loop
     begin
       kind := op->>'op';
-      tbl := op->>'table';
-      if kind in ('upsert', 'patch', 'tombstone') then
-        if tbl is null or tbl not in ('folders', 'blocks', 'schedules', 'occurrences') then
-          raise exception 'push_batch: no writes to %', coalesce(tbl, 'no table') using errcode = '42501';
-        end if;
+      -- What this server doesn't know yet is held (0A000, see above): the whole call fails before anything lands.
+      if kind is null or kind not in ('upsert', 'patch', 'tombstone', 'space', 'place', 'restamp', 'unplace') then
+        raise exception 'push_batch: no op %', coalesce(kind, '(none)') using errcode = '0A000';
+      end if;
+      tbl := case when kind in ('upsert', 'patch', 'tombstone') then op->>'table' when kind = 'space' then 'spaces'
+        when kind in ('place', 'restamp') then 'placements' end;
+      if kind in ('upsert', 'patch', 'tombstone') and (tbl is null or tbl not in ('folders', 'blocks', 'schedules', 'occurrences')) then
+        raise exception 'push_batch: no writes to %', coalesce(tbl, '(no table)') using errcode = '0A000';
+      end if;
+      cols := null;
+      if tbl is not null then
         select array_agg(a.attname::text) into cols from pg_catalog.pg_attribute a
           where a.attrelid = format('public.%I', tbl)::regclass and a.attnum > 0 and not a.attisdropped;
       end if;
+      -- Every key a row or a change carries must be a column there.
+      for item in select e.value from jsonb_array_elements(case when kind in ('upsert', 'place', 'restamp') then op->'rows'
+          when kind in ('patch', 'space') then jsonb_build_array(coalesce(op->'fields', '{}')) else '[]' end) as e (value) loop
+        select array_agg(c order by c) into keys from jsonb_object_keys(item) as c where c <> all (cols);
+        if keys is not null then raise exception 'push_batch: % has no column %', tbl, keys[1] using errcode = '0A000'; end if;
+      end loop;
       case kind
       when 'upsert' then
-        -- One statement per row, each with that row's own keys (a key not sent never overwrites a column). All of them
-        -- are built first, so a key that isn't a column refuses the op before anything is written.
+        -- One statement per row, each with that row's own keys (a key not sent never overwrites a column).
         stmts := '{}';
         for item in select e.value from jsonb_array_elements(op->'rows') with ordinality as e (value, i) order by e.i loop
           select array_agg(c) into keys from jsonb_object_keys(item) as c;
           if keys is null then raise exception 'push_batch: an empty row' using errcode = '22023'; end if;
-          if not keys <@ cols then raise exception 'push_batch: a key that isn''t a column of %', tbl using errcode = '42703'; end if;
           stmts := stmts || format(
             'insert into public.%1$I (%2$s) select %2$s from jsonb_populate_record(null::public.%1$I, $1) on conflict (space_id, id) do update set %3$s',
             tbl,
@@ -319,7 +335,6 @@ begin
       when 'patch' then
         select array_agg(c) into keys from jsonb_object_keys(op->'fields') as c;
         if keys is null then raise exception 'push_batch: nothing to change' using errcode = '22023'; end if;
-        if not keys <@ cols then raise exception 'push_batch: a key that isn''t a column of %', tbl using errcode = '42703'; end if;
         -- Only a live row: a change for one deleted meanwhile counts 0, and the phone sends the row whole.
         execute format(
           'update public.%1$I t set %2$s from jsonb_populate_record(null::public.%1$I, $1) as r where t.space_id = $2 and t.id = $3 and t.deleted_at is null',
@@ -381,10 +396,9 @@ begin
             and p.folder_id = any (array(select jsonb_array_elements_text(op->'folder_ids')));
         get diagnostics n = row_count;
         res := jsonb_build_object('ok', true, 'count', n);
-      else
-        raise exception 'push_batch: no op %', coalesce(kind, '(none)') using errcode = '22023';
       end case;
     exception when others then
+      -- Held (0A000) or any other error that isn't a refusal: the whole call fails, nothing lands.
       if left(sqlstate, 2) not in ('23', '22', '42') then raise; end if;
       res := jsonb_build_object('ok', false, 'code', sqlstate);
     end;
