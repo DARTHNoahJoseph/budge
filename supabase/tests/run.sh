@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the server migrations and their tests on a throwaway local Postgres (16+), shaped like Supabase by stub.sql.
-# On a Mac: brew install postgresql@17.
+# On a Mac: brew install postgresql@17. The last part runs the app's own store and sync engine against it, with
+# node and the project's TypeScript (phones.test.ts).
 # Usage: sh supabase/tests/run.sh   (as root it runs Postgres as the postgres user)
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -337,3 +338,13 @@ case "$out" in *proposal_id*) ;; *) fail "own race: One's fix to a title Cleo wa
 r=$(psql -X -At -c "select title from public.folders where id = '$f'")
 [ "$r" = mine ] || fail "own race: the title is '$r', want Cleo's"
 echo "ok own race: a person's edit isn't lost to an AI fixing its own"
+
+# People's phones against this server: the app's real store and sync engine, with their pulls and batches sent to the
+# functions above. Last and by itself: it counts the sessions that wait on a lock.
+root=$(cd "$here/../.." && pwd)
+(cd "$root" && node_modules/.bin/tsc --ignoreConfig --target ES2022 --module node16 --moduleResolution node16 --esModuleInterop --types node \
+  --strict --skipLibCheck --rootDir . --outDir "$dir/app" supabase/tests/phones.test.ts) || fail "phones.test.ts doesn't compile"
+PHONES_PSQL="$bin/psql" PHONES_DB="host=$dir port=54329 user=postgres" \
+  node --disable-warning=ExperimentalWarning --test --test-reporter=spec "$dir/app/supabase/tests/phones.test.js" >"$dir/phones.log" 2>&1 \
+  || { cat "$dir/phones.log"; fail "phones"; }
+sed -n 's/^✔ \(.*\) ([0-9.]*ms)$/ok phones: \1/p' "$dir/phones.log"

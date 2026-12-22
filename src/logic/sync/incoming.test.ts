@@ -598,3 +598,104 @@ test('deleting an idea from a Space, when it’s also live in no Space, leaves t
     }
   }
 });
+
+test('the copy here goes and another arrives, with work here not sent yet: only that work goes along, never the whole idea', () => {
+  // X is live in Yard, whose words this phone shows (lines a and b, a weekly time w and another time s), and in Mine,
+  // whose copy has other words, no b and no s. Yard's is deleted, or Yard is gone; the server sends Mine's whole.
+  type Kind = { waiting?: Record<string, 'all' | string[]>; kept?: Row; more?: Partial<Record<Table, Row[]>>; without?: string; revive?: string[]; loose?: boolean };
+  const kinds: Record<string, Kind> = {
+    'nothing': {},
+    'a title': { waiting: { 'folders\u0001x': ['title'] }, kept: { title: 'mine, unsent' } },
+    'how urgent it is': { waiting: { 'folders\u0001x': ['gravity', 'color'] }, kept: { gravity: 3 } },
+    'the words of a line both have': { waiting: { 'blocks\u0001a': ['body'] } },
+    'the words of a line only this one has': { waiting: { 'blocks\u0001b': ['body'] }, revive: ['blocks:b'] },
+    'a line both have, pinned': { waiting: { 'blocks\u0001a': ['pinned'] } },
+    'a line only this one has, pinned': { waiting: { 'blocks\u0001b': ['pinned'] }, revive: ['blocks:b'] },
+    'a new line': { waiting: { 'blocks\u0001n': 'all', 'folders\u0001x': ['touched_at'] }, more: { blocks: [{ id: 'n', folder_id: 'x', body: 'new' }] }, kept: { touched_at: 9 }, revive: ['blocks:n'] },
+    'a line both have, deleted': { waiting: { 'blocks\u0001a': 'all' }, without: 'a' },
+    'a line only this one has, deleted': { waiting: { 'blocks\u0001b': 'all' }, without: 'b' },
+    'a new time': { waiting: { 'schedules\u0001t': 'all' }, more: { schedules: [{ id: 't', folder_id: 'x' }] }, revive: ['schedules:t'] },
+    'time to get there': { waiting: { 'schedules\u0001w': ['travel_minutes'] } },
+    'a check-in': { waiting: { 'occurrences\u0001o': 'all' }, more: { occurrences: [{ id: 'o', folder_id: 'x', schedule_id: 'w' }] }, revive: ['occurrences:o'] },
+    'a check-in, for a time only this one has': { waiting: { 'occurrences\u0001o': 'all' }, more: { occurrences: [{ id: 'o', folder_id: 'x', schedule_id: 's' }] }, revive: ['occurrences:o'], loose: true },
+    'a new time, and its check-in': {
+      waiting: { 'schedules\u0001t': 'all', 'occurrences\u0001o': 'all' },
+      more: { schedules: [{ id: 't', folder_id: 'x' }], occurrences: [{ id: 'o', folder_id: 'x', schedule_id: 't' }] },
+      revive: ['occurrences:o', 'schedules:t'],
+    },
+  };
+  const time = (id: string, space: string, over: Row = {}): Row => ({ space_id: space, id, folder_id: 'x', recur: 'weekly', days: '1', date: null, start_minute: 600, duration_minutes: 60, travel_minutes: null, travel_source: null, block_id: null, assigned_to: null, ...meta, ...over });
+  const dead = { deleted_at: 'now' };
+  for (const [what, k] of Object.entries(kinds)) for (const gone of [false, true]) for (const whole of [true, false]) for (const flip of [false, true]) {
+    const why = `${what}, ${gone ? 'Yard is gone' : 'Yard’s is deleted'}, whole-Budge sync ${whole ? 'on' : 'off'}${flip ? ', reversed' : ''}`;
+    const held = k.waiting ?? {};
+    const p = phone(
+      {
+        spaces: [{ id: 'yard' }, { id: 'mine' }],
+        folders: [{ id: 'x', title: 'mine, unsent', gravity: 3, color: null, touched_at: 9, pinned: 0, pin_order: null }],
+        blocks: [{ id: 'a', folder_id: 'x', body: 'Yard’s a, edited', pinned: 1 }, { id: 'b', folder_id: 'x' }, ...(k.more?.blocks ?? [])].filter((b) => b.id !== k.without),
+        schedules: [{ id: 'w', folder_id: 'x', travel_minutes: 20 }, { id: 's', folder_id: 'x' }, ...(k.more?.schedules ?? [])],
+        occurrences: k.more?.occurrences ?? [],
+      },
+      { x: ['yard', 'mine'] },
+    );
+    const own = whole ? { personal: true as const } : {};
+    const state: SyncState = { cursor: '5', spaces: { yard: { server: 'srvY', owner: false }, mine: { server: 'srvM', owner: true, ...own }, ...(whole ? { [UNSORTED]: { server: 'srvU', owner: true, personal: true as const } } : {}) } };
+    const order = <T,>(rows: T[]) => (flip ? [...rows].reverse() : rows);
+    const r = incoming(
+      pulled({
+        spaces: [...(gone ? [] : [sSpace('srvY')]), { ...sSpace('srvM', ME, 'Mine'), personal: whole ? 1 : 0 }, ...(whole ? [{ ...sSpace('srvU', ME, ''), personal: 1, unsorted: 1 }] : [])],
+        folders: order([...(gone ? [] : [sFolder('x', 'srvY', dead)]), sFolder('x', 'srvM', { title: 'Mine' })]),
+        blocks: order([...(gone ? [] : [sBlock('a', 'x', 'srvY', dead), sBlock('b', 'x', 'srvY', dead)]), sBlock('a', 'x', 'srvM', { body: 'Mine’s a', pinned: 0 })]),
+        schedules: order([...(gone ? [] : [time('w', 'srvY', dead), time('s', 'srvY', dead)]), time('w', 'srvM')]),
+      }),
+      p, state, ME, new Map(Object.entries(held).map(([key, f]) => [key, f === 'all' ? ('all' as const) : new Set(f)])), 5, new Set(), whole, new Map([['x', 'srvY']]),
+    );
+    const row = (t: Table, id: string) => r.changes.find((c) => c.table === t && c.key === id)?.row;
+    const keeps = (key: string, field: string) => Array.isArray(held[key]) && held[key].includes(field);
+    // Never whole. (A row the other copy hasn't got, with a field changed here: with its Space gone nothing in the pull
+    // is about it, and the queue sends it.)
+    const all = (x: string) => held[x.replace(':', '\u0001')] === 'all';
+    assert.deepEqual(r.revive.map((x) => `${x.table}:${x.id}`).sort(), (k.revive ?? []).filter((x) => !gone || all(x)), why);
+    assert.deepEqual([r.departed, r.wholeOff], [[], false], why);
+    assert.deepEqual([row('folder_spaces', 'x\u0000yard'), row('spaces', 'yard') === null], [null, gone], `${why}: it leaves Yard`);
+    // Mine's copy is taken, but for what's unsent.
+    const f = row('folders', 'x')!;
+    assert.deepEqual([f.title, f.gravity, f.touched_at], [k.kept?.title ?? 'Mine', k.kept?.gravity ?? null, k.kept?.touched_at ?? 2], why);
+    const a = row('blocks', 'a')!;
+    assert.deepEqual([a.body, a.pinned], [keeps('blocks\u0001a', 'body') ? 'Yard’s a, edited' : 'Mine’s a', keeps('blocks\u0001a', 'pinned') ? 1 : 0], why);
+    assert.equal(row('schedules', 'w')!.travel_minutes, keeps('schedules\u0001w', 'travel_minutes') ? 20 : null, why);
+    // What only Yard's had goes with it, unless it's unsent. A Space that's gone says nothing of what was in it: that stays.
+    assert.equal(row('blocks', 'b'), gone || held['blocks\u0001b'] ? undefined : null, why);
+    assert.equal(row('schedules', 's'), gone ? undefined : null, why);
+    // What was made here stays as it is, but for a check-in whose time doesn't come along.
+    assert.deepEqual([row('blocks', 'n'), row('schedules', 't')], [undefined, undefined], why);
+    assert.deepEqual(row('occurrences', 'o'), k.loose ? { id: 'o', folder_id: 'x', schedule_id: null } : undefined, why);
+  }
+});
+
+test('a check-in made here for a time that’s still live only in the Space its idea leaves goes without the time', () => {
+  // The idea's delete has arrived and its time's hasn't yet: they went in two batches, and the time was just changed.
+  const at = (space: string, id: string): Row => ({ space_id: space, id, folder_id: 'x', recur: 'weekly', days: '1', start_minute: 600, duration_minutes: 60, ...meta });
+  const p = phone({ folders: [{ id: 'x' }], schedules: [{ id: 's', folder_id: 'x' }], occurrences: [{ id: 'o', folder_id: 'x', schedule_id: 's' }] }, { x: ['yard'] });
+  const state: SyncState = { cursor: '5', spaces: { yard: { server: 'srvY', owner: false }, mine: { server: 'srvM', owner: true } } };
+  for (const there of [false, true]) {
+    const r = incoming(
+      pulled({ spaces: [sSpace('srvY'), sSpace('srvM', ME, 'Mine')], folders: [sFolder('x', 'srvY', { deleted_at: 'now' }), sFolder('x', 'srvM')], schedules: [at('srvY', 's'), at('srvM', there ? 's' : 'w')] }),
+      p, state, ME, new Map([['occurrences\u0001o', 'all' as const]]), 5, new Set(), false, new Map([['x', 'srvY']]),
+    );
+    assert.deepEqual(r.revive, [{ table: 'occurrences', id: 'o' }]);
+    assert.deepEqual(r.changes.filter((c) => c.table === 'occurrences').map((c) => c.row!.schedule_id), there ? [] : [null]);
+  }
+});
+
+test('an idea deleted with no other copy, or whose Space is gone, with work here not sent yet: kept whole, as ever', () => {
+  const p = phone({ spaces: [{ id: 'yard' }], folders: [{ id: 'x' }], blocks: [{ id: 'a', folder_id: 'x' }, { id: 'n', folder_id: 'x' }] }, { x: ['yard'] });
+  const state: SyncState = { cursor: '5', spaces: { yard: { server: 'srvY', owner: false } } };
+  const waiting = new Map([['blocks\u0001n', 'all' as const]]);
+  const dead = { deleted_at: 'now' };
+  const r = incoming(pulled({ spaces: [sSpace('srvY')], folders: [sFolder('x', 'srvY', dead)], blocks: [sBlock('a', 'x', 'srvY', dead)] }), p, state, ME, waiting, 1);
+  assert.deepEqual([keys(r.changes), r.revive], [['+spaces:yard'], [{ table: 'folders', id: 'x' }]]);
+  const gone = incoming(pulled({}), p, state, ME, waiting, 1);
+  assert.deepEqual([keys(gone.changes), gone.revive, gone.departed], [[], [], [{ folder: 'x', space: 'yard' }]]);
+});

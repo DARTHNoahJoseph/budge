@@ -197,7 +197,7 @@ select t.is(has_function_privilege(r, f, 'execute')::int, case when r = 'authent
     ('public.check_change(jsonb)', 0), ('public.live_prints(text, text, text)', 0), ('public.idea_name(text)', 0),
     ('public.end_proposal(uuid, text, text)', 0), ('public.base_holds(public.proposals, jsonb)', 0),
     ('public.still_holds(public.proposals)', 0), ('public.apply_change(text, text, jsonb)', 0),
-    ('public.stale_proposals()', 0),
+    ('public.stale_proposals()', 0), ('public.send_copies(text[], text, uuid[])', 0), ('public.keep_copies()', 0),
     ('public.task_row(text, text)', 0), ('public.task_work(public.folders)', 0), ('public.expire_claims()', 0),
     ('public.drop_holds()', 0), ('public.can_work(text, uuid, uuid)', 0), ('public.actor_name(uuid, uuid, text)', 0),
     ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)', 0)) as v (f, want),
@@ -219,7 +219,8 @@ select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, aclde
     ('public.check_change(jsonb)'),
     ('public.live_prints(text, text, text)'), ('public.idea_name(text)'), ('public.end_proposal(uuid, text, text)'),
     ('public.base_holds(public.proposals, jsonb)'), ('public.still_holds(public.proposals)'),
-    ('public.apply_change(text, text, jsonb)'), ('public.stale_proposals()')) as v (f);
+    ('public.apply_change(text, text, jsonb)'), ('public.stale_proposals()'),
+    ('public.send_copies(text[], text, uuid[])'), ('public.keep_copies()')) as v (f);
 -- What an AI works through: each notes its connection as seen (a write), so none may be marked stable, where Postgres
 -- could skip or reuse a call; each runs as the tables' owner, checking first. The person's undo, approve and decline
 -- write too.
@@ -239,7 +240,7 @@ select t.is((select count(*) from pg_proc p where p.pronamespace = 'public'::reg
     'drop_holds', 'can_work', 'actor_name', 'log', 'me_conn', 'ai_log_task', 'ai_add_note', 'add_note_line', 'undo_ai',
     'keep_author', 'row_print', 'last_print', 'check_pace', 'ai_propose_edit', 'approve_proposal', 'decline_proposal',
     'check_time', 'time_after', 'check_change', 'live_prints', 'idea_name', 'idea_done', 'target_row', 'end_proposal', 'base_holds', 'still_holds',
-    'apply_change', 'stale_proposals', 'disconnect_ai'])
+    'apply_change', 'stale_proposals', 'send_copies', 'keep_copies', 'disconnect_ai'])
   and replace(p.prosrc, 'so delete it on the idea instead', '') ~* '\m(delete|truncate)\M'), 0, 'no AI function deletes');
 select t.is((has_any_column_privilege(r, tb, 'insert') or has_any_column_privilege(r, tb, 'update')
     or has_table_privilege(r, tb, 'delete') or has_table_privilege(r, tb, 'truncate'))::int, 0, tb || ': no writes for ' || r)
@@ -2640,6 +2641,122 @@ select t.is((select count(*) from unnest(array['folders', 'blocks', 'schedules',
   where b.k = 'both ed before' and a.k = 'both ed pull'
     and (select jsonb_agg(x order by x->>'id') from jsonb_array_elements(b.r->w.t) x where coalesce(x->>'folder_id', x->>'id') = 'aiwproboth1')
       = (select jsonb_agg(x order by x->>'id') from jsonb_array_elements(a.r->w.t) x)), 4, 'Ed''s phone hears the same again, no more');
+
+-- Every other way a copy can go, with no suggestion about it. Copy is live in Barn, which is Olive's and shared with Ed;
+-- in Loft, hers; in Mine and Den, his; and in Zed's, whom neither shares anything with. Each has its own words, a
+-- check-in, and a line deleted long ago. One copy goes, a different way each time, and it's all undone after.
+select t.person(:zed);
+insert into public.spaces (id, name, color, personal) values ('aiwcopyzeds', 'Zed''s', 't', true);
+select t.person(:ed);
+insert into public.spaces (id, name, color, personal) values ('aiwcopymine', 'Mine', 't', true), ('aiwcopyden1', 'Den', 't', true);
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal) values ('aiwcopyloft', 'Loft', 't', true);
+insert into public.spaces (id, name, color) values ('aiwcopybarn', 'Barn', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('aiwcopybarn', :ed, 'editor', 'Ed');
+create function t.keeper(who text, sid text) returns void language plpgsql as $$
+begin
+  perform t.person(who);
+  perform t.idea('aiwprocopy1', sid, 'Copy in ' || sid);
+  insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status) values
+    (sid, 'aiwprocopy1o', 'aiwprocopy1', 'aiwprocopy1s', '2026-12-25', 540, 30, 'user', 'done');
+  insert into public.blocks (space_id, id, folder_id, kind, body, position, deleted_at) values
+    (sid, 'aiwprocopy1x', 'aiwprocopy1', 'text', 'gone', 9, now());
+end $$;
+select t.keeper(:olive, 'aiwcopybarn'), t.keeper(:olive, 'aiwcopyloft'), t.keeper(:ed, 'aiwcopymine'),
+  t.keeper(:ed, 'aiwcopyden1'), t.keeper(:zed, 'aiwcopyzeds');
+-- And one that's nowhere but in Barn.
+select t.person(:olive);
+select t.idea('aiwprocopy2', 'aiwcopybarn', 'Only in Barn');
+-- The rows of idea f this transaction has written or sent again: how many live and how many deleted, by Space.
+create function t.sent(f text) returns text language sql security definer as $$
+  select coalesce(string_agg(x.space_id || ' ' || x.live || ' ' || x.dead, ', ' order by x.space_id), 'nothing') from (
+    select r.space_id, count(*) filter (where r.deleted_at is null) as live, count(*) filter (where r.deleted_at is not null) as dead from (
+      select space_id, deleted_at, txid from public.folders where id = f
+      union all select space_id, deleted_at, txid from public.blocks where folder_id = f
+      union all select space_id, deleted_at, txid from public.schedules where folder_id = f
+      union all select space_id, deleted_at, txid from public.occurrences where folder_id = f) r
+    where r.txid = pg_current_xact_id() group by r.space_id) x
+$$;
+-- Copy's row in a Space, all of it, to who wrote it last and when; and how much history that Space has.
+create function t.kept(sid text) returns text language sql security definer as $$
+  select t.copy(sid, 'aiwprocopy1') || (select count(*) from public.history h where h.space_id = sid)
+$$;
+grant execute on function t.sent(text), t.kept(text) to authenticated;
+create temp table aiw_copies as select s.id, t.kept(s.id) as was from public.spaces s where s.id like 'aiwcopy%';
+grant select on aiw_copies to authenticated;
+-- This person does this, in a transaction that's undone after: just this of idea f is sent, and every live row that's
+-- sent though nobody wrote it (all of Copy's do, but `wrote`'s) is as it was.
+create function t.goes(who text, act text, want text, what text, f text default 'aiwprocopy1', wrote text default 'aiwcopybarn')
+returns void language plpgsql as $$
+begin
+  perform t.person(who);
+  begin
+    execute act;
+    perform t.says(t.sent(f), want, what);
+    perform t.says(t.kept(c.id), c.was, what || ': as it was in ' || c.id) from aiw_copies c
+      where c.id <> wrote and t.kept(c.id) is not null;
+    raise exception 'undone' using errcode = 'T0000';
+  exception when sqlstate 'T0000' then
+    null;
+  end;
+end $$;
+grant execute on function t.goes(text, text, text, text, text, text) to authenticated;
+set role authenticated;
+-- Its idea is deleted, by a phone's batch or an older build's own write: everyone who saw it gets their others, whole
+-- (the idea, three lines, two times and a check-in), and nothing that was deleted in them.
+create temp table aiw_batch as select $$select public.push_batch('[{"op": "tombstone", "table": "folders", "space_id": "aiwcopybarn", "ids": ["aiwprocopy1", "aiwprocopy2"]},
+  {"op": "tombstone", "table": "blocks", "space_id": "aiwcopybarn", "ids": ["aiwprocopy1a", "aiwprocopy1b", "aiwprocopy1n"]}]')$$ as v;
+select t.goes(:olive, v, 'aiwcopybarn 0 4, aiwcopyden1 7 0, aiwcopyloft 7 0, aiwcopymine 7 0', 'Olive deletes Barn''s') from aiw_batch;
+select t.goes(:ed, v, 'aiwcopybarn 0 4, aiwcopyden1 7 0, aiwcopyloft 7 0, aiwcopymine 7 0', 'Ed deletes Barn''s') from aiw_batch;
+select t.goes(:olive, $$update public.folders set deleted_at = now() where space_id = 'aiwcopybarn' and id = 'aiwprocopy1'$$,
+  'aiwcopybarn 0 1, aiwcopyden1 7 0, aiwcopyloft 7 0, aiwcopymine 7 0', 'an older build deletes Barn''s');
+-- One that only Ed saw: Barn's is his too, and is sent; Loft's isn't, so nothing says there is one.
+select t.goes(:ed, $$update public.folders set deleted_at = now() where space_id = 'aiwcopyden1' and id = 'aiwprocopy1'$$,
+  'aiwcopybarn 7 0, aiwcopyden1 0 1, aiwcopymine 7 0', 'Ed deletes Den''s', wrote => 'aiwcopyden1');
+select t.is((select count(*) from aiw_copies c where t.kept(c.id) = c.was), 5, '…(all undone)');
+-- Someone is no longer in its Space: that person gets theirs, and nobody else anything.
+select t.goes(:ed, $$delete from public.members where space_id = 'aiwcopybarn' and user_id = auth.uid()$$,
+  'aiwcopyden1 7 0, aiwcopymine 7 0', 'Ed leaves Barn', wrote => '');
+select t.goes(:olive, $$delete from public.members where space_id = 'aiwcopybarn' and user_id <> auth.uid()$$,
+  'aiwcopyden1 7 0, aiwcopymine 7 0', 'Olive takes Ed out of Barn', wrote => '');
+-- Its Space is deleted: everyone in it gets theirs. Turning whole-Budge sync off deletes every Space of a person's own.
+select t.goes(:olive, $$delete from public.spaces where id = 'aiwcopybarn'$$,
+  'aiwcopyden1 7 0, aiwcopyloft 7 0, aiwcopymine 7 0', 'Olive deletes Barn', wrote => '');
+select t.goes(:ed, 'select public.disable_whole()', 'aiwcopybarn 7 0', 'Ed turns whole-Budge sync off', wrote => '');
+-- Whatever isn't a copy going sends nothing but itself: an edit, a delete or a move of an idea with no other copy, one
+-- that comes back, and deleting one that's deleted already.
+select t.goes(:olive, $$update public.folders set touched_at = 2 where space_id = 'aiwcopybarn' and id = 'aiwprocopy1'$$,
+  'aiwcopybarn 1 0', 'an edit');
+select t.goes(:olive, v, 'aiwcopybarn 0 1', 'an ordinary delete', 'aiwprocopy2') from aiw_batch;
+select t.goes(:olive, $$select public.push_batch('[{"op": "upsert", "table": "folders", "rows": [{"id": "aiwprocopy2", "space_id": "aiwcopyloft", "title": "Only in Loft", "created_at": 1, "touched_at": 1, "deleted_at": null}]},
+  {"op": "tombstone", "table": "folders", "space_id": "aiwcopybarn", "ids": ["aiwprocopy2"]}]')$$,
+  'aiwcopybarn 0 1, aiwcopyloft 1 0', 'an ordinary move', 'aiwprocopy2');
+select t.goes(:olive, $$update public.folders set deleted_at = null where space_id = 'aiwpronook1' and id = 'aiwprodoubl'$$,
+  'aiwpronook1 1 0', 'one that comes back', 'aiwprodoubl');
+select t.goes(:olive, $$update public.folders set deleted_at = now() where space_id = 'aiwpronook1' and id = 'aiwprodoubl'$$,
+  'aiwpronook1 0 1', 'one deleted already', 'aiwprodoubl');
+-- Two at once: each sends the others, and neither brings the other back.
+begin;
+select t.person(:ed);
+update public.folders set deleted_at = now() where space_id in ('aiwcopybarn', 'aiwcopymine') and id = 'aiwprocopy1';
+select t.says(t.sent('aiwprocopy1'), 'aiwcopybarn 0 1, aiwcopyden1 7 0, aiwcopyloft 7 0, aiwcopymine 0 1', 'Barn''s and Mine''s deleted at once');
+rollback;
+reset role;
+-- Its Space goes with its owner's account.
+begin;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+delete from auth.users where id = :olive;
+select t.says(t.sent('aiwprocopy1'), 'aiwcopyden1 7 0, aiwcopymine 7 0', 'Olive''s account deleted');
+select t.says(t.kept(c.id), c.was, '…as it was in ' || c.id) from aiw_copies c where c.id in ('aiwcopyden1', 'aiwcopymine');
+rollback;
+-- A copy that can't be sent, for whatever reason that would hold for good, never stops the write that sends it, nor
+-- the other copies. (Here Loft's lines break a rule made after them, which nothing checks until they're next written.)
+begin;
+alter table public.blocks add constraint aiw_later check (space_id <> 'aiwcopyloft') not valid;
+set local role authenticated;
+select t.goes(:olive, $$update public.folders set deleted_at = now() where space_id = 'aiwcopybarn' and id = 'aiwprocopy1'$$,
+  'aiwcopybarn 0 1, aiwcopyden1 7 0, aiwcopymine 7 0', 'Barn''s deleted, though Loft''s can''t be sent');
+rollback;
 
 -- What a phone writes is stamped as ever, whatever it sends: its writer's name, now, and this transaction; and what it
 -- replaces of someone else's is kept in history. Even the row just as it is, and even with only its txid changed, which

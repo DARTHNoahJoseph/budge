@@ -28,6 +28,9 @@
 -- Adding freely. An AI logs a task and adds a note without asking. Each line says which AI wrote it, each addition is
 -- in the log, and the person can undo it from there.
 --
+-- A copy that stays. The same idea can be live in two Spaces. When one copy goes, by anyone's doing, the others are
+-- sent to phones again with it, so a phone that was showing the one that went never sends it over one that stayed.
+--
 -- Edits ask. Changing, finishing or deleting something that exists is a suggestion: nothing changes until the person
 -- approves it, and one about something that has changed meanwhile is out of date and changes nothing. Only what an AI
 -- added itself, moments ago, and nobody has touched, may it fix at once.
@@ -700,6 +703,148 @@ begin
   if not found then raise exception 'no such message' using errcode = 'P0002'; end if;
 end $$;
 
+-- ── A copy that stays ───────────────────────────────────────────────────────────────────────────────────────────
+
+-- The same idea can be live in several Spaces at once, under one id: someone shares an idea, another person puts it in
+-- a Space of their own too, the first deletes it, so the second has it to themself, and then the first has it back. A
+-- phone holds one copy of an idea. When the copy it shows goes, and that's all it hears, it keeps the idea wherever else
+-- the person has it, and sends what it shows there: over the words of the copy that stayed. So whenever a copy goes,
+-- those that stay are sent to phones again, whole, with it. A phone that hears of both at once takes the one that
+-- stays, as it does when an idea moves.
+
+-- Sends again every live copy of these ideas, other than Space `gone`'s, in a Space that one of `who` is in: the idea,
+-- and its live lines, times and check-ins, since a phone takes only what comes with the idea. Only their txid moves
+-- (see stamp), so nothing anyone wrote changes, nor who changed it last: no history is kept, and what's suggested about
+-- them still stands. Anyone else in those Spaces gets rows they already have, and nothing that says why.
+-- It runs inside a person's own write, whatever phone or build it's from, and never stops it: a phone drops a write
+-- that's refused for good (22, 23, 42), so if a copy can't be sent for such a reason, that's let go.
+-- It does wait for a row someone else is writing, since a copy that isn't sent can be written over; and then sends the
+-- row only if it's still live. Spaces are taken in order, and the rows of each as a phone's batch takes them. Two writes
+-- can still wait on each other: Postgres then undoes one whole (40P01), and its phone keeps it all and sends it again.
+-- A row this transaction has written or sent already is on its way, and is left alone (stamp would take sending it
+-- twice for an edit). Internal.
+create function public.send_copies(ideas text[], gone text, who uuid[]) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  tx constant xid8 := pg_current_xact_id();
+  sid text;
+  ids text[];
+begin
+  for sid, ids in select d.space_id, array_agg(d.id) from public.folders d
+      where d.id = any (ideas) and d.space_id <> gone and d.deleted_at is null
+        and exists (select 1 from public.members m where m.space_id = d.space_id and m.user_id = any (who))
+      group by d.space_id order by d.space_id loop
+    begin
+      update public.folders x set txid = tx where x.space_id = sid and x.id = any (ids) and x.deleted_at is null and x.txid <> tx;
+      update public.schedules x set txid = tx where x.space_id = sid and x.folder_id = any (ids) and x.deleted_at is null and x.txid <> tx;
+      update public.blocks x set txid = tx where x.space_id = sid and x.folder_id = any (ids) and x.deleted_at is null and x.txid <> tx;
+      update public.occurrences x set txid = tx where x.space_id = sid and x.folder_id = any (ids) and x.deleted_at is null and x.txid <> tx;
+    exception when data_exception or integrity_constraint_violation or syntax_error_or_access_rule_violation then
+      null;
+    end;
+  end loop;
+end $$;
+
+-- Every way a copy can go, for whoever could see it:
+--   - its idea's row is deleted, by anything that writes it: for everyone in its Space;
+--   - someone is no longer in its Space (they left, or were removed, or it stopped being shared): for them;
+--   - its Space is deleted, by its owner or with their account: for everyone in it. That's before the delete, since
+--     what's in a Space goes with it, and then nothing says any more what was in it, or who.
+-- security definer: whoever makes the write, the copies that stay can be in Spaces they aren't in.
+create function public.keep_copies() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_table_name = 'folders' then
+    perform public.send_copies(array[old.id], old.space_id,
+      (select array_agg(m.user_id) from public.members m where m.space_id = old.space_id));
+  elsif tg_table_name = 'members' then
+    perform public.send_copies((select array_agg(d.id) from public.folders d where d.space_id = old.space_id and d.deleted_at is null),
+      old.space_id, array[old.user_id]);
+  else
+    perform public.send_copies((select array_agg(d.id) from public.folders d where d.space_id = old.id and d.deleted_at is null),
+      old.id, (select array_agg(m.user_id) from public.members m where m.space_id = old.id));
+  end if;
+  return old;
+end $$;
+create trigger keep_copies after update on public.folders for each row
+  when (old.deleted_at is null and new.deleted_at is not null) execute function public.keep_copies();
+create trigger keep_copies after delete on public.members for each row execute function public.keep_copies();
+create trigger keep_copies before delete on public.spaces for each row execute function public.keep_copies();
+
+-- pull(since) and pull_whole(since) as before (20261221000001_whole_followups.sql), but they send every row they can
+-- see that changed since the last pull, not only those from before hi. hi is the oldest write still under way, by
+-- anyone; it's the next cursor, so that a write that commits late is never skipped. But the Spaces you're in are
+-- listed as they are now, so while any older write was under way a pull could say that a copy or a Space is gone and
+-- leave out the copies sent with it, or list a Space you just joined without what's in it. Now what it says goes
+-- together. Rows from after hi come again with the next pull, as they are by then, and a phone takes them again.
+create or replace function public.pull(since text) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare
+  lo xid8 := since::xid8;
+  hi xid8 := pg_snapshot_xmin(pg_current_snapshot());
+  me uuid := auth.uid();
+  mine text[];
+  fresh text[];
+  shared text[];
+begin
+  if me is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  select coalesce(array_agg(m.space_id), '{}'),
+         coalesce(array_agg(m.space_id) filter (where m.joined_txid >= lo), '{}'),
+         coalesce(array_agg(m.space_id) filter (where s.shared_txid >= lo), '{}')
+    into mine, fresh, shared
+    from public.members m join public.spaces s on s.id = m.space_id where m.user_id = me and not s.personal;
+  -- A row is sent if it changed since lo, or its Space is one you joined since lo (then it's all sent), or it's live and
+  -- its Space was shared in place since lo.
+  return jsonb_build_object(
+    'cursor', hi::text,
+    'spaces', coalesce((select jsonb_agg(to_jsonb(s) - 'txid' - 'shared_txid') from public.spaces s where s.id = any (mine)), '[]'),
+    'members', coalesce((select jsonb_agg(to_jsonb(m) - 'txid' - 'joined_txid') from public.members m where m.space_id = any (mine)), '[]'),
+    'folders', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.folders r
+      where r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]'),
+    'blocks', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.blocks r
+      where r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]'),
+    'schedules', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.schedules r
+      where r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]'),
+    'occurrences', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.occurrences r
+      where r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]')
+  );
+end $$;
+
+create or replace function public.pull_whole(since text) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare
+  lo xid8 := since::xid8;
+  hi xid8 := pg_snapshot_xmin(pg_current_snapshot());
+  me uuid := auth.uid();
+  mine text[];
+  fresh text[];
+  shared text[];
+begin
+  if me is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  select coalesce(array_agg(m.space_id), '{}'),
+         coalesce(array_agg(m.space_id) filter (where m.joined_txid >= lo), '{}'),
+         coalesce(array_agg(m.space_id) filter (where s.shared_txid >= lo), '{}')
+    into mine, fresh, shared
+    from public.members m join public.spaces s on s.id = m.space_id where m.user_id = me;
+  -- A row is sent if it changed since lo, or its Space is one you joined since lo (then it's all sent), or it's live and
+  -- its Space was shared in place since lo.
+  return jsonb_build_object(
+    'cursor', hi::text,
+    'spaces', coalesce((select jsonb_agg(to_jsonb(s) - 'txid' - 'shared_txid') from public.spaces s where s.id = any (mine)), '[]'),
+    'members', coalesce((select jsonb_agg(to_jsonb(m) - 'txid' - 'joined_txid') from public.members m where m.space_id = any (mine)), '[]'),
+    'folders', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.folders r
+      where r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]'),
+    'blocks', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.blocks r
+      where r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]'),
+    'schedules', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.schedules r
+      where r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]'),
+    'occurrences', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.occurrences r
+      where r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]'),
+    'placements', coalesce((select jsonb_agg(to_jsonb(r) - 'txid') from public.placements r
+      where r.owner_id = me and r.space_id = any (mine) and (r.txid >= lo or r.space_id = any (fresh) or (r.space_id = any (shared) and r.deleted_at is null))), '[]')
+  );
+end $$;
+
 -- ── Adding freely ───────────────────────────────────────────────────────────────────────────────────────────────
 
 -- Which AI wrote a line (null: a person). Phones pull it with the line and ignore it until they know it, and never
@@ -737,7 +882,7 @@ create trigger keep_history after update on public.blocks for each row
 
 -- stamp() as before (20261219000001_whole_budge.sql), plus: a row can be sent to phones again as it is. An update by one
 -- of our own functions that moves a row's txid and nothing else keeps who changed it last, and when: nobody did now, and
--- in a shared Space it would put one member's name on another's lines (apply_change does this for a copy that stays).
+-- in a shared Space it would put one member's name on another's lines (send_copies does this for a copy that stays).
 -- It's never a phone's write, whatever that sends: a phone may write every column of a row, txid too, but it writes as
 -- itself, in push_batch as well, and only a function that runs as the tables' owner passes here. Not security definer:
 -- it must see who is really writing.
@@ -1351,22 +1496,15 @@ end $$;
 -- the idea is touched; new words date a line; a line goes with its own time; an idea goes with its lines, times,
 -- check-ins and the person's placements in every Space, each marked deleted. But an idea can be live in two of their
 -- Spaces under one id (a move half pulled, say), and removing one copy must leave the other where they put it: then only
--- the placement in this Space goes, or their phone would drop the idea they still have. And every other live copy they
--- can see is sent to phones again, whole: the idea, and its live lines, times and check-ins. A phone may be showing the
--- copy that goes, and it knows only one: hearing just that it's gone, it would send what it shows over the copy that
--- stays, or make another. Hearing of both at once, it takes the one that stays, as it does when an idea moves. (A line
--- that didn't arrive with it would go by the deleted copy's.) Nothing in those rows changes, nor who changed them last,
--- so nothing is kept in history, what's suggested about them still stands, and other members' phones hear nothing new.
--- Finishing or removing an idea also finishes or frees its task. Internal: the callers check who's asking, and that the
--- change fits, with the rows locked.
+-- the placement in this Space goes, or their phone would drop the idea they still have. (The copies that stay are sent
+-- to phones again, as after any delete: keep_copies.) Finishing or removing an idea also finishes or frees its task.
+-- Internal: the callers check who's asking, and that the change fits, with the rows locked.
 create function public.apply_change(sid text, fid text, ch jsonb) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   t bigint := floor(extract(epoch from now()) * 1000)::bigint;
   what text := ch->>'kind';
   tm jsonb;
-  tx xid8;
-  other text; -- a Space the idea is live in as well
 begin
   if ch = '{"kind": "remove"}' then
     update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
@@ -1379,15 +1517,6 @@ begin
     update public.schedules x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     update public.blocks x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     update public.occurrences x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
-    tx := pg_current_xact_id();
-    for other in select x.space_id from public.folders x where x.id = fid and x.deleted_at is null and public.ai_can_see(x.space_id)
-        order by x.space_id loop
-      -- Only the txid moves, or stamp would take it for an edit; so not one sent already in this transaction, either.
-      update public.folders x set txid = tx where x.space_id = other and x.id = fid and x.txid <> tx;
-      update public.schedules x set txid = tx where x.space_id = other and x.folder_id = fid and x.deleted_at is null and x.txid <> tx;
-      update public.blocks x set txid = tx where x.space_id = other and x.folder_id = fid and x.deleted_at is null and x.txid <> tx;
-      update public.occurrences x set txid = tx where x.space_id = other and x.folder_id = fid and x.deleted_at is null and x.txid <> tx;
-    end loop;
     return;
   end if;
   update public.folders x set touched_at = t, title = case when what = 'title' then ch->>'title' else x.title end,
@@ -1858,7 +1987,7 @@ revoke execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(t
   public.idea_done(text, text), public.check_change(jsonb), public.idea_name(text),
   public.end_proposal(uuid, text, text), public.base_holds(public.proposals, jsonb), public.still_holds(public.proposals),
   public.apply_change(text, text, jsonb), public.stale_proposals(), public.ai_propose_edit(text, jsonb, text, text),
-  public.approve_proposal(uuid), public.decline_proposal(uuid, text)
+  public.approve_proposal(uuid), public.decline_proposal(uuid, text), public.send_copies(text[], text, uuid[]), public.keep_copies()
   from public, anon, authenticated;
 -- The rules above call these as the caller.
 grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(text),

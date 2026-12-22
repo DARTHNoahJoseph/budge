@@ -137,6 +137,33 @@ function allFolders(view: View & { foldersIn(spaceId: string): readonly string[]
   return [...out];
 }
 
+/**
+ * The phone as a pull leaves it, for what's sent again: an idea may just have moved, and work added to it here goes
+ * where it is now. One deleted there that comes back whole goes where it was, so its Spaces are those it had.
+ */
+function afterPull(view: View, { changes, revive }: Pick<ReturnType<typeof incoming>, 'changes' | 'revive'>): View {
+  const back = new Set(revive.filter((r) => r.table === 'folders').map((r) => r.id));
+  const rows = new Map(changes.map((c) => [`${c.table}\u0001${c.key}`, c.row]));
+  return {
+    get(table, id) {
+      const row = rows.get(`${table}\u0001${id}`);
+      return row === undefined ? view.get(table, id) : row;
+    },
+    spacesOf(folderId) {
+      const spaces = new Set(view.spacesOf(folderId));
+      if (back.has(folderId)) return [...spaces];
+      for (const c of changes) {
+        const [f, space] = c.key.split('\u0000');
+        if (c.table !== 'folder_spaces' || f !== folderId) continue;
+        if (c.row) spaces.add(space);
+        else spaces.delete(space);
+      }
+      return [...spaces];
+    },
+    childrenOf: (folderId) => view.childrenOf(folderId),
+  };
+}
+
 /** Rows deleted there that this phone still had edits for: sent whole again (a folder with everything in it). */
 function revived(view: View, rows: { table: SyncTable; id: string }[], shared: SharedMap, homes: Homes, personal: ReadonlySet<string>): Push[] {
   const out: Push[] = [];
@@ -261,13 +288,14 @@ export function createSync(
       const whole = on();
       const spaces = Object.fromEntries(Object.entries(st.spaces).filter(([, s]) => whole || !s.personal));
       const byTable = new Map<PushTable, Push[]>();
-      // Changes to ideas whose Space was deleted on another phone of yours (whole-Budge sync): sent where they live now.
+      // Changes to ideas whose Space doesn't sync here any more (you left, or it was deleted on another phone of yours):
+      // sent where they live now, in another Space that does. With whole-Budge sync off that's only a shared one.
       const strays = new Map<string, { table: SyncTable; id: string }>();
       for (const p of fold(batch).values()) {
         if (!whole && p.table === 'placements') continue; // only while whole-Budge sync is on
         if (!spaces[p.spaceId]) {
           // No longer synced: nothing to send there.
-          if (whole && p.kind !== 'tombstone' && CONTENT.includes(p.table)) strays.set(`${p.table}\u0001${p.id}`, { table: p.table as SyncTable, id: p.id });
+          if (p.kind !== 'tombstone' && CONTENT.includes(p.table)) strays.set(`${p.table}\u0001${p.id}`, { table: p.table as SyncTable, id: p.id });
           continue;
         }
         byTable.set(p.table, [...(byTable.get(p.table) ?? []), p]);
@@ -386,7 +414,7 @@ export function createSync(
     const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was)).filter(
       (p) => !(p.table === 'placements' && p.kind === 'whole' && unlinked.has(`${p.id}\u0000${p.spaceId}`)),
     );
-    pushes.push(...revived(view, r.revive, after, homesNow, personalOf(r.state)));
+    pushes.push(...revived(afterPull(view, r), r.revive, after, homesNow, personalOf(r.state)));
     if (byRows) pushes.push(...wholeSync.leftBehind(r, view, after));
     const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(homesNow, pushes)) };
     // Turned off on another phone of yours: off here too, keeping everything (incoming.ts). If your unsorted Space is
