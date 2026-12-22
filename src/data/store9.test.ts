@@ -65,6 +65,44 @@ test('the server’s changes show at once, aren’t undoable, and aren’t sent 
   assert.deepEqual(s.pendingPushes(10), []);
 });
 
+test('an idea whose id shows another copy after a pull: Undo keeps nothing of it, what was for the old one isn’t sent, and a note half written goes along', () => {
+  const shared = new Map<string, string>();
+  const db = openNodeSql(':memory:');
+  const s = sharedStore(shared, db);
+  const home = s.createSpace('Home', '#111111')!;
+  const attic = s.createSpace('Attic', '#222222')!;
+  shared.set(home.id, 'srv-home');
+  const [swap, other] = ['Trip', 'Car'].map((title) => s.createFolder({ title })!.id);
+  s.addToSpace([swap, other], home.id);
+  const [line, his] = [swap, other].map((f) => s.addBlock(f, 'text')!.id);
+  s.setSchedule(swap, { recur: 'weekly', days: [1], date: null, startMinute: 900, durationMinutes: 30 });
+  db.run('delete from undo');
+  const fresh = createStore(db, { outgoing: syncHook(() => shared) });
+  // One step on each kind of thing in the idea, and two on the other one.
+  fresh.updateFolder(other, { title: 'Our car' });
+  fresh.updateFolder(swap, { title: 'Trip to Rome' });
+  fresh.updateBlock(line, { body: 'book' });
+  fresh.updateSchedule(swap, { startMinute: 930 }, Object.keys(fresh.getState().schedules)[0]);
+  fresh.addToSpace([swap], attic.id);
+  fresh.deleteBlock(line);
+  fresh.updateBlock(his, { body: 'wash it' });
+  fresh.setDraft(`note:${swap}`, 'half a note');
+  fresh.setDraft(`note:${other}`, 'and another');
+  const queued = fresh.pendingPushes(100);
+  const drop = queued.filter((p) => p.id === swap || p.id === line).map((p) => p.seq);
+  assert.ok(drop.length > 1 && drop.length < queued.length);
+  assert.ok(fresh.applyRemote([], undefined, undefined, [], { drop, swapped: new Set([swap]), became: new Map([[swap, 'mine']]) }));
+  for (const st of [fresh, createStore(db, { outgoing: syncHook(() => shared) })]) {
+    assert.deepEqual(st.pendingPushes(100).map((p) => p.seq), queued.map((p) => p.seq).filter((q) => !drop.includes(q)));
+    assert.deepEqual(st.getState().drafts, { 'note:mine': 'half a note', [`note:${other}`]: 'and another' });
+  }
+  // Only the other idea's two steps are left to take back.
+  while (fresh.canUndo()) fresh.undo();
+  const st = fresh.getState();
+  assert.deepEqual([st.folders[other].title, st.blocks[his].body], ['Car', '']);
+  assert.deepEqual([st.folders[swap].title, st.blocks[line], st.folderSpaces[swap].includes(attic.id), Object.values(st.schedules)[0].startMinute], ['Trip to Rome', undefined, true, 930]);
+});
+
 test('done pushes leave the queue; the rest wait, in order', () => {
   const shared = new Map<string, string>();
   const s = sharedStore(shared);

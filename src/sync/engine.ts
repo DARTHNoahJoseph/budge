@@ -17,16 +17,19 @@
  */
 import type { Row, Table } from '../data/rows';
 import type { Pending, Store } from '../data/store';
+import { newId } from '../data/ids';
 import {
-  homeSpace, homesAfter, isRestamp, ORDER, outgoing, rehome, serverRow,
+  homeSpace, homesAfter, isRestamp, ORDER, outgoing, rehome, serverRow, UNSORTED,
   type Homes, type Push, type PushTable, type SharedMap, type SyncTable, type View,
 } from '../logic/sync/outgoing';
+import { dead } from '../logic/sync/copies';
+import { changed, setAside } from '../logic/sync/keep';
 import { incoming, waitingFrom, type Member, type Pulled, type SyncState } from '../logic/sync/incoming';
 import { nextHomes } from '../logic/sync/homes';
 import {
   fitName, homesKv, ME_KEY, MEMBERS_KEY, personalOf, readHomes, readMembers, readState, sharedMap, SYNC_KEY,
 } from './state';
-import { createWhole, wholeOn, WHOLE_KEY, WHOLE_SWEEP_KEY, WHOLE_TODO_KEY } from './whole';
+import { APART_KEY, createWhole, wholeOn, WHOLE_KEY, WHOLE_SWEEP_KEY, WHOLE_TODO_KEY } from './whole';
 
 export {
   HOMES_KEY, isPermanent, ME_KEY, MEMBERS_KEY, personalOf, readHomes, readMembers, readState, sharedMap, SPACE_NAME_MAX, SYNC_KEY,
@@ -44,7 +47,10 @@ export function syncHook(shared: () => SharedMap, personal: () => ReadonlySet<st
     const homes = readHomes(kv);
     const pushes = outgoing(changed, before, after, map, homes, personal());
     if (!pushes.some((p) => p.table === 'folders' && p.kind !== 'patch')) return { pushes };
-    return { pushes, kv: homesKv(homesAfter(homes, pushes)) };
+    const next = homesAfter(homes, pushes);
+    // Where one deleted here lived is remembered till the next pull: an Undo puts it back there, not over another copy.
+    for (const p of pushes) if (p.table === 'folders' && p.kind === 'tombstone' && !after.get('folders', p.id)) next.set(p.id, p.spaceId);
+    return { pushes, kv: homesKv(next) };
   };
 }
 
@@ -138,41 +144,17 @@ function allFolders(view: View & { foldersIn(spaceId: string): readonly string[]
 }
 
 /**
- * The phone as a pull leaves it, for what's sent again: an idea may just have moved, and work added to it here goes
- * where it is now. One deleted there that comes back whole goes where it was, so its Spaces are those it had.
+ * Rows deleted there that this phone still had edits for: sent whole again (a folder with everything in it). `own`: the
+ * edit was made to a copy in a Space of this person's own, so it never goes to one that others are in.
  */
-function afterPull(view: View, { changes, revive }: Pick<ReturnType<typeof incoming>, 'changes' | 'revive'>): View {
-  const back = new Set(revive.filter((r) => r.table === 'folders').map((r) => r.id));
-  const rows = new Map(changes.map((c) => [`${c.table}\u0001${c.key}`, c.row]));
-  return {
-    get(table, id) {
-      const row = rows.get(`${table}\u0001${id}`);
-      return row === undefined ? view.get(table, id) : row;
-    },
-    spacesOf(folderId) {
-      const spaces = new Set(view.spacesOf(folderId));
-      if (back.has(folderId)) return [...spaces];
-      for (const c of changes) {
-        const [f, space] = c.key.split('\u0000');
-        if (c.table !== 'folder_spaces' || f !== folderId) continue;
-        if (c.row) spaces.add(space);
-        else spaces.delete(space);
-      }
-      return [...spaces];
-    },
-    childrenOf: (folderId) => view.childrenOf(folderId),
-  };
-}
-
-/** Rows deleted there that this phone still had edits for: sent whole again (a folder with everything in it). */
-function revived(view: View, rows: { table: SyncTable; id: string }[], shared: SharedMap, homes: Homes, personal: ReadonlySet<string>): Push[] {
+function revived(view: View, rows: { table: SyncTable; id: string; own?: boolean }[], shared: SharedMap, homes: Homes, personal: ReadonlySet<string>): Push[] {
   const out: Push[] = [];
-  for (const { table, id } of rows) {
+  for (const { table, id, own } of rows) {
     const row = view.get(table, id);
     if (!row) continue;
     const f = String(table === 'folders' ? row.id : row.folder_id);
     const home = homeSpace(view.spacesOf(f), shared, homes.get(f), personal, new Set());
-    if (home === null) continue;
+    if (home === null || (own && !personal.has(home))) continue;
     out.push({ kind: 'whole', table, id, spaceId: home, row: serverRow(table, row, view) });
     if (table === 'folders') for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
   }
@@ -200,20 +182,14 @@ export interface Sync {
   invite(spaceId: string): Promise<string>;
   /** Joins with an invite code; returns the phone id of the Space. */
   join(code: string, name: string): Promise<string>;
-  /**
-   * Leaves a Space someone else shared (it goes from this phone), or, for the owner, stops sharing it (it stays, with
-   * its own version of an idea that's also in another shared Space).
-   */
+  /** Leaves a Space someone else shared (it goes from this phone), or, for the owner, stops sharing it (it stays). */
   leave(spaceId: string): Promise<void>;
   /**
    * Whole-Budge sync on: a backup on the phone first, then everything here goes up with the following syncs (it
    * doesn't wait for them to finish). Throws 'not signed in' without an account.
    */
   enableWhole(): Promise<void>;
-  /**
-   * Whole-Budge sync off: deletes the server copy (throws if it fails, still on). Nothing here is deleted, and this
-   * person's own version of an idea that's also in a shared Space is kept too, as an idea of its own.
-   */
+  /** Whole-Budge sync off: deletes the server copy (one call; throws if it fails, still on). Nothing here is deleted. */
   disableWhole(): Promise<void>;
 }
 
@@ -235,7 +211,7 @@ export function createSync(
   const synced = (s: SyncState) => sharedMap(s, on());
   const tell = (s: SyncState) => onShared(synced(s), personalOf(s));
   tell(state());
-  const wholeSync = createWhole({ store, remote, state, on, tell, pull, push, stopping: () => stopping });
+  const wholeSync = createWhole({ store, remote, state, on, tell, pull, send, stopping: () => stopping });
 
   /**
    * A row as it's sent whole to a Space (phone id). A time or check-in keeps who it's for only if that person is in the
@@ -294,14 +270,13 @@ export function createSync(
       const whole = on();
       const spaces = Object.fromEntries(Object.entries(st.spaces).filter(([, s]) => whole || !s.personal));
       const byTable = new Map<PushTable, Push[]>();
-      // Changes to ideas whose Space doesn't sync here any more (you left, or it was deleted on another phone of yours):
-      // sent where they live now, in another Space that does. With whole-Budge sync off that's only a shared one.
-      const strays = new Map<string, { table: SyncTable; id: string }>();
+      // Changes to ideas whose Space was deleted on another phone of yours (whole-Budge sync): sent where they live now.
+      const strays = new Map<string, { table: SyncTable; id: string; own: boolean }>();
       for (const p of fold(batch).values()) {
         if (!whole && p.table === 'placements') continue; // only while whole-Budge sync is on
         if (!spaces[p.spaceId]) {
           // No longer synced: nothing to send there.
-          if (p.kind !== 'tombstone' && CONTENT.includes(p.table)) strays.set(`${p.table}\u0001${p.id}`, { table: p.table as SyncTable, id: p.id });
+          if (whole && p.kind !== 'tombstone' && CONTENT.includes(p.table)) strays.set(`${p.table}\u0001${p.id}`, { table: p.table as SyncTable, id: p.id, own: true });
           continue;
         }
         byTable.set(p.table, [...(byTable.get(p.table) ?? []), p]);
@@ -309,7 +284,7 @@ export function createSync(
       const server = (p: Push) => spaces[p.spaceId].server;
       const ops: BatchOp[] = [];
       // Where each patch is in `ops`, to read its answer.
-      const patched: { at: number; table: ContentTable; id: string }[] = [];
+      const patched: { at: number; table: ContentTable; id: string; own: boolean }[] = [];
       for (const table of ORDER) {
         if (table === 'unplace') {
           const off = new Map<string, Set<string>>(); // idea → the Spaces it leaves
@@ -343,7 +318,7 @@ export function createSync(
         if (rows.length) ops.push({ op: 'upsert', table: t, rows });
         for (const p of items) {
           if (p.kind !== 'patch') continue;
-          patched.push({ at: ops.length, table: t, id: p.id });
+          patched.push({ at: ops.length, table: t, id: p.id, own: !!spaces[p.spaceId].personal });
           ops.push({ op: 'patch', table: t, space_id: server(p), id: p.id, fields: p.row });
         }
         const gone = new Map<string, string[]>();
@@ -367,8 +342,8 @@ export function createSync(
   }
 
   /**
-   * `full`: from the very start (everything this person can see), not just what changed since the last pull. Resolves
-   * what the server sent, or null if it wasn't applied.
+   * `full`: from the very start (everything this person can see), not just what changed since the last pull. Returns
+   * what the server sent, or null if it wasn't taken here.
    */
   async function pull(full = false): Promise<Pulled | null> {
     const me = remote.me();
@@ -379,25 +354,37 @@ export function createSync(
     const sent = await remote.pull(full ? '0' : before.cursor);
     // Turned on or off (or started over) while this was on its way: the next pull is the one that counts.
     if (on() !== whole || state().cursor !== before.cursor) return null;
-    const waiting = waitingFrom(store.pendingPushes(100000));
     const positions = Object.values(store.getState().spaces).map((s) => s.position);
-    const view = store.syncView();
     const was = state();
-    const homes = readHomes(store.getState().kv);
     // Your own Spaces deleted on this phone whose server copy is still to go: left out of the pull (whole.ts).
     const going = whole ? wholeSync.going(sent, was) : [];
     // Whether an unsorted Space of yours is on the server (said before anything is left out).
     const mineUnsorted = sent.spaces.some((sp) => !!sp.unsorted && sp.owner_id === me);
     const pulled = wholeSync.leaveOut(sent, going);
+    // First, what's unsent here for a copy that's gone: it follows if the idea moved, else it's an idea of its own.
+    const drafts = store.getState().drafts;
+    const aside = setAside({
+      pull: pulled, full: full || before.cursor === '0', queue: store.pendingPushes(100000), view: store.syncView(), state: was, whole,
+      homes: readHomes(store.getState().kv), me, drafted: (f) => !!drafts[`note:${f}`]?.trim(), newId,
+    });
+    const { view, homes, shown } = aside;
+    const waiting = waitingFrom(aside.queue);
     // Where this phone knows each idea lives on the server (lines are taken only from there).
     const known = new Map<string, string>();
     for (const [f, sp] of homes) if (was.spaces[sp]) known.set(f, was.spaces[sp].server);
-    const r = incoming(pulled, view, was, me, waiting, (positions.length ? Math.max(...positions) : 0) + 1, leaving, whole, known);
+    const r = incoming(pulled, view, was, me, waiting, (positions.length ? Math.max(...positions) : 0) + 1, leaving, whole, known, shown);
     if (!r.wholeOff) for (const [id, e] of going) r.state.spaces[id] = e;
     const after = sharedMap(r.state, whole && !r.wholeOff);
+    const now = changed(view, r.changes);
     // With whole-Budge sync on (and not turned off by this pull), the folder rows say where ideas live (homes.ts).
     const byRows = whole && !r.wholeOff;
     const homesNow = nextHomes({ homes, folders: pulled.folders, changes: r.changes, departed: r.departed, spaces: r.state.spaces, byRows });
+    // Of several copies, it's where the one this phone shows is; or where this phone is taking it, by a move still to go.
+    const phoneIds = new Map(Object.entries(r.state.spaces).map(([id, e]) => [e.server, id]));
+    for (const [f, { at, how }] of shown) {
+      const home = waiting.get(`folders\u0001${f}`) === 'all' && how !== 'moved' ? homes.get(f) : phoneIds.get(at);
+      if (home !== undefined) homesNow.set(f, home);
+    }
     // Writes this pull calls for, saved with it: folders whose home moved because the shared Spaces changed (those
     // this pull itself brings or takes are its own), and rows deleted there that this phone still had edits for.
     // With whole-Budge sync on, only a link this pull adds counts: one it takes away (a Space left, or deleted
@@ -423,19 +410,39 @@ export function createSync(
     const pushes = rehome(view, folders, sharedMap(was, whole), after, homes, personalOf(r.state), personalOf(was)).filter(
       (p) => !(p.table === 'placements' && p.kind === 'whole' && unlinked.has(`${p.id}\u0000${p.spaceId}`)),
     );
-    pushes.push(...revived(afterPull(view, r), r.revive, after, homesNow, personalOf(r.state)));
+    // (With what this pull adds to them.)
+    pushes.push(...revived(now, r.revive, after, homesNow, personalOf(r.state)));
     if (byRows) pushes.push(...wholeSync.leftBehind(r, view, after));
+    // An idea waiting whole here (moved, or back by an Undo) that was somewhere else, or deleted: what's new in it goes
+    // with it, or only this phone would have that.
+    const gone = new Set(pulled.folders.filter(dead).map((x) => String(x.id)));
+    for (const c of r.changes) {
+      const f = String(c.row?.folder_id);
+      const home = homesNow.get(f);
+      if (!c.row || c.table === 'folder_spaces' || home === undefined || waiting.get(`folders\u0001${f}`) !== 'all') continue;
+      if (shown.has(f) ? phoneIds.get(shown.get(f)!.at) === home : !gone.has(f)) continue; // it's there
+      pushes.push({ kind: 'whole', table: c.table as SyncTable, id: c.key, spaceId: home, row: serverRow(c.table as SyncTable, c.row, now) });
+    }
+    for (const { push: p, to } of aside.follow) if (phoneIds.has(to)) pushes.push({ ...p, spaceId: phoneIds.get(to)! });
+    // This person's own versions of ideas that are someone else's copy now: whole, to a Space of theirs, with its links.
+    pushes.push(...rehome(now, aside.made, new Map(), after, homesNow, personalOf(r.state)));
+    if (byRows) for (const [f, n] of aside.became) {
+      for (const sp of now.spacesOf(n)) if (after.has(sp)) pushes.push({ kind: 'whole', table: 'placements', id: n, spaceId: sp, row: { folder_id: n } });
+      for (const sp of now.spacesOf(n)) if (after.has(sp) && !now.spacesOf(f).includes(sp)) pushes.push({ kind: 'tombstone', table: 'placements', id: f, spaceId: sp, row: null });
+    }
+    for (const f of homesNow.keys()) if (!now.get('folders', f) && !waiting.has(`folders\u0001${f}`)) homesNow.delete(f);
     const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(homesNow, pushes)) };
+    if (aside.twice) kv[APART_KEY] = '1';
     // Turned off on another phone of yours: off here too, keeping everything (incoming.ts). If your unsorted Space is
     // gone (not replaced by a new one), sweep once for anything this phone made in a race with that turn-off.
     if (r.wholeOff) Object.assign(kv, { [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]', ...(mineUnsorted ? {} : { [WHOLE_SWEEP_KEY]: '1' }) });
-    const applied = store.applyRemote(r.changes, kv, gen, pushes);
-    if (applied) {
+    const took = store.applyRemote([...new Map([...aside.changes, ...r.changes].map((c) => [`${c.table}\u0001${c.key}`, c])).values()], kv, gen, pushes, aside);
+    if (took) {
       for (const id of leaving) if (!r.state.spaces[id]) leaving.delete(id);
       tell(r.state);
     }
     await wholeSync.sweep(mineUnsorted);
-    return applied ? sent : null;
+    return took ? sent : null;
   }
 
   async function once(): Promise<boolean> {
@@ -443,7 +450,10 @@ export function createSync(
     const whole = on();
     let ok = true;
     try {
-      await pull();
+      // An idea of theirs that's also someone else's becomes two before anything here is sent, or a Space of theirs goes.
+      const part = whole && wholeSync.toPart();
+      const pulled = await pull(part);
+      if (pulled && whole && on() && !stopping && wholeSync.toPart()) await wholeSync.part(part ? pulled : undefined);
     } catch {
       ok = false;
     }
@@ -470,14 +480,6 @@ export function createSync(
     return ok;
   }
 
-  /** Runs with no sync under way, and none beginning until it's over (one asked for meanwhile follows it). */
-  async function alone(work: () => Promise<void>): Promise<void> {
-    while (running) await running.catch(() => false);
-    const done = work();
-    running = done.then(() => true, () => false).finally(() => (running = null));
-    await done;
-  }
-
   /** A synced Space becomes personal or stops being: its ideas' homes are worked out again (one write). */
   function reflag(spaceId: string, personal: boolean): void {
     const was = state();
@@ -486,7 +488,7 @@ export function createSync(
     const view = store.syncView();
     const homes = readHomes(store.getState().kv);
     const pushes = rehome(view, allFolders(view, was, next), synced(was), synced(next), homes, personalOf(next), personalOf(was));
-    if (!store.queuePushes(pushes, { [SYNC_KEY]: JSON.stringify(next), ...homesKv(homesAfter(homes, pushes)) })) throw new Error('Couldn’t save');
+    if (!store.queuePushes(pushes, { [SYNC_KEY]: JSON.stringify(next), ...homesKv(homesAfter(homes, pushes)), [APART_KEY]: '1' })) throw new Error('Couldn’t save');
     tell(next);
   }
 
@@ -533,6 +535,14 @@ export function createSync(
       }
     }
     return remote.invite(state().spaces[spaceId].server);
+  }
+
+  /** Runs with no sync under way, and none beginning until it's over (one asked for meanwhile follows it). */
+  async function alone(work: () => Promise<void>): Promise<void> {
+    while (running) await running.catch(() => false);
+    const done = work();
+    running = done.then(() => true, () => false).finally(() => (running = null));
+    await done;
   }
 
   const sync: Sync = {
@@ -585,8 +595,9 @@ export function createSync(
         return;
       }
       if (s.owner) {
+        // An idea that's still shared elsewhere keeps what it says here, as one of its own.
         await alone(async () => {
-          await wholeSync.keepFrom(() => [spaceId]);
+          if (!(await wholeSync.part(undefined, [s.server]))) throw new Error('Couldn’t keep everything first');
           await remote.deleteSpace(s.server);
         });
       } else await remote.leave(s.server);

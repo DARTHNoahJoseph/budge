@@ -5,5 +5,5 @@
     "paths": { "@/*": ["./src/*"] }
   },
   "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"],
-  "exclude": ["**/*.test.ts", "src/data/sqlNode.ts", ".test-build", "node_modules"]
+  "exclude": ["**/*.test.ts", "supabase/tests", "src/data/sqlNode.ts", ".test-build", "node_modules"]
 }

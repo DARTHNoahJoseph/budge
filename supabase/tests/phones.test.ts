@@ -1,505 +1,1304 @@
 /**
- * The app's real store and sync engine, as several people's phones, against the server's real functions on a local
- * Postgres. The other tests check each half against a stand-in for the other; what goes wrong between the two shows
- * only here.
- *
- * run.sh compiles and runs this, with the database it starts: PHONES_PSQL is the psql to use, PHONES_DB how to connect.
+ * What people's phones and the server do to each other's words, end to end (phones.ts): above all when the same idea is
+ * live in a person's own Space and in one they share.
  */
-import test, { afterEach } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { openNodeSql } from '../../src/data/sqlNode';
-import { createStore, type Store } from '../../src/data/store';
-import { createSync, syncHook, type BatchResult, type Remote, type Sync } from '../../src/sync/engine';
-import type { SharedMap } from '../../src/logic/sync/outgoing';
+import type { BatchOp } from '../../src/sync/engine';
+import type { Store } from '../../src/data/store';
 import type { Pulled } from '../../src/logic/sync/incoming';
-
-const PSQL = process.env.PHONES_PSQL!;
-const DB = process.env.PHONES_DB!;
-
-// ── The server ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** Runs a script as the tables' owner. An error rejects with its SQLSTATE in `code`, as the phone's client gives it. */
-function sql(script: string): Promise<string> {
-  return new Promise((ok, no) => {
-    const p = execFile(PSQL, [DB, '-XAtq', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=verbose'], { maxBuffer: 1 << 28 }, (err, out, said) => {
-      if (!err) return ok(out.trim());
-      const [, code = '', msg = said] = /ERROR: +(\w{5}): (.*)/.exec(said) ?? [];
-      no(Object.assign(new Error(msg || String(err)), { code }));
-    });
-    p.stdin!.end(script);
-  });
-}
-const lit = (s: string | null) => (s === null ? 'null' : `'${s.replace(/'/g, "''")}'`);
-/** One request, as the API makes it: one transaction, as the signed-in person (or an AI app of theirs, `client`). */
-function as(who: string, stmt: string, client?: string): Promise<string> {
-  const claims = JSON.stringify({ sub: who, role: 'authenticated', ...(client ? { client_id: client } : {}) });
-  return sql(`begin; set local role authenticated; set local request.jwt.claims = ${lit(claims)}; ${stmt}; commit;`);
-}
-/** Sessions `open` began. A test that fails midway leaves its own open, which would hold up the rest, and never let this exit. */
-const sessions = new Set<ChildProcess>();
-afterEach(() => sessions.forEach((p) => p.kill()));
-/** A session with a transaction left open after `script`, until `end` commits it. */
-async function open(script: string): Promise<{ say(more: string): void; end(): Promise<void> }> {
-  const p = spawn(PSQL, [DB, '-XAtq', '-v', 'ON_ERROR_STOP=1'], { stdio: ['pipe', 'pipe', 'inherit'] });
-  sessions.add(p);
-  const over = new Promise<void>((ok) => p.on('exit', () => (sessions.delete(p), ok())));
-  await new Promise<void>((ok, no) => {
-    p.stdout.on('data', (d) => String(d).includes('ready') && ok());
-    void over.then(() => no(new Error(`the session ended: ${script}`)));
-    p.stdin.write(`begin; ${script};\n\\echo ready\n`);
-  });
-  return { say: (more) => void p.stdin.write(`${more};\n`), end: () => (p.stdin.end('commit;\n'), over) };
-}
-/** Someone else's write, of nothing to do with these phones, that has begun and isn't finished yet. */
-const olderWrite = () => open('select pg_current_xact_id()');
-/** Resolves once n sessions wait on a lock. */
-async function waiting(n: number): Promise<void> {
-  for (let i = 0; i < 400; i++) {
-    if (Number(await sql("select count(*) from pg_stat_activity where wait_event_type = 'Lock'")) >= n) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`${n} sessions never got to wait on a lock`);
-}
-const GATE = 4242; // the lock a held batch waits on, its work done and not committed
-
-/** An idea, by what's live in it: a line as "book", a to-do as "[] book", a pinned one as "* book"; a time as "600 +20". */
-interface Copy { title: string; urgency: number | null; lines: string[]; times: string[]; checkIns: number }
-const asLine = (body: string, kind: string, pinned: unknown) => `${Number(pinned) ? '* ' : ''}${kind === 'check' ? '[] ' : ''}${body}`;
-const asTime = (start: unknown, travel: unknown) => `${start}${travel ? ` +${travel}` : ''}`;
-/** One copy of an idea, as the server has it in a Space. */
-async function copy(space: string, f: string): Promise<Copy | null> {
-  const live = (t: string, by: string) =>
-    `(select coalesce(jsonb_agg(to_jsonb(r) order by ${by}), '[]') from public.${t} r where r.space_id = d.space_id and r.folder_id = d.id and r.deleted_at is null)`;
-  const c = JSON.parse(await sql(`select coalesce((select to_jsonb(d) || jsonb_build_object('lines', ${live('blocks', 'r.position')},
-    'times', ${live('schedules', 'r.start_minute')}, 'checkIns', ${live('occurrences', 'r.id')})
-    from public.folders d where d.space_id = ${lit(space)} and d.id = ${lit(f)} and d.deleted_at is null), 'null')`));
-  return c && {
-    title: c.title,
-    urgency: c.gravity,
-    lines: c.lines.map((l: Record<string, string>) => asLine(l.body, l.kind, l.pinned)),
-    times: c.times.map((t: Record<string, unknown>) => asTime(t.start_minute, t.travel_minutes)),
-    checkIns: c.checkIns.length,
-  };
-}
-/** The names of the Spaces an idea is live in. */
-const liveIn = async (f: string) => JSON.parse(await sql(`select coalesce(jsonb_agg(s.name order by s.name), '[]') from public.folders d
-  join public.spaces s on s.id = d.space_id where d.id = ${lit(f)} and d.deleted_at is null`)) as string[];
-const person = async () => {
-  const id = randomUUID();
-  await sql(`insert into auth.users (id) values (${lit(id)})`);
-  return id;
-};
-
-// ── The phones ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-interface Phone {
-  me: string;
-  store: Store;
-  sync: Sync;
-  /** The next batch does its work, then waits for GATE before it commits. */
-  hold: boolean;
-  /** The next delete of a Space, or of everything of theirs, never reaches the server. */
-  cut?: boolean;
-  /** The SQLSTATE of each batch that failed. */
-  failed: string[];
-}
-
-/** What src/sync/remote.ts asks of the server, asked of this one. */
-function remote(p: Phone): Remote {
-  const run = (stmt: string) => as(p.me, stmt);
-  const reach = () => {
-    if (!p.cut) return;
-    p.cut = false;
-    throw new Error('no signal');
-  };
-  return {
-    me: () => p.me,
-    pull: async (cursor) => JSON.parse(await run(`select public.pull_whole(${lit(cursor)})`)) as Pulled,
-    async pushBatch(ops) {
-      const wait = p.hold ? `; do $$ begin perform pg_advisory_xact_lock(${GATE}); end $$` : '';
-      p.hold = false;
-      try {
-        return (JSON.parse(await run(`select public.push_batch(${lit(JSON.stringify(ops))}::jsonb)${wait}`)) as { results: BatchResult[] }).results;
-      } catch (e) {
-        p.failed.push((e as { code: string }).code);
-        throw e;
-      }
-    },
-    createSpace(f) {
-      const cols = Object.entries(f).filter(([, v]) => v !== undefined);
-      const value = (v: unknown) => (typeof v === 'boolean' ? String(v) : lit(v as string | null));
-      return run(`insert into public.spaces (${cols.map(([k]) => k).join(', ')}) values (${cols.map(([, v]) => value(v)).join(', ')}) returning id`);
-    },
-    updateSpace: async (id) => void (await run(`update public.spaces set personal = true where id = ${lit(id)}`)),
-    sharePersonal: async (id) => void (await run(`select public.share_personal(${lit(id)})`)),
-    deleteSpace: async (id) => void (reach(), await run(`delete from public.spaces where id = ${lit(id)}`)),
-    removeOthers: async (id) => void (await run(`delete from public.members where space_id = ${lit(id)} and user_id <> ${lit(p.me)}`)),
-    disableWhole: async () => void (reach(), await run('select public.disable_whole()')),
-    invite: (id) => run(`insert into public.invites (space_id) values (${lit(id)}) returning code`),
-    join: (code, name) => run(`select public.join_space(${lit(code)}, ${lit(name)})`),
-    leave: async (id) => void (await run(`delete from public.members where space_id = ${lit(id)} and user_id = ${lit(p.me)}`)),
-  };
-}
-async function phone(me: string, whole = true): Promise<Phone> {
-  let shared: SharedMap = new Map();
-  let personal: ReadonlySet<string> = new Set();
-  const p = { me, hold: false, failed: [] as string[] } as Phone;
-  p.store = createStore(openNodeSql(':memory:'), { outgoing: syncHook(() => shared, () => personal) });
-  p.sync = createSync(p.store, remote(p), (s, own) => ((shared = s), (personal = own)));
-  if (whole) {
-    await p.sync.enableWhole();
-    await syncs(p);
-  }
-  return p;
-}
-async function syncs(...phones: Phone[]): Promise<void> {
-  for (const p of phones) assert.equal(await p.sync.now(), true, 'a phone couldn’t sync');
-}
-const spaceNamed = (p: Phone, name: string) => Object.values(p.store.getState().spaces).find((s) => s.name === name)!.id;
-/** The server's id for a phone's Space ('~unsorted': its ideas in no Space). */
-const serverId = (p: Phone, space: string) =>
-  (JSON.parse(p.store.getState().kv['sync.v1']) as { spaces: Record<string, { server: string }> }).spaces[space].server;
-const line = (p: Phone, f: string, body: string) => Object.values(p.store.getState().blocks).find((b) => b.folderId === f && b.body === body)!.id;
-/** An idea as a phone shows it, in the same terms as `copy`. */
-function shows(p: Phone, f: string): Copy | null {
-  const s = p.store.getState();
-  if (!s.folders[f]) return null;
-  return {
-    title: s.folders[f].title,
-    urgency: s.folders[f].gravity ?? null,
-    lines: Object.values(s.blocks).filter((b) => b.folderId === f).sort((a, b) => a.position - b.position).map((b) => asLine(b.body, b.kind, b.pinned)),
-    times: Object.values(s.schedules).filter((t) => t.folderId === f).map((t) => asTime(t.startMinute, t.travelMinutes)).sort(),
-    checkIns: Object.values(s.occurrences).filter((o) => o.goalId === f).length,
-  };
-}
-const spacesOf = (p: Phone, f: string) => (p.store.getState().folderSpaces[f] ?? []).map((s) => p.store.getState().spaces[s].name).sort();
+import {
+  agree, as, copy, each, GATE, line, lit, liveIn, olderWrite, open, openApp, others, person, phone, serverId, shows, spaceNamed, spacesOf, sql, syncs, waiting,
+  type Copy, type Phone,
+} from './phones';
 
 /** Trip, as a person makes it: two lines, and a time every week. */
-async function trip(p: Phone, space: string): Promise<string> {
-  const f = p.store.createFolderWith({ title: 'Trip', lines: [{ kind: 'text', body: 'book' }, { kind: 'text', body: 'pack' }], spaceIds: [space] }, 'Made')!.id;
+async function trip(p: Phone, space: string, title = 'Trip'): Promise<string> {
+  const f = p.store.createFolderWith({ title, lines: [{ kind: 'text', body: 'book' }, { kind: 'text', body: 'pack' }], spaceIds: [space] }, 'Made')!.id;
   p.store.setSchedule(f, { recur: 'weekly', days: [1], date: null, startMinute: 600, durationMinutes: 60 });
   return f;
 }
+/** Ed's own version of it, and Olive's in Yard. */
+const HIS: Copy = { title: 'Ed private', urgency: null, lines: ['my own words'], times: ['600'], checkIns: 0 };
+const HERS: Copy = { title: 'Olive’s', urgency: null, lines: ['book', 'pack'], times: ['600'], checkIns: 0 };
+const makeHis = (p: Phone, f: string) => {
+  p.store.updateFolder(f, { title: 'Ed private' });
+  p.store.updateBlock(line(p, f, 'book'), { body: 'my own words' });
+  p.store.deleteBlock(line(p, f, 'pack'));
+};
 /**
- * One idea, live in two Spaces. Olive makes Trip in Yard, shared with Ed, who puts it in Mine too. She deletes it, so
- * it's his alone in Mine; he makes it his own there (a title, a line, one line deleted), and then she has hers back.
- * Ed's phone A shows Yard's now. His phone B, last synced before that, shows Mine's.
+ * One idea, live in two Spaces. Olive makes Trip in Yard, shared with Ed, whose three phones have it. On B he takes it
+ * out of there into Mine and makes it his own, and C hears of that; Olive had an edit to it still to send, so hers comes
+ * back in Yard. None of his phones has synced since: A shows Yard's, B and C his own.
  */
-async function twoCopies(opts: { oliveWhole?: boolean; make?: (olive: Phone, yard: string) => Promise<string> } = {}) {
+async function twoCopies(opts: { oliveWhole?: boolean; into?: string[]; spare?: string; make?: (olive: Phone, yard: string) => Promise<string> } = {}) {
   const olive = await phone(await person(), opts.oliveWhole ?? true);
   const a = await phone(await person());
   const yard = olive.store.createSpace('Yard', '#111111')!.id;
   await a.sync.join(await olive.sync.share(yard), 'Ed');
+  a.store.createSpace('Mine', '#222222');
+  if (opts.spare) a.store.createSpace(opts.spare, '#555555');
   const f = await (opts.make ?? trip)(olive, yard);
-  await syncs(olive, olive, a);
-  a.store.addToSpace([f], a.store.createSpace('Mine', '#222222')!.id);
-  await syncs(a, a);
-  olive.store.deleteFolder(f);
-  const deleted = olive.store.undoMark();
   await syncs(olive, a, a);
-  a.store.updateFolder(f, { title: 'Ed private' });
-  a.store.updateBlock(line(a, f, 'book'), { body: 'my own words' });
-  a.store.deleteBlock(line(a, f, 'pack'));
-  await syncs(a, a);
-  const b = await phone(a.me);
-  await syncs(b);
-  olive.store.undo(deleted);
-  await syncs(olive, olive, a);
-  const mine = serverId(a, spaceNamed(a, 'Mine'));
-  assert.deepEqual(await liveIn(f), ['Mine', 'Yard']);
-  assert.deepEqual([shows(a, f)!.title, shows(b, f)!.title], ['Trip', 'Ed private']);
-  return { olive, a, b, f, mine, yard: serverId(olive, yard), kept: (await copy(mine, f))! };
+  const [b, c] = [await phone(a.me), await phone(a.me)];
+  b.store.setFolderSpaces(f, (opts.into ?? ['Mine']).map((x) => (x === 'Mine' ? spaceNamed(b, x) : b.store.createSpace(x, '#444444')!.id)));
+  makeHis(b, f);
+  await syncs(b, c);
+  olive.store.updateFolder(f, { title: 'Olive’s' });
+  await syncs(olive, olive);
+  const w = { olive, a, b, c, f, mine: serverId(a, spaceNamed(a, 'Mine')), yard: serverId(olive, yard) };
+  assert.deepEqual([await liveIn(f), await copy(w.mine, f), await copy(w.yard, f)], [['Mine', 'Yard'], HIS, HERS]);
+  assert.deepEqual([shows(a, f)!.title, shows(b, f), shows(c, f)], ['Trip', HIS, HIS]);
+  return w;
 }
-/** Another live copy of an idea, put straight on the server: one line and the times of the copy in `from`, its own words. */
-const put = (who: string, c: { from: string; to: string; f: string; title: string; words: string }) =>
-  as(who, `insert into public.folders (space_id, id, title, created_at, touched_at) values (${lit(c.to)}, ${lit(c.f)}, ${lit(c.title)}, 1, 1);
-    insert into public.blocks (space_id, id, folder_id, kind, body, position)
-      select ${lit(c.to)}, id, folder_id, kind, ${lit(c.words)}, position from public.blocks where space_id = ${lit(c.from)} and folder_id = ${lit(c.f)} and body = 'book';
-    insert into public.schedules (space_id, id, folder_id, recur, days, start_minute, duration_minutes)
-      select ${lit(c.to)}, id, folder_id, recur, days, start_minute, duration_minutes from public.schedules where space_id = ${lit(c.from)} and folder_id = ${lit(c.f)}`);
-/** Every row of a copy is written again as it is: each phone that sees it shows it next. */
-const touch = (who: string, space: string, f: string) =>
-  as(who, `update public.folders set color = color where space_id = ${lit(space)} and id = ${lit(f)};
-    update public.schedules set days = days where space_id = ${lit(space)} and folder_id = ${lit(f)};
-    update public.blocks set checked = checked where space_id = ${lit(space)} and folder_id = ${lit(f)}`);
+type Two = Awaited<ReturnType<typeof twoCopies>>;
+
+/** What a phone does with no signal, and hasn't sent. */
+const first = (p: Phone, f: string) => Object.values(p.store.getState().blocks).filter((b) => b.folderId === f).sort((x, y) => x.position - y.position)[0].id;
+function checkIn(p: Phone, f: string, at = 600): void {
+  const t = Object.values(p.store.getState().schedules).find((x) => x.folderId === f && x.startMinute === at)!;
+  const when = { goalId: f, scheduleId: t.id, date: '2026-12-14', startMinute: at, durationMinutes: 60 };
+  assert.ok(p.store.checkIn({ id: `${t.id}@2026-12-14`, ...when, origin: 'user', status: 'pending', completedAt: null } as Parameters<Store['checkIn']>[0], 'done'));
+}
+const undo = (p: Phone) => assert.ok(p.store.undo(p.store.undoMark()));
+const EDITS: Record<string, (p: Phone, f: string) => void> = {
+  'nothing': () => {},
+  'a new line': (p, f) => p.store.addNote(f, 'UNSENT'),
+  'a changed line': (p, f) => p.store.updateBlock(first(p, f), { body: 'UNSENT' }),
+  'a title': (p, f) => p.store.updateFolder(f, { title: 'UNSENT' }),
+  'a line deleted': (p, f) => p.store.deleteBlock(first(p, f)),
+  'a line deleted and undone': (p, f) => (p.store.deleteBlock(first(p, f)), undo(p)),
+  'the idea deleted and undone': (p, f) => (p.store.deleteFolder(f), undo(p)),
+  'a check-in': (p, f) => checkIn(p, f),
+};
+/** Loses its signal once it has pulled: it knows of both copies, and nothing's been done about it. */
+async function hears(p: Phone): Promise<void> {
+  let n = 0;
+  p.meet = (when) => {
+    if (when === 'ask' && n++) throw new Error('no signal');
+  };
+  assert.equal(await p.sync.now(), false);
+  delete p.meet;
+}
+/** Its edits go up, and nothing comes down: it hasn't heard of anything since. */
+async function sends(p: Phone): Promise<void> {
+  p.meet = (when, what) => {
+    if (when === 'ask' && what === 'pull') throw new Error('no signal');
+  };
+  assert.equal(await p.sync.now(), false);
+  delete p.meet;
+  assert.deepEqual(p.store.pendingPushes(1), []);
+}
+/** The idea on this phone is just this copy, in this Space; and its other ideas are these, each in these Spaces. */
+function has(p: Phone, f: string, is: Copy, where: string, also: [Copy, string[]][], why: string): string[] {
+  assert.deepEqual([shows(p, f), spacesOf(p, f)], [is, [where]], `${why}: the idea`);
+  const rest = others(p, f);
+  assert.deepEqual(rest.map((x) => [shows(p, x), spacesOf(p, x)]), also, `${why}: his other ideas`);
+  return rest;
+}
 /** One copy deleted, as a phone's batch deletes it: the idea, then what's in it. */
 async function remove(who: string, space: string, f: string): Promise<void> {
-  const ops = [{ op: 'tombstone', table: 'folders', space_id: space, ids: [f] }];
-  for (const table of ['schedules', 'blocks', 'occurrences']) {
+  const ops: BatchOp[] = [{ op: 'tombstone', table: 'folders', space_id: space, ids: [f] }];
+  for (const table of ['schedules', 'blocks', 'occurrences'] as const) {
     const ids = JSON.parse(await sql(`select coalesce(jsonb_agg(id), '[]') from public.${table} where space_id = ${lit(space)} and folder_id = ${lit(f)} and deleted_at is null`)) as string[];
     if (ids.length) ops.push({ op: 'tombstone', table, space_id: space, ids });
   }
   await as(who, `select public.push_batch(${lit(JSON.stringify(ops))})`);
 }
-const PRIVATE: Copy = { title: 'Ed private', urgency: null, lines: ['my own words'], times: ['600'], checkIns: 0 };
-
-/** The kept copy is `want` on the server and, in just its own Space, on each of these phones, with nothing left to send. */
-async function keeps(w: { mine: string; f: string; in?: string[] }, want: Copy, phones: Phone[], why: string): Promise<void> {
-  assert.deepEqual(await copy(w.mine, w.f), want, `${why}: the copy that stays`);
-  for (const p of phones) {
-    assert.deepEqual(shows(p, w.f), want, `${why}: what a phone shows`);
-    assert.deepEqual(spacesOf(p, w.f), w.in ?? ['Mine'], `${why}: where it shows it`);
-    assert.deepEqual(p.store.pendingPushes(10), [], why);
-  }
+/**
+ * Another live copy of an idea, put straight on the server by someone who's in both Spaces: one line and the times of the
+ * copy in `from`, in words of its own.
+ */
+async function put(who: string, c: { from: string; to: string; f: string; title: string; words: string }): Promise<void> {
+  await as(who, `insert into public.folders (space_id, id, title, created_at, touched_at) values (${lit(c.to)}, ${lit(c.f)}, ${lit(c.title)}, 1, 1);
+    insert into public.blocks (space_id, id, folder_id, kind, body, position)
+      select ${lit(c.to)}, id, folder_id, kind, ${lit(c.words)}, position from public.blocks where space_id = ${lit(c.from)} and folder_id = ${lit(c.f)} and body = 'book';
+    insert into public.schedules (space_id, id, folder_id, recur, days, start_minute, duration_minutes)
+      select ${lit(c.to)}, id, folder_id, recur, days, start_minute, duration_minutes from public.schedules where space_id = ${lit(c.from)} and folder_id = ${lit(c.f)}`);
+  assert.equal((await copy(c.to, c.f))?.lines.length, 1);
 }
 
-// ── A copy goes, another stays ──────────────────────────────────────────────────────────────────────────────────────
+// ── The same idea in his own Space and in a shared one: two ideas ───────────────────────────────────────────────────
 
-test('one of two copies is deleted: the other is as it was, and every phone shows it whole', async () => {
-  const w = await twoCopies();
-  assert.deepEqual(w.kept, PRIVATE);
-  w.olive.store.deleteFolder(w.f);
-  await syncs(w.olive, w.olive, w.a, w.a, w.b);
-  await keeps(w, PRIVATE, [w.a, w.b], 'deleted');
-  assert.equal(shows(w.olive, w.f), null);
-  assert.deepEqual(await liveIn(w.f), ['Mine']);
-});
-
-test('…also when it was edited on another phone meanwhile, and when this phone had an edit of its own', async () => {
-  for (const title of [null, 'from A']) {
+test('an idea live in his own Space and in one he shares becomes two, the same on every phone, whichever hears first', async () => {
+  await each([['a', 'b', 'c'], ['b', 'a', 'c'], ['c', 'b', 'a']] as const, async (order) => {
     const w = await twoCopies();
-    w.b.store.updateFolder(w.f, { title: 'from B' });
-    await syncs(w.b);
-    if (title) w.a.store.updateFolder(w.f, { title });
-    w.olive.store.deleteFolder(w.f);
-    await syncs(w.olive, w.olive, w.a, w.a, w.b, w.a);
-    await keeps(w, { ...PRIVATE, title: title ?? 'from B' }, [w.a, w.b], title ? 'both edited' : 'edited on B');
-  }
+    checkIn(w.b, w.f);
+    const his = shows(w.b, w.f)!;
+    for (const p of order) await syncs(w[p]);
+    await syncs(w.olive, w.a, w.b, w.c);
+    const why = order.join();
+    const [n] = has(w.a, w.f, HERS, 'Yard', [[his, ['Mine']]], why);
+    assert.deepEqual([await liveIn(w.f), await liveIn(n), shows(w.olive, w.f)], [['Yard'], ['Mine'], HERS], why);
+    await agree([w.olive, w.a, w.b, w.c], why);
+    // Every id fits the server's, and a check-in is still found by its time and day.
+    const { blocks, schedules, occurrences } = w.a.store.getState();
+    const [t, o] = [Object.values(schedules).find((x) => x.folderId === n)!, Object.values(occurrences).find((x) => x.goalId === n)!];
+    assert.deepEqual([o.scheduleId, o.id], [t.id, `${t.id}@2026-12-14`], why);
+    for (const id of [n, t.id, ...Object.keys(blocks)]) assert.match(id, /^[\w-]{8,40}$/, why);
+  });
 });
 
-/** The ways Ed stops seeing Yard. Its copy may well live on, for others. */
-const WAYS: Record<string, (w: Awaited<ReturnType<typeof twoCopies>>) => Promise<unknown>> = {
+test('…at the same moment on two phones: one new idea, not two', async () => {
+  const w = await twoCopies();
+  // Each has read everything before either writes.
+  let go: () => void;
+  const both = new Promise<void>((ok) => (go = ok));
+  let n = 0;
+  for (const p of [w.a, w.b]) p.meet = (when, what) => {
+    if (when === 'ask' && what === 'push' && ++n === 2) go();
+    return when === 'ask' && what === 'push' ? both : undefined;
+  };
+  assert.deepEqual(await Promise.all([w.a.sync.now(), w.b.sync.now()]), [true, true]);
+  await syncs(w.a, w.b, w.c, w.olive);
+  has(w.c, w.f, HERS, 'Yard', [[HIS, ['Mine']]], 'at once');
+  await agree([w.olive, w.a, w.b, w.c], 'at once');
+});
+
+test('…and if both say the same, it stays one idea, shared, and in his own Space too', async () => {
+  const w = await twoCopies();
+  w.b.store.updateFolder(w.f, { title: 'Olive’s' });
+  w.b.store.updateBlock(line(w.b, w.f, 'my own words'), { body: 'book' });
+  w.b.store.addNote(w.f, 'pack');
+  await sends(w.b);
+  await syncs(w.b, w.c, w.a, w.b, w.a);
+  for (const p of [w.a, w.b, w.c]) assert.deepEqual([shows(p, w.f), spacesOf(p, w.f), others(p, w.f)], [HERS, ['Mine', 'Yard'], []]);
+  assert.deepEqual(await liveIn(w.f), ['Yard']);
+  // What he changes from here on is Olive's too.
+  w.b.store.updateFolder(w.f, { title: 'Ours' });
+  await syncs(w.b, w.olive, w.a, w.b, w.c);
+  assert.equal(shows(w.olive, w.f)!.title, 'Ours');
+  await agree([w.olive, w.a, w.b, w.c], 'the same words');
+});
+
+test('…with an edit still to send on another of his phones: that goes to his own idea, and hers is as it was', async () => {
+  await each(Object.entries(EDITS), async ([what, edit]) => {
+    const w = await twoCopies();
+    edit(w.c, w.f);
+    const his = shows(w.c, w.f)!;
+    await syncs(w.a, w.c, w.a, w.b, w.olive);
+    const [n] = has(w.c, w.f, HERS, 'Yard', [[his, ['Mine']]], what);
+    assert.deepEqual([await liveIn(w.f), await liveIn(n), shows(w.olive, w.f)], [['Yard'], ['Mine'], HERS], what);
+    await agree([w.olive, w.a, w.b, w.c], what);
+  });
+});
+
+test('…or where he put his, or took it out of, with that still to send', async () => {
+  const HOW: Record<string, { into?: string[]; go: (p: Phone, f: string) => unknown; then: string[] }> = {
+    'in a new Space too': { go: (p, f) => p.store.addToSpace([f], p.store.createSpace('Attic', '#444444')!.id), then: ['Attic', 'Mine'] },
+    'in another of his too': { go: (p, f) => p.store.addToSpace([f], spaceNamed(p, 'Den')), then: ['Den', 'Mine'] },
+    'back out of a second one': { into: ['Mine', 'Attic'], go: (p, f) => p.store.setFolderSpaces(f, [spaceNamed(p, 'Mine')]), then: ['Mine'] },
+  };
+  await each(Object.entries(HOW), async ([how, { into, go, then }]) => {
+    const w = await twoCopies({ into, spare: 'Den' });
+    go(w.c, w.f);
+    await syncs(w.a);
+    w.c.meet = (_, asked) => {
+      if (asked === 'push') throw new Error('no signal');
+    };
+    await w.c.sync.now();
+    delete w.c.meet;
+    has(w.c, w.f, HERS, 'Yard', [[HIS, then]], `${how}, as soon as it hears`);
+    await syncs(w.c, w.b, w.a, w.b, w.c, w.olive);
+    for (const p of [w.a, w.b, w.c]) has(p, w.f, HERS, 'Yard', [[HIS, then]], how);
+    await agree([w.olive, w.a, w.b, w.c], how);
+  });
+});
+
+test('…and closing the app at any step of it, on either phone, ends the same', async () => {
+  // His own, B's, has an edit to send, too: what's queued for it goes only when the server has it.
+  await each([['a', 'nothing'], ['b', 'a new line'], ['c', 'a changed line']] as const, async ([which, what]) => {
+    let steps = 0;
+    for (let stop = 1; ; stop++) {
+      const why = `${which}, ${what}, closed at step ${stop}`;
+      const w = await twoCopies();
+      const p = w[which];
+      EDITS[what](p, w.f);
+      const his = which === 'a' ? HIS : shows(p, w.f)!;
+      if (which === 'c') await syncs(w.a);
+      let n = 0;
+      p.meet = () => {
+        if (++n >= stop) throw new Error('closed');
+      };
+      const whole = await p.sync.now();
+      openApp(p);
+      await syncs(p, w.a, w.b, w.c, p, w.olive);
+      has(p, w.f, HERS, 'Yard', [[his, ['Mine']]], why);
+      await agree([w.olive, w.a, w.b, w.c], why);
+      if (whole) break;
+      steps = stop;
+    }
+    // Everything read, the new idea, the deletes, a pull, and what's unsent (which another phone had split already for C).
+    assert.ok(steps >= (which === 'c' ? 4 : 10), `${which}: ${steps} steps`);
+  });
+});
+
+test('…and what he writes here while it’s being done goes to the version he wrote it in, and a sync asked for meanwhile waits its turn', async () => {
+  const HOW: Record<string, (w: Two, p: Phone) => Promise<unknown>> = {
+    'in a sync': (_w, p) => p.sync.now(),
+    'as he turns sync off': (_w, p) => p.sync.disableWhole(),
+    'as he deletes its Space': (_w, p) => (p.store.deleteSpace(spaceNamed(p, 'Mine')), p.sync.now()),
+  };
+  await each(Object.keys(HOW).flatMap((how) => (['a', 'b'] as const).flatMap((which) => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => ({ how, which, step })))), async ({ how, which, step }) => {
+    const why = `${how}, showing ${which === 'a' ? 'hers' : 'his own'}, at step ${step}`;
+    const w = await twoCopies();
+    const p = w[which];
+    let [n, busy] = [0, false];
+    let into: 'his' | 'hers' | undefined;
+    let asked: Promise<boolean> | undefined;
+    p.meet = async (when) => {
+      assert.notEqual(busy, when === 'ask', `${why}: two calls at once`);
+      busy = when === 'ask';
+      if (++n !== step) return;
+      await new Promise((ok) => setTimeout(ok, 1));
+      into = shows(p, w.f)!.title === 'Ed private' ? 'his' : 'hers';
+      p.store.addNote(w.f, 'typed meanwhile');
+      asked = p.sync.now();
+    };
+    await HOW[how](w, p);
+    delete p.meet;
+    await asked;
+    await syncs(p, w.a, w.b, w.c, p, w.olive);
+    const [his, hers] = [HIS, HERS].map((x, i) => ({ ...x, lines: [...x.lines, ...(into === ['his', 'hers'][i] ? ['typed meanwhile'] : [])] }));
+    has(p, w.f, hers, 'Yard', [[his, how === 'as he deletes its Space' ? [] : ['Mine']]], why);
+    assert.deepEqual([shows(w.olive, w.f), await copy(w.yard, w.f)], [hers, hers], why);
+    await agree([w.olive, w.a, w.b, w.c], why);
+  });
+});
+
+test('…and if the server refuses a line of the new idea, both copies stay as they are until it’s taken', async () => {
+  for (const then of ['nothing else', 'he deletes its Space, and tries to turn sync off']) await refusedALine(then);
+});
+async function refusedALine(then: string): Promise<void> {
+  const w = await twoCopies();
+  w.b.store.addNote(w.f, 'refuse me');
+  w.b.store.addNote(w.f, 'and me not');
+  const his = shows(w.b, w.f)!;
+  await sends(w.b);
+  assert.deepEqual(await copy(w.mine, w.f), his);
+  await sql(`create function public.refuse_me() returns trigger language plpgsql as $$ begin if new.body = 'refuse me' then raise exception 'no' using errcode = '23514'; end if; return new; end $$;
+    create trigger refuse_me before insert on public.blocks for each row execute function public.refuse_me()`);
+  try {
+    for (let i = 0; i < 2; i++) {
+      await syncs(w.a, w.b);
+      assert.deepEqual([await copy(w.mine, w.f), await copy(w.yard, w.f)], [his, HERS], 'refused');
+    }
+    if (then !== 'nothing else') {
+      // Nor does its Space go, or whole-Budge sync, with words that are only there.
+      await assert.rejects(w.b.sync.disableWhole());
+      w.a.store.deleteSpace(spaceNamed(w.a, 'Mine'));
+      await w.a.sync.now();
+      assert.deepEqual(await copy(w.mine, w.f), his, 'its Space is still there');
+    }
+  } finally {
+    await sql('drop function public.refuse_me() cascade');
+  }
+  // The next sync tries again, though nothing has changed there since.
+  await syncs(w.a);
+  assert.deepEqual([await liveIn(w.f), others(w.a, w.f).map((x) => shows(w.a, x))], [['Yard'], [his]], then);
+  await syncs(w.b, w.c, w.a, w.b, w.olive);
+  await agree([w.olive, w.a, w.b, w.c], `taken; ${then}`);
+}
+
+test('…and a second try, after its signal went, never puts old words over newer ones, nor loses any', async () => {
+  await each(['the new idea is edited meanwhile', 'the old copy is edited meanwhile', 'the new idea is deleted meanwhile'], async (what) => {
+    const w = await twoCopies();
+    // A makes the new idea, and loses its signal before it deletes the old copy.
+    let n = 0;
+    w.a.meet = (when, asked) => {
+      if (when === 'ask' && asked === 'push' && n++) throw new Error('no signal');
+    };
+    assert.equal(await w.a.sync.now(), false);
+    delete w.a.meet;
+    if (what === 'the old copy is edited meanwhile') {
+      w.b.store.updateBlock(line(w.b, w.f, 'my own words'), { body: 'newer' });
+      w.b.store.addNote(w.f, 'and more');
+      await sends(w.b);
+    } else {
+      await hears(w.b);
+      const [x] = others(w.b, w.f);
+      if (what === 'the new idea is deleted meanwhile') w.b.store.deleteFolder(x);
+      else w.b.store.updateFolder(x, { title: 'newer' });
+      await sends(w.b);
+    }
+    await syncs(w.a, w.b, w.a, w.b, w.c, w.olive);
+    assert.deepEqual([shows(w.a, w.f), shows(w.olive, w.f)], [HERS, HERS], what);
+    const now = { ...HIS, ...(what === 'the new idea is edited meanwhile' ? { title: 'newer' } : what === 'the old copy is edited meanwhile' ? { lines: ['newer', 'and more'] } : {}) };
+    assert.ok(others(w.a, w.f).some((f) => JSON.stringify(shows(w.a, f)) === JSON.stringify(now)), what);
+    await agree([w.olive, w.a, w.b, w.c], what);
+  });
+});
+
+test('…also one with several hundred lines, and sixty ideas at once', async () => {
+  const big = await twoCopies();
+  const his = { ...HIS, lines: [...HIS.lines, ...Array.from({ length: 700 }, (_, i) => `line ${i}`)] };
+  for (const body of his.lines.slice(1)) big.b.store.addNote(big.f, body);
+  await syncs(big.b, big.a, big.b, big.c, big.olive);
+  has(big.a, big.f, HERS, 'Yard', [[his, ['Mine']]], 'several hundred lines');
+  await agree([big.olive, big.a, big.b, big.c], 'several hundred lines');
+
+  const ids: string[] = [];
+  const many = await twoCopies({
+    async make(olive, yard) {
+      for (let i = 0; i < 60; i++) ids.push(await trip(olive, yard, `Trip ${i}`));
+      return trip(olive, yard);
+    },
+  });
+  await hears(many.b); // (its first split waits)
+  for (const f of ids) await put(many.a.me, { from: many.yard, to: many.mine, f, title: `his ${f}`, words: `his own ${f}` });
+  await syncs(many.a, many.b, many.c, many.olive);
+  assert.equal(Object.keys(many.a.store.getState().folders).length, 122);
+  assert.equal(await sql(`select count(*) from public.folders where space_id = ${lit(many.mine)} and deleted_at is null and title ~ 'his'`), '60');
+  await agree([many.olive, many.a, many.b, many.c], 'sixty ideas');
+});
+
+// ── One of two copies goes ──────────────────────────────────────────────────────────────────────────────────────────
+
+const GOES: Record<string, { go(w: Two): Promise<unknown>; off?: 'a' | 'b'; kept?: false; nowhere?: true }> = {
+  'he deletes it on another phone': { go: (w) => (w.b.store.deleteFolder(w.f), syncs(w.b, w.b)), kept: false },
+  'he approves an AI’s removal of it': {
+    kept: false,
+    async go(w) {
+      await as(w.a.me, "select public.connect_ai('app', 'Claude', 'claude')");
+      const asked = await as(w.a.me, `select public.ai_propose_edit(${lit(w.f)}, '{"kind": "remove"}', null, ${lit(w.mine)})->>'proposal_id'`, 'app');
+      assert.equal(await as(w.a.me, `select public.approve_proposal(${lit(asked)})`), 'approved');
+    },
+  },
+  'he deletes its Space, on the phone that shows his own': { go: (w) => (w.b.store.deleteSpace(spaceNamed(w.b, 'Mine')), syncs(w.b, w.b)), nowhere: true },
+  'he deletes its Space, on the phone that shows hers': { go: (w) => (w.a.store.deleteSpace(spaceNamed(w.a, 'Mine')), syncs(w.a, w.a)), nowhere: true },
+  'he turns sync off, on the phone that shows his own': { go: (w) => w.b.sync.disableWhole(), off: 'b' },
+  'he turns sync off, on the phone that shows hers': { go: (w) => w.a.sync.disableWhole(), off: 'a' },
+};
+test('his own copy goes, with an edit to it still to send on another phone: it’s an idea of his own, and nothing of it is in hers', async () => {
+  const cases = Object.entries(GOES).flatMap(([how, x]) => Object.entries(EDITS).flatMap(([what, edit]) => [false, true].map((heard) => ({ how, ...x, what, edit, heard }))));
+  await each(cases, async ({ how, go, off, kept, nowhere, what, edit, heard }) => {
+    const why = `${how}; ${what}${heard ? '; it had heard of both' : ''}`;
+    const w = await twoCopies();
+    if (heard) await hears(w.c);
+    edit(w.c, w.f);
+    const his = shows(w.c, w.f)!;
+    await go(w);
+    await syncs(w.c, w.c, w.a, w.b, w.c, w.olive);
+    assert.deepEqual([await copy(w.yard, w.f), await liveIn(w.f), shows(w.olive, w.f)], [HERS, ['Yard'], HERS], why);
+    has(w.c, w.f, HERS, 'Yard', what === 'nothing' && kept === false ? [] : [[his, nowhere ? [] : ['Mine']]], why);
+    if (off) {
+      // Every phone of his is off now, and each that ever had his own version has it; none of it is on the server.
+      for (const p of [w.a, w.b]) assert.deepEqual([shows(p, w.f), others(p, w.f).map((x) => shows(p, x))], [HERS, p === w.a && off === 'b' ? [] : [HIS]], why);
+      assert.equal(await sql(`select count(*) from public.spaces where owner_id = ${lit(w.a.me)}`), '0', why);
+    }
+    await agree([w.olive, w.a, w.b, w.c], why);
+  });
+});
+
+test('…and if his own was in two of his Spaces, so is the idea made of it, on every phone', async () => {
+  const THEN: Record<string, (w: Two) => unknown> = {
+    'it’s found by a sync': () => {},
+    'he deletes it on another phone': async (w) => {
+      EDITS['a title'](w.c, w.f);
+      w.b.store.deleteFolder(w.f);
+      await sends(w.b);
+      await hears(w.c);
+      // Saved with the pull that made it: from then on it's this idea that's waiting to go, and nothing of the old one.
+      const waits = w.c.store.pendingPushes(100);
+      assert.deepEqual([waits.filter((x) => x.kind === 'whole' && x.table === 'folders').map((x) => x.id), waits.filter((x) => x.table !== 'placements' && x.id === w.f)], [others(w.c, w.f), []]);
+    },
+    'one of the two is deleted on another phone': async (w) => (EDITS['a title'](w.c, w.f), w.b.store.deleteSpace(spaceNamed(w.b, 'Mine')), await syncs(w.b)),
+  };
+  await each(Object.entries(THEN), async ([why, then]) => {
+    const w = await twoCopies({ into: ['Mine', 'Attic'] });
+    await then(w);
+    await syncs(w.c, w.a, w.b, w.c, w.olive);
+    const his = why.startsWith('it’s found') ? HIS : { ...HIS, title: 'UNSENT' };
+    for (const p of [w.a, w.b, w.c]) has(p, w.f, HERS, 'Yard', [[his, why.startsWith('one of') ? ['Attic'] : ['Attic', 'Mine']]], why);
+    await agree([w.olive, w.a, w.b, w.c], why);
+  });
+});
+
+/** The ways Ed stops seeing Yard's copy. It may well live on, for others. */
+const WAYS: Record<string, (w: Pick<Two, 'olive' | 'a' | 'f' | 'yard'>) => Promise<unknown>> = {
+  'she deletes hers': (w) => (w.olive.store.deleteFolder(w.f), syncs(w.olive, w.olive)),
   'he leaves': (w) => w.a.sync.leave(spaceNamed(w.a, 'Yard')),
   'she removes him': (w) => as(w.olive.me, `delete from public.members where space_id = ${lit(w.yard)} and user_id = ${lit(w.a.me)}`),
   'she stops sharing, and keeps it as her own': (w) => w.olive.sync.leave(spaceNamed(w.olive, 'Yard')),
   'she stops sharing, and it’s deleted': (w) => w.olive.sync.leave(spaceNamed(w.olive, 'Yard')),
   'her account is deleted': (w) => sql(`delete from auth.users where id = ${lit(w.olive.me)}`),
 };
-test('the Space of one of two copies goes from a person’s phones: their other copy is as it was', async () => {
-  for (const [why, go] of Object.entries(WAYS)) {
-    const w = await twoCopies({ oliveWhole: !why.endsWith('it’s deleted') });
-    await go(w);
-    await syncs(w.a, w.a, w.b, w.a);
-    await keeps(w, PRIVATE, [w.b], why);
-    // Nothing says that the line of Yard's that Mine doesn't have is gone, so the phone that showed Yard's keeps it.
-    assert.deepEqual(shows(w.a, w.f), { ...PRIVATE, lines: ['my own words', 'pack'] }, why);
-    assert.deepEqual(spacesOf(w.a, w.f), ['Mine'], why);
-  }
-});
-
-/** What Ed did on phone A with no signal, on the copy that goes; and what becomes of the one that stays. */
-function checkIn(p: Phone, f: string, at: number): void {
-  const t = Object.values(p.store.getState().schedules).find((x) => x.folderId === f && x.startMinute === at)!;
-  const when = { goalId: f, scheduleId: t.id, date: '2026-12-14', startMinute: at, durationMinutes: 60 };
-  assert.ok(p.store.checkIn({ id: `${t.id}@2026-12-14`, ...when, origin: 'user', status: 'pending', completedAt: null } as Parameters<Store['checkIn']>[0], 'done'));
-}
-/** A time of its own for "pack", which Mine doesn't have. */
-function timePack(p: Phone, f: string): void {
-  p.store.setNoteKind(line(p, f, 'pack'), 'check');
-  assert.ok(p.store.setNoteSchedule(line(p, f, 'pack'), { date: '2026-12-14', startMinute: 700 }));
-}
-/** `first`: what Olive did to hers before that, which A has. */
-const UNSENT: Record<string, { first?(olive: Phone, f: string): void; edit(p: Phone, f: string): void; kept: Partial<Copy> }> = {
-  'nothing': { edit: () => {}, kept: {} },
-  'a title': { edit: (p, f) => p.store.updateFolder(f, { title: 'from A' }), kept: { title: 'from A' } },
-  'how urgent it is': { edit: (p, f) => p.store.setUrgency(f, 3), kept: { urgency: 3 } },
-  'the words of a line both have': { edit: (p, f) => p.store.updateBlock(line(p, f, 'book'), { body: 'book, A' }), kept: { lines: ['book, A'] } },
-  'the words of a line only this one has': { edit: (p, f) => p.store.updateBlock(line(p, f, 'pack'), { body: 'pack, A' }), kept: { lines: ['my own words', 'pack, A'] } },
-  'a new line': { edit: (p, f) => p.store.addNote(f, 'new, A'), kept: { lines: ['my own words', 'new, A'] } },
-  'a line only this one has, deleted': { edit: (p, f) => p.store.deleteBlock(line(p, f, 'pack')), kept: {} },
-  'a line both have, deleted': { edit: (p, f) => p.store.deleteBlock(line(p, f, 'book')), kept: {} },
-  'a line both have, pinned': { edit: (p, f) => p.store.setNotePinned(line(p, f, 'book'), true), kept: { lines: ['* my own words'] } },
-  'a line only this one has, pinned': { edit: (p, f) => p.store.setNotePinned(line(p, f, 'pack'), true), kept: { lines: ['my own words', '* pack'] } },
-  'a line moved': { edit: (p, f) => p.store.moveBlock(line(p, f, 'pack'), line(p, f, 'book')), kept: { lines: ['pack', 'my own words'] } },
-  'a line made a subtask': { edit: (p, f) => p.store.setNoteKind(line(p, f, 'pack'), 'check'), kept: { lines: ['my own words', '[] pack'] } },
-  'time to get there': { edit: (p, f) => p.store.setTravel(f, 20), kept: { times: ['600 +20'] } },
-  'a check-in': { edit: (p, f) => checkIn(p, f, 600), kept: { checkIns: 1 } },
-  'a new time, and its check-in': {
-    edit: (p, f) => (timePack(p, f), checkIn(p, f, 700)),
-    kept: { lines: ['my own words', '[] pack'], times: ['600', '700'], checkIns: 1 },
-  },
-  'a check-in, for a time only this one has': { first: timePack, edit: (p, f) => checkIn(p, f, 700), kept: { checkIns: 1 } },
-};
-test('a phone with an edit still to send, on the copy that goes: the edit reaches the one that stays, and nothing else does', async () => {
-  for (const [what, { first, edit, kept }] of Object.entries(UNSENT)) for (const how of ['deleted', 'its Space gone']) {
-    const why = `${what}, ${how}`;
-    const w = await twoCopies();
-    first?.(w.olive, w.f);
-    await syncs(w.olive, w.a);
+test('hers goes, with an edit to it still to send on a phone of his: his own copy is as it was, and the edit is in an idea of its own', async () => {
+  const cases = Object.entries(WAYS).flatMap(([how, go]) => Object.entries(EDITS).flatMap(([what, edit]) => [false, true].map((heard) => ({ how, go, what, edit, heard }))));
+  await each(cases, async ({ how, go, what, edit, heard }) => {
+    const why = `${how}; ${what}${heard ? '; it had heard of both' : ''}`;
+    const w = await twoCopies({ oliveWhole: !how.endsWith('it’s deleted') });
+    if (heard) await hears(w.a);
     edit(w.a, w.f);
-    if (how === 'deleted') {
-      w.olive.store.deleteFolder(w.f);
-      await syncs(w.olive, w.olive);
-    } else await WAYS['she removes him'](w);
-    await syncs(w.a, w.a, w.b, w.a);
-    const want = { ...PRIVATE, ...kept };
-    const now = (await copy(w.mine, w.f))!;
-    // With its Space gone, a line only the other copy had may come along with an edit to the idea itself: added, never
-    // in place of anything.
-    if (how !== 'deleted' && !want.lines.some((l) => l.endsWith('pack'))) now.lines = now.lines.filter((l) => !l.endsWith('pack'));
-    assert.deepEqual(now, want, why);
-    assert.deepEqual(spacesOf(w.b, w.f), ['Mine'], why);
-    if (how === 'deleted') await keeps(w, want, [w.a, w.b], why);
-    else assert.deepEqual(shows(w.a, w.f)!.lines.filter((l) => !l.endsWith('pack')), want.lines.filter((l) => !l.endsWith('pack')), why);
-    // Nothing is stuck: what was to be sent to the copy that went is off the queue, and the next edit goes where it should.
-    assert.deepEqual([w.a.failed, w.a.store.pendingPushes(10)], [[], []], why);
+    const hers = shows(w.a, w.f)!;
+    await go(w);
+    await syncs(w.a, w.a, w.b, w.c, w.a);
+    assert.deepEqual(await copy(w.mine, w.f), HIS, why);
+    has(w.a, w.f, HIS, 'Mine', what === 'nothing' ? [] : [[hers, heard ? ['Mine'] : []]], why);
+    await agree([w.a, w.b, w.c], why);
+    // The next edit goes where it should.
     w.a.store.updateFolder(w.f, { title: 'Next' });
     await syncs(w.a);
     assert.equal((await copy(w.mine, w.f))!.title, 'Next', why);
-  }
+  });
 });
 
-test('three copies, going one after the other or both at once: the last is as it was', async () => {
-  for (const once of [false, true]) {
+test('…and between two shared Spaces: the copy that stays is as it was, with whole-Budge sync on or off', async () => {
+  const cases = [true, false].flatMap((whole) => (['she deletes hers', 'she removes him'] as const).flatMap((how) =>
+    Object.entries(EDITS).flatMap(([what, edit]) => [false, true].map((heard) => ({ whole, how, what, edit, heard })))));
+  await each(cases, async ({ whole, how, what, edit, heard }) => {
+    const why = `whole-Budge sync ${whole ? 'on' : 'off'}; ${how}; ${what}${heard ? '; it had heard of both' : ''}`;
+    const olive = await phone(await person());
+    const ed = await phone(await person(), whole);
+    const [yard, club] = ['Yard', 'Club'].map((name) => olive.store.createSpace(name, '#111111')!.id);
+    const f = await trip(olive, yard);
+    for (const s of [yard, club]) await ed.sync.join(await olive.sync.share(s), 'Ed');
+    await syncs(olive, ed);
+    const w = { olive, a: ed, f, yard: serverId(olive, yard) };
+    await put(olive.me, { from: w.yard, to: serverId(olive, club), f, title: 'Club’s', words: 'the club’s words' });
+    if (heard) await syncs(ed);
+    edit(ed, f);
+    const his = shows(ed, f)!;
+    if (how === 'she deletes hers') await remove(olive.me, w.yard, f);
+    else await WAYS[how](w);
+    await syncs(ed, ed, olive);
+    const clubs = { title: 'Club’s', urgency: null, lines: ['the club’s words'], times: ['600'], checkIns: 0 };
+    assert.deepEqual(await copy(serverId(olive, club), f), clubs, why);
+    const [n] = has(ed, f, clubs, 'Club', what === 'nothing' ? [] : [[his, []]], why);
+    if (n) assert.deepEqual(await liveIn(n), whole ? ['Unsorted'] : [], why);
+    await agree([ed], why);
+  });
+});
+
+test('three copies: the ones that stay are as they were, and what’s unsent is in one idea of its own', async () => {
+  await each(['a new line', 'a title'].flatMap((what) => ['one by one', 'at once', 'turned off'].map((how) => ({ what, how }))), async ({ what, how }) => {
+    const why = `${what}, ${how}`;
     const w = await twoCopies();
     const team = w.olive.store.createSpace('Team', '#333333')!.id;
-    await w.a.sync.join(await w.olive.sync.share(team), 'Ed');
+    await syncs(w.olive);
+    const code = await w.olive.sync.share(team);
     const t = serverId(w.olive, team);
     await put(w.olive.me, { from: w.yard, to: t, f: w.f, title: 'Team’s', words: 'the team’s words' });
-    await syncs(w.a);
+    await as(w.a.me, `select public.join_space(${lit(code)}, 'Ed')`);
     const teams = await copy(t, w.f);
-    await touch(w.olive.me, w.yard, w.f); // A shows Yard's again
-    await syncs(w.a);
-    assert.equal(shows(w.a, w.f)!.title, 'Trip');
-    for (const [space, left] of [[w.yard, [w.mine, t]], [t, [w.mine]]] as const) {
-      await remove(w.olive.me, space, w.f);
-      if (!once) await syncs(w.a, w.a);
-      assert.deepEqual(await copy(w.mine, w.f), PRIVATE, `once: ${once}`);
-      if ((left as readonly string[]).includes(t)) assert.deepEqual(await copy(t, w.f), teams, `once: ${once}`);
-    }
-    await syncs(w.a, w.a, w.b);
-    await keeps(w, PRIVATE, [w.b], `once: ${once}`);
-    assert.equal(shows(w.a, w.f)!.title, 'Ed private', `once: ${once}`);
-    assert.deepEqual(spacesOf(w.a, w.f), ['Mine'], `once: ${once}`);
-  }
+    EDITS[what](w.a, w.f); // to Yard's
+    EDITS[what](w.c, w.f); // to his own
+    const [hers, his] = [shows(w.a, w.f)!, shows(w.c, w.f)!];
+    await remove(w.olive.me, w.yard, w.f);
+    if (how === 'at once') await remove(w.a.me, w.mine, w.f);
+    if (how === 'turned off') await w.c.sync.disableWhole();
+    await syncs(w.a, w.c, w.a, w.b, w.c);
+    assert.deepEqual([await liveIn(w.f), await copy(t, w.f)], [['Team'], teams], why);
+    for (const p of [w.a, w.c]) assert.deepEqual([shows(p, w.f), spacesOf(p, w.f)], [teams, ['Team']], why);
+    if (how === 'turned off') assert.deepEqual(others(w.c, w.f).map((x) => shows(w.c, x)), [his], why);
+    else assert.deepEqual(others(w.a, w.f).map((x) => JSON.stringify(shows(w.a, x))).sort(), [hers, his].map((x) => JSON.stringify(x)).sort(), why);
+    await agree([w.a, w.b, w.c], why);
+  });
 });
 
-test('with whole-Budge sync off, an idea in two shared Spaces: the copy that stays is as it was, but for the unsent edit', async () => {
-  for (const what of ['nothing', 'a new line', 'a line both have, deleted', 'a line both have, pinned']) for (const how of ['deleted', 'its Space gone']) {
-    const why = `${what}, ${how}`;
-    const olive = await phone(await person());
-    const ed = await phone(await person(), false);
-    const yard = olive.store.createSpace('Yard', '#111111')!.id;
-    const f = await trip(olive, yard);
-    await syncs(olive);
-    await ed.sync.join(await olive.sync.share(yard), 'Ed');
-    const mine = ed.store.createSpace('Mine', '#222222')!.id;
-    await olive.sync.join(await ed.sync.share(mine), 'Olive');
-    const w = { mine: serverId(ed, mine), yard: serverId(olive, yard), f, olive, a: ed } as Awaited<ReturnType<typeof twoCopies>>;
-    await put(ed.me, { from: w.yard, to: w.mine, f, title: 'Ed private', words: 'my own words' });
-    await syncs(ed);
-    await touch(olive.me, w.yard, f);
-    await syncs(ed);
-    assert.equal(shows(ed, f)!.title, 'Trip', why);
-    UNSENT[what].edit(ed, f);
-    if (how === 'deleted') await remove(olive.me, w.yard, f);
-    else await WAYS['she removes him'](w);
-    await syncs(ed, ed);
-    const want = { ...PRIVATE, ...UNSENT[what].kept };
-    const now = (await copy(w.mine, f))!;
-    assert.deepEqual({ ...now, lines: now.lines.filter((l) => l !== 'pack') }, want, why);
-    assert.deepEqual(shows(ed, f)!.lines.filter((l) => l !== 'pack'), want.lines, why);
-    assert.deepEqual([spacesOf(ed, f), ed.failed, ed.store.pendingPushes(10)], [['Mine'], [], []], why);
-  }
-});
+// ── What he does himself with an idea that's in both ────────────────────────────────────────────────────────────────
 
-// ── A Space goes from the server but stays on the phone ─────────────────────────────────────────────────────────────
-
-/**
- * The idea is `shared` now, in just the Space that's still shared, on the server and on this phone; and a second one,
- * `own`, is in the Space (or none) that went. Returns the second one's id.
- */
-async function apart(p: Phone, f: string, own: Copy, ownIn: string, shared: Copy, stays: { name: string; server: string }, why: string): Promise<string> {
-  const others = Object.keys(p.store.getState().folders).filter((x) => x !== f);
-  assert.equal(others.length, 1, `${why}: one more idea`);
-  assert.deepEqual([shows(p, others[0]), spacesOf(p, others[0])], [own, [ownIn]], `${why}: the person’s own version`);
-  assert.deepEqual([shows(p, f), spacesOf(p, f)], [shared, [stays.name]], `${why}: the shared one`);
-  assert.deepEqual([await copy(stays.server, f), await liveIn(f)], [shared, [stays.name]], `${why}: the shared one, on the server`);
-  assert.deepEqual([p.failed, p.store.pendingPushes(10)], [[], []], why);
-  return others[0];
-}
-/** What this phone hasn't sent yet, to the version it shows. */
-const firstLine = (p: Phone, f: string) => Object.values(p.store.getState().blocks).filter((b) => b.folderId === f).sort((a, b) => a.position - b.position)[0].id;
-const EDITS: Record<string, (p: Phone, f: string) => void> = {
-  'nothing': () => {},
-  'a title': (p, f) => p.store.updateFolder(f, { title: 'edited' }),
-  'a line’s words': (p, f) => p.store.updateBlock(firstLine(p, f), { body: 'edited' }),
-  'a new line': (p, f) => p.store.addNote(f, 'new'),
-  'a line deleted': (p, f) => p.store.deleteBlock(firstLine(p, f)),
-  'a check-in': (p, f) => checkIn(p, f, 600),
-};
-
-test('turning whole-Budge sync off keeps a person’s own version of an idea that’s also in a shared Space, whichever of the two the phone shows', async () => {
-  for (const showing of ['Yard’s', 'Mine’s']) for (const [what, edit] of Object.entries(EDITS)) for (const cut of [false, true]) {
-    const why = `showing ${showing}, ${what}${cut ? ', cut off just before the delete' : ''}`;
+test('he takes the idea out of the shared Space, on a phone that shows hers and hadn’t heard of his own: his own words stay', async () => {
+  await each(['Mine', 'no Space'].flatMap((to) => [false, true].map((heard) => ({ to, heard }))), async ({ to, heard }) => {
+    const why = `into ${to}${heard ? ', once it had heard' : ''}`;
     const w = await twoCopies();
-    const [p, other] = showing === 'Yard’s' ? [w.a, w.b] : [w.b, w.a];
-    const yards = (await copy(w.yard, w.f))!;
+    if (heard) await hears(w.a);
+    const hers = shows(w.a, w.f)!;
+    w.a.store.setFolderSpaces(w.f, to === 'Mine' ? [spaceNamed(w.a, 'Mine')] : []);
+    await syncs(w.a, w.a, w.b, w.c, w.a, w.olive);
+    const ideas = Object.keys(w.a.store.getState().folders).map((f) => [shows(w.a, f), spacesOf(w.a, f)]);
+    assert.equal(ideas.length, 2, why);
+    assert.ok(ideas.some(([x]) => JSON.stringify(x) === JSON.stringify(HIS)), `${why}: his own`);
+    assert.deepEqual([shows(w.a, w.f), spacesOf(w.a, w.f)], [hers, to === 'Mine' ? ['Mine'] : []], `${why}: the one he took out`);
+    assert.equal(shows(w.olive, w.f), null, why);
+    await agree([w.olive, w.a, w.b, w.c], why);
+  });
+});
+
+test('Undo never puts what was his own into hers: steps about the copy that’s gone are over', async () => {
+  const DO: Record<string, (p: Phone, f: string) => void> = {
+    'a line deleted': (p, f) => p.store.deleteBlock(first(p, f)),
+    'a line changed': (p, f) => p.store.updateBlock(first(p, f), { body: 'changed' }),
+    'a title changed': (p, f) => p.store.updateFolder(f, { title: 'changed' }),
+    'a check-in': (p, f) => checkIn(p, f),
+    'the idea deleted': (p, f) => p.store.deleteFolder(f),
+    'taken out of its Space': (p, f) => p.store.setFolderSpaces(f, []),
+  };
+  const THEN: Record<string, (w: Two) => Promise<unknown>> = {
+    'it hears of hers': (w) => syncs(w.c, w.c),
+    'his own is deleted on another phone': async (w) => (w.b.store.deleteFolder(w.f), await sends(w.b), await syncs(w.c, w.c)),
+    'he turns sync off': async (w) => (await w.c.sync.disableWhole(), await syncs(w.c)),
+  };
+  await each(Object.keys(DO).flatMap((what) => Object.keys(THEN).flatMap((then) => [false, true].map((sent) => ({ what, then, sent })))), async ({ what, then, sent }) => {
+    const why = `${what}${sent ? ' and sent' : ''}, then ${then}, then undone`;
+    const w = await twoCopies();
+    DO[what](w.c, w.f);
+    if (sent) await sends(w.c);
+    const mark = w.c.store.undoMark();
+    await THEN[then](w);
+    w.c.store.undo(mark);
+    await syncs(w.c, w.c, w.a, w.b, w.c, w.olive);
+    assert.deepEqual([await copy(w.yard, w.f), shows(w.olive, w.f)], [HERS, HERS], why);
+    if (shows(w.c, w.f)) assert.deepEqual(shows(w.c, w.f), HERS, why);
+    await agree([w.olive, w.a, w.b, w.c], why);
+  });
+});
+
+test('a note half written on his own idea stays with it; a pin stays where it was, on hers', async () => {
+  const HOW = ['it hears of hers', 'his own is deleted on another phone', 'his own is deleted, with an edit still to send', 'both say the same'];
+  await each(HOW, async (how) => {
+    const w = await twoCopies();
+    if (how === 'both say the same') {
+      w.b.store.updateFolder(w.f, { title: 'Olive’s' });
+      w.b.store.updateBlock(line(w.b, w.f, 'my own words'), { body: 'book' });
+      w.b.store.addNote(w.f, 'pack');
+      await sends(w.b);
+    }
+    w.c.store.setDraft(`note:${w.f}`, 'half a thought');
+    w.c.store.setPinned(w.f, true);
+    if (how.endsWith('to send')) EDITS['a title'](w.c, w.f);
+    if (how.startsWith('his own is deleted')) w.b.store.deleteFolder(w.f), await sends(w.b);
+    await syncs(w.c, w.c);
+    const [n] = others(w.c, w.f);
+    assert.deepEqual(w.c.store.getState().drafts, { [`note:${n ?? w.f}`]: 'half a thought' }, how);
+    assert.equal(n === undefined, how === 'both say the same', how);
+    assert.deepEqual(Object.values(w.c.store.getState().folders).filter((f) => f.pinned).map((f) => f.id), [w.f], how);
+    openApp(w.c);
+    assert.deepEqual(w.c.store.getState().drafts, { [`note:${n ?? w.f}`]: 'half a thought' }, `${how}, opened again`);
+  });
+});
+
+// ── Turning sync off, stopping sharing, and an idea that arrives while it's off ─────────────────────────────────────
+
+test('turning whole-Budge sync off keeps a person’s own version of an idea that’s also in a shared Space, whichever of the two the phone shows, and wherever it’s cut off', async () => {
+  const cases = (['a', 'c'] as const).flatMap((which) => Object.entries(EDITS).flatMap(([what, edit]) => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((cut) => ({ which, what, edit, cut }))));
+  await each(cases, async ({ which, what, edit, cut }) => {
+    const why = `showing ${which === 'a' ? 'hers' : 'his own'}, ${what}, cut off at ${cut || 'no'} step`;
+    const w = await twoCopies();
+    const p = w[which];
     edit(p, w.f);
-    const [own, shared] = showing === 'Yard’s' ? [PRIVATE, shows(p, w.f)!] : [shows(p, w.f)!, yards];
-    const stays = { name: 'Yard', server: w.yard };
+    const own = which === 'a' ? HIS : shows(p, w.f)!;
     if (cut) {
-      p.cut = true;
-      await assert.rejects(p.sync.disableWhole(), /no signal/, why);
-      await syncs(p, p, other, other, w.olive);
-      const n = await apart(p, w.f, own, 'Mine', shared, stays, `${why}, before trying again`);
-      assert.deepEqual([await copy(w.mine, n), await liveIn(n)], [own, ['Mine']], why);
-      assert.equal(await apart(other, w.f, own, 'Mine', shared, stays, `${why}, on his other phone`), n, why);
+      let n = 0;
+      p.meet = () => {
+        if (++n >= cut) throw new Error('closed');
+      };
+      await p.sync.disableWhole().catch(() => {});
+      openApp(p);
     }
     await p.sync.disableWhole();
-    await syncs(p, p, other, other, w.olive, w.olive, p);
-    const n = await apart(p, w.f, own, 'Mine', shared, stays, why);
-    assert.deepEqual(await liveIn(n), [], why);
-    assert.deepEqual(shows(w.olive, w.f), shared, why);
+    await syncs(p, p, w.b, w.olive, p);
+    const hers = which === 'a' ? (await copy(w.yard, w.f))! : HERS;
+    if (which === 'a' && what === 'a new line') assert.deepEqual(hers.lines, ['book', 'pack', 'UNSENT'], why); // he wrote that in hers
+    const [n] = has(p, w.f, hers, 'Yard', [[own, ['Mine']]], why);
+    assert.deepEqual([await copy(w.yard, w.f), shows(w.olive, w.f), await liveIn(w.f), await liveIn(n)], [hers, hers, ['Yard'], []], why);
     assert.equal(await sql(`select count(*) from public.spaces where owner_id = ${lit(p.me)}`), '0', why);
-  }
+    has(w.b, w.f, hers, 'Yard', [[HIS, ['Mine']]], `${why}, on his other phone`);
+    await agree([w.olive, p, w.b], why);
+  });
 });
 
-test('…and so does stopping sharing a Space with whole-Budge sync off, when the idea is in another shared one', async () => {
-  for (const showing of ['Yard’s', 'Club’s']) for (const [what, edit] of Object.entries(EDITS)) for (const cut of [false, true]) {
-    const why = `showing ${showing}, ${what}${cut ? ', cut off just before the delete' : ''}`;
+test('…on both his phones at once, both cut off before the delete: each has one idea of his own', async () => {
+  const w = await twoCopies();
+  for (const p of [w.a, w.b]) p.meet = (when, what) => {
+    if (when === 'ask' && what === 'turn off') throw new Error('no signal');
+  };
+  assert.deepEqual((await Promise.allSettled([w.a.sync.disableWhole(), w.b.sync.disableWhole()])).map((x) => x.status), ['rejected', 'rejected']);
+  delete w.a.meet;
+  delete w.b.meet;
+  await syncs(w.a, w.b, w.a, w.b, w.c, w.olive);
+  for (const p of [w.a, w.b, w.c]) has(p, w.f, HERS, 'Yard', [[HIS, ['Mine']]], 'both at once');
+  await agree([w.olive, w.a, w.b, w.c], 'both at once');
+  // Two ideas from here on: just the two edits are sent, each to where that idea is, and a new phone has the same.
+  const [n] = others(w.a, w.f);
+  w.a.store.updateFolder(w.f, { title: 'for Olive' });
+  w.a.store.updateFolder(n, { title: 'for Ed' });
+  const sent: unknown[] = [];
+  w.a.meet = (when, what, ops) => void (when === 'ask' && what === 'push' && sent.push(...ops.map((o) => [o.op, 'space_id' in o && o.space_id, 'id' in o && o.id])));
+  await syncs(w.a, w.olive, w.b, w.c);
+  assert.deepEqual(sent.sort(), [['patch', w.mine, n], ['patch', w.yard, w.f]].sort());
+  const fresh = await phone(w.a.me);
+  has(fresh, w.f, { ...HERS, title: 'for Olive' }, 'Yard', [[{ ...HIS, title: 'for Ed' }, ['Mine']]], 'a new phone');
+  await agree([w.olive, w.a, w.b, w.c, fresh], 'a new phone');
+});
+
+test('…with the idea deleted, or taken elsewhere, here and not sent yet: that was the copy he saw, and the other is as it was', async () => {
+  const w = await twoCopies();
+  w.a.store.deleteFolder(w.f); // hers
+  await w.a.sync.disableWhole();
+  await syncs(w.a, w.olive, w.a);
+  assert.deepEqual([shows(w.a, w.f), others(w.a, w.f).map((x) => [shows(w.a, x), spacesOf(w.a, x)]), await liveIn(w.f)], [null, [[HIS, ['Mine']]], []], 'hers deleted');
+  await agree([w.olive, w.a], 'hers deleted');
+
+  const x = await twoCopies();
+  x.c.store.deleteFolder(x.f); // his own
+  await x.c.sync.disableWhole();
+  await syncs(x.c, x.olive, x.c);
+  has(x.c, x.f, HERS, 'Yard', [], 'his own deleted');
+  assert.deepEqual([await copy(x.yard, x.f), shows(x.olive, x.f)], [HERS, HERS], 'his own deleted');
+
+  const y = await twoCopies();
+  const hers = shows(y.a, y.f)!;
+  y.a.store.setFolderSpaces(y.f, [y.a.store.createSpace('Attic', '#444444')!.id]);
+  await y.a.sync.disableWhole();
+  await syncs(y.a, y.olive, y.a);
+  has(y.a, y.f, hers, 'Attic', [[HIS, ['Mine']]], 'hers taken to Attic');
+  assert.deepEqual([await liveIn(y.f), shows(y.olive, y.f)], [[], null], 'hers taken to Attic');
+});
+
+test('…and three of his own copies going at once: every version is kept', async () => {
+  const p = await phone(await person());
+  const [one, two] = ['One', 'Two'].map((name) => p.store.createSpace(name, '#111111')!.id);
+  const f = await trip(p, one);
+  await syncs(p, p);
+  await put(p.me, { from: serverId(p, one), to: serverId(p, two), f, title: 'the other', words: 'the other’s words' });
+  await p.sync.disableWhole();
+  const ideas = Object.keys(p.store.getState().folders).map((x) => shows(p, x)!.title);
+  assert.deepEqual(ideas.sort(), ['Trip', 'the other']);
+});
+
+test('stopping sharing with whole-Budge sync off keeps what that Space’s copy says, when the idea is in another shared one', async () => {
+  const cases = ['Yard’s', 'Club’s'].flatMap((showing) => Object.entries(EDITS).flatMap(([what, edit]) => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((cut) => ({ showing, what, edit, cut }))));
+  await each(cases, async ({ showing, what, edit, cut }) => {
+    const why = `showing ${showing}, ${what}, cut off at ${cut || 'no'} step`;
     const olive = await phone(await person(), false);
     const ed = await phone(await person(), false);
-    const yard = olive.store.createSpace('Yard', '#111111')!.id;
-    const f = await trip(olive, yard);
+    const [yard, attic] = ['Yard', 'Attic'].map((name) => olive.store.createSpace(name, '#111111')!.id);
+    // It was in a third Space once: what's left of it there says nothing.
+    await ed.sync.join(await olive.sync.share(attic), 'Ed');
+    const f = await trip(olive, attic);
+    await syncs(olive);
     await ed.sync.join(await olive.sync.share(yard), 'Ed');
+    olive.store.setFolderSpaces(f, [yard]);
+    await syncs(olive, ed);
     const club = ed.store.createSpace('Club', '#222222')!.id;
     await olive.sync.join(await ed.sync.share(club), 'Olive');
-    const [from, stays] = [serverId(olive, yard), { name: 'Club', server: serverId(ed, club) }];
-    if (showing === 'Club’s') olive.store.deleteBlock(line(olive, f, 'pack'));
-    await syncs(olive, ed);
-    await put(ed.me, { from, to: stays.server, f, title: 'Ed private', words: 'my own words' });
-    await syncs(olive);
-    if (showing === 'Yard’s') await touch(olive.me, from, f);
+    const [from, stays] = [serverId(olive, yard), serverId(ed, club)];
+    await put(ed.me, { from, to: stays, f, title: 'Club’s', words: 'the club’s words' });
+    if (showing === 'Club’s') {
+      // Yard's goes, and comes back: it shows Club's meanwhile, and from then on.
+      await remove(ed.me, from, f);
+      await syncs(olive);
+      await as(ed.me, `update public.folders set deleted_at = null where space_id = ${lit(from)} and id = ${lit(f)};
+        update public.blocks set deleted_at = null where space_id = ${lit(from)} and folder_id = ${lit(f)};
+        update public.schedules set deleted_at = null where space_id = ${lit(from)} and folder_id = ${lit(f)}`);
+    }
     await syncs(olive, ed);
     const yards = (await copy(from, f))!;
-    assert.equal(shows(olive, f)!.title, showing === 'Yard’s' ? 'Trip' : 'Ed private', why);
+    assert.equal(shows(olive, f)!.title, showing === 'Yard’s' ? 'Trip' : 'Club’s', why);
     edit(olive, f);
-    const [own, shared] = showing === 'Yard’s' ? [shows(olive, f)!, PRIVATE] : [yards, shows(olive, f)!];
+    const own = showing === 'Yard’s' ? shows(olive, f)! : yards;
     if (cut) {
-      olive.cut = true;
-      await assert.rejects(olive.sync.leave(yard), /no signal/, why);
-      await syncs(olive, olive, ed, ed);
-      const n = await apart(olive, f, own, 'Yard', shared, stays, `${why}, before trying again`);
-      assert.equal(await apart(ed, f, own, 'Yard', shared, stays, `${why}, on Ed’s phone`), n, why);
+      let n = 0;
+      olive.meet = () => {
+        if (++n >= cut) throw new Error('closed');
+      };
+      await olive.sync.leave(yard).catch(() => {});
+      openApp(olive);
     }
     await olive.sync.leave(yard);
     await syncs(olive, olive, ed, ed, olive);
-    const n = await apart(olive, f, own, 'Yard', shared, stays, why);
-    assert.deepEqual(await liveIn(n), [], why);
-    // (With Yard gone from his phone, nothing told it that the line only Yard's had went too.)
-    const eds = shows(ed, f)!;
-    assert.deepEqual({ ...eds, lines: eds.lines.filter((l) => l !== 'pack') }, shared, why);
-    assert.deepEqual(Object.keys(ed.store.getState().folders), [f], why);
+    const clubs = (await copy(stays, f))!;
+    if (showing === 'Yard’s') assert.deepEqual(clubs, { title: 'Club’s', urgency: null, lines: ['the club’s words'], times: ['600'], checkIns: 0 }, why);
+    const [n] = has(olive, f, clubs, 'Club', [[own, ['Yard']]], why);
+    assert.deepEqual([await liveIn(f), await liveIn(n)], [['Club'], []], why);
+    assert.deepEqual([shows(ed, f), others(ed, f)], [clubs, []], why);
+    await agree([olive, ed], why);
+  });
+});
+
+test('…and what she writes while it’s being done goes to the version she wrote it in, and a sync asked for meanwhile waits its turn', async () => {
+  await each(['Yard’s', 'Club’s'].flatMap((showing) => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => ({ showing, step }))), async ({ showing, step }) => {
+    const why = `showing ${showing}, at step ${step}`;
+    const olive = await phone(await person(), false);
+    const ed = await phone(await person(), false);
+    const [yard, club] = ['Yard', 'Club'].map((name) => olive.store.createSpace(name, '#111111')!.id);
+    for (const s of [yard, club]) await ed.sync.join(await olive.sync.share(s), 'Ed');
+    const f = await trip(olive, showing === 'Yard’s' ? yard : club);
+    await syncs(olive);
+    const [from, to] = [yard, club].map((s) => serverId(olive, s));
+    await put(olive.me, { ...(showing === 'Yard’s' ? { from, to } : { from: to, to: from }), f, title: 'Other', words: 'other words' });
+    await syncs(olive, ed);
+    const [yards, clubs] = [(await copy(from, f))!, (await copy(to, f))!];
+    let [n, busy] = [0, false];
+    let into: Copy | undefined;
+    let asked: Promise<boolean> | undefined;
+    olive.meet = async (when) => {
+      assert.notEqual(busy, when === 'ask', `${why}: two calls at once`);
+      busy = when === 'ask';
+      if (++n !== step) return;
+      await new Promise((ok) => setTimeout(ok, 1));
+      into = shows(olive, f)!.title === yards.title ? yards : clubs;
+      olive.store.addNote(f, 'typed meanwhile');
+      asked = olive.sync.now();
+    };
+    await olive.sync.leave(yard);
+    delete olive.meet;
+    await asked;
+    await syncs(olive, olive, ed, olive);
+    const [own, shared] = [yards, clubs].map((x) => ({ ...x, lines: [...x.lines, ...(into === x ? ['typed meanwhile'] : [])] }));
+    has(olive, f, shared, 'Club', [[own, ['Yard']]], why);
+    assert.deepEqual([shows(ed, f), await copy(to, f), others(ed, f)], [shared, shared, []], why);
+    await agree([olive, ed], why);
+  });
+});
+
+test('…and a private Space it was in too keeps what she had there; as does one she’d taken it to, and changed it in', async () => {
+  for (const taken of [false, true]) {
+    const olive = await phone(await person(), false);
+    const ed = await phone(await person(), false);
+    const [yard, club] = ['Yard', 'Club'].map((name) => olive.store.createSpace(name, '#111111')!.id);
+    const f = await trip(olive, yard);
+    for (const s of [yard, club]) await ed.sync.join(await olive.sync.share(s), 'Ed');
+    await syncs(olive);
+    await put(olive.me, { from: serverId(olive, yard), to: serverId(olive, club), f, title: 'Club’s', words: 'the club’s words' });
+    const yards = shows(olive, f)!;
+    const nook = olive.store.createSpace('Nook', '#333333')!.id; // (private: only on this phone)
+    if (taken) olive.store.setFolderSpaces(f, [nook]), olive.store.updateBlock(line(olive, f, 'pack'), { body: 'only here' });
+    else olive.store.addToSpace([f], nook);
+    await olive.sync.leave(yard);
+    await syncs(olive, olive, ed);
+    const clubs = { title: 'Club’s', urgency: null, lines: ['the club’s words'], times: ['600'], checkIns: 0 };
+    if (taken) has(olive, f, { ...yards, lines: ['book', 'only here'] }, 'Nook', [[yards, ['Yard']]], 'taken there');
+    else has(olive, f, clubs, 'Club', [[yards, ['Nook', 'Yard']]], 'there too');
+    assert.deepEqual([await copy(serverId(olive, club), f), shows(ed, f)], [clubs, clubs], String(taken));
   }
+});
+
+test('…and her other phone, with an edit to it still to send, has that in the Space that’s only hers again', async () => {
+  const { nothing: _, ...unsent } = EDITS;
+  await each(Object.entries(unsent), async ([what, edit]) => {
+    const olive = await phone(await person(), false);
+    const ed = await phone(await person(), false);
+    const [yard, club] = ['Yard', 'Club'].map((name) => olive.store.createSpace(name, '#111111')!.id);
+    const f = await trip(olive, yard);
+    for (const s of [yard, club]) await ed.sync.join(await olive.sync.share(s), 'Ed');
+    await syncs(olive);
+    const other = await phone(olive.me, false);
+    await syncs(other);
+    await put(olive.me, { from: serverId(olive, yard), to: serverId(olive, club), f, title: 'Club’s', words: 'the club’s words' });
+    edit(other, f);
+    const own = shows(other, f)!;
+    await olive.sync.leave(yard);
+    await syncs(other, other, ed, olive);
+    const clubs = { title: 'Club’s', urgency: null, lines: ['the club’s words'], times: ['600'], checkIns: 0 };
+    has(other, f, clubs, 'Club', [[own, ['Yard']]], what);
+    assert.deepEqual([await copy(serverId(olive, club), f), shows(ed, f)], [clubs, clubs], what);
+  });
+});
+
+test('…and with it on, the Space is kept as her own, so the idea in it and the shared one become two', async () => {
+  await each([true, false].flatMap((heard) => ['nothing', 'a title'].map((what) => ({ heard, what }))), async ({ heard, what }) => {
+    const why = `${what}${heard ? ', heard of both' : ''}`;
+    const olive = await phone(await person());
+    const ed = await phone(await person());
+    const mia = await phone(await person()); // (Ed doesn't know her: when he's out of Yard, hers isn't sent again for him)
+    const yard = olive.store.createSpace('Yard', '#111111')!.id;
+    await ed.sync.join(await olive.sync.share(yard), 'Ed');
+    const f = await trip(olive, yard);
+    const club = mia.store.createSpace('Club', '#222222')!.id;
+    await olive.sync.join(await mia.sync.share(club), 'Olive');
+    await syncs(olive, ed);
+    await put(olive.me, { from: serverId(olive, yard), to: serverId(mia, club), f, title: 'Club’s', words: 'the club’s words' });
+    if (heard) await syncs(olive);
+    EDITS[what](olive, f);
+    const own = shows(olive, f)!;
+    await olive.sync.leave(yard);
+    await syncs(olive, olive, ed, mia);
+    const clubs = { title: 'Club’s', urgency: null, lines: ['the club’s words'], times: ['600'], checkIns: 0 };
+    assert.deepEqual(await copy(serverId(mia, club), f), clubs, why);
+    const [n] = has(olive, f, clubs, 'Club', [[own, ['Yard']]], why);
+    assert.deepEqual([await liveIn(f), await liveIn(n), shows(mia, f)], [['Club'], ['Yard'], clubs], why);
+    await agree([olive, ed, mia], why);
+  });
+});
+
+test('with whole-Budge sync off, an idea that’s only his arrives in a shared Space: with other words, his is an idea of its own', async () => {
+  await each(['other words', 'the same words'], async (how) => {
+    const olive = await phone(await person());
+    const ed = await phone(await person());
+    const yard = olive.store.createSpace('Yard', '#111111')!.id;
+    await ed.sync.join(await olive.sync.share(yard), 'Ed');
+    const f = await trip(olive, yard);
+    await syncs(olive, ed, ed);
+    const mine = ed.store.createSpace('Mine', '#222222')!.id;
+    ed.store.setFolderSpaces(f, [mine]);
+    if (how === 'other words') makeHis(ed, f);
+    await syncs(ed, ed);
+    await ed.sync.disableWhole();
+    olive.store.updateFolder(f, { title: how === 'other words' ? 'Olive’s' : 'Trip' });
+    if (how !== 'other words') olive.store.setUrgency(f, null);
+    olive.store.addNote(f, 'and more');
+    olive.store.deleteBlock(line(olive, f, 'and more'));
+    await syncs(olive, olive, ed, ed);
+    assert.deepEqual(await liveIn(f), ['Yard'], how);
+    if (how === 'other words') has(ed, f, HERS, 'Yard', [[HIS, ['Mine']]], how);
+    else assert.deepEqual([shows(ed, f), spacesOf(ed, f), others(ed, f)], [{ ...HERS, title: 'Trip' }, ['Mine', 'Yard'], []], how);
+    assert.equal(await sql(`select count(*) from public.folders d join public.spaces s on s.id = d.space_id where s.owner_id = ${lit(ed.me)}`), '0', how);
+    // Turned on again, his own goes up as his own.
+    await ed.sync.enableWhole();
+    await syncs(ed, ed, olive);
+    if (how === 'other words') has(ed, f, HERS, 'Yard', [[HIS, ['Mine']]], `${how}, on again`);
+    await agree([olive, ed], `${how}, on again`);
+  });
+});
+
+// ── An idea that moved ──────────────────────────────────────────────────────────────────────────────────────────────
+
+test('an idea she moves from one shared Space to another isn’t in the first any more on his phones, though his having put it there is still on the server', async () => {
+  const p = await phone(await person());
+  for (const name of ['Yard', 'Club']) p.store.createSpace(name, '#111111');
+  const olive = await phone(await person());
+  for (const name of ['Yard', 'Club']) await olive.sync.join(await p.sync.share(spaceNamed(p, name)), 'Olive');
+  const old = await olderWrite(); // while it's open, every sync brings again what's been written since
+  const f = p.store.createFolderWith({ title: 'Trip', lines: [{ kind: 'text', body: 'book' }], spaceIds: [spaceNamed(p, 'Yard')] }, 'Made')!.id;
+  await syncs(p, p);
+  const q = await phone(p.me);
+  await syncs(q, olive);
+  olive.store.setFolderSpaces(f, [spaceNamed(olive, 'Club')]);
+  await syncs(olive, p, q);
+  const are = async (want: string[], why: string) => {
+    const fresh = await phone(p.me);
+    for (const x of [p, q, fresh]) assert.deepEqual(spacesOf(x, f), want, why);
+    assert.deepEqual([await liveIn(f), spacesOf(olive, f)], [['Club'], ['Club']], why);
+  };
+  await are(['Club'], 'moved');
+  // He puts it there too: it stays, however often he hears that it left.
+  q.store.addToSpace([f], spaceNamed(q, 'Yard'));
+  await syncs(q, p, q, p);
+  await are(['Club', 'Yard'], 'put back');
+  await old.end();
+  await syncs(p, q, olive);
+  await are(['Club', 'Yard'], 'at the end');
+});
+
+test('an idea he put in a second shared Space, and she deletes in the first: it’s his own now, and in the second for him, on all his phones', async () => {
+  const a = await phone(await person());
+  for (const name of ['Yard', 'Club']) a.store.createSpace(name, '#111111');
+  const olive = await phone(await person());
+  for (const name of ['Yard', 'Club']) await olive.sync.join(await a.sync.share(spaceNamed(a, name)), 'Olive');
+  const f = a.store.createFolderWith({ title: 'Trip', lines: [{ kind: 'text', body: 'book' }], spaceIds: [spaceNamed(a, 'Yard')] }, 'Made')!.id;
+  await syncs(a, a, olive);
+  const b = await phone(a.me);
+  b.store.addToSpace([f], spaceNamed(b, 'Club'));
+  olive.store.deleteFolder(f);
+  await syncs(olive, b, a, b, a, olive);
+  for (const x of [a, b, await phone(a.me)]) assert.deepEqual([shows(x, f)?.lines, spacesOf(x, f)], [['book'], ['Club']]);
+  await agree([a, b, olive], 'at the end');
+});
+
+test('an idea moved on one phone while another had something to send for it: that goes where the idea is now', async () => {
+  const MOVES: Record<string, string[]> = {
+    'one Space of his to another': ['One', 'Two'],
+    'twice': ['One', 'Two', 'Three'],
+    'to no Space': ['One', 'none'],
+    'out of no Space': ['none', 'Two'],
+    'away and back': ['One', 'Two', 'One'],
+    'a shared Space to another': ['Yard', 'Club'],
+    'a shared Space to another, by Olive': ['Yard', 'Club'],
+    'his own to a shared one': ['One', 'Yard'],
+    'a shared one to his own': ['Yard', 'One'],
+  };
+  const DELETED = { 'the idea deleted': (p: Phone, f: string) => p.store.deleteFolder(f) };
+  await each(Object.entries(MOVES).flatMap(([how, way]) => Object.entries({ ...EDITS, ...DELETED }).map(([what, edit]) => ({ how, way, what, edit }))), async ({ how, way, what, edit }) => {
+    const why = `${how}; ${what}`;
+    const p = await phone(await person());
+    for (const name of ['One', 'Two', 'Three', 'Yard', 'Club']) p.store.createSpace(name, '#111111');
+    const spaces = (name: string, x = p) => (name === 'none' ? [] : [spaceNamed(x, name)]);
+    const olive = await phone(await person());
+    for (const name of ['Yard', 'Club']) await olive.sync.join(await p.sync.share(spaceNamed(p, name)), 'Olive');
+    const f = p.store.createFolderWith({ title: 'Trip', lines: [{ kind: 'text', body: 'book' }, { kind: 'text', body: 'pack' }], spaceIds: spaces(way[0]) }, 'Made')!.id;
+    p.store.setSchedule(f, { recur: 'weekly', days: [1], date: null, startMinute: 600, durationMinutes: 60 });
+    await syncs(p, p);
+    const q = await phone(p.me);
+    const mover = how.endsWith('Olive') ? olive : p;
+    await syncs(olive);
+    for (const to of way.slice(1)) {
+      mover.store.setFolderSpaces(f, spaces(to, mover));
+      await syncs(mover);
+    }
+    mover.store.addNote(f, 'since then');
+    edit(q, f);
+    const has = (x: Phone, ...more: string[]) => (shows(x, f) ? { ...shows(x, f)!, lines: [...shows(x, f)!.lines, ...more].sort() } : null);
+    const want = has(q, 'since then');
+    const to = way[way.length - 1];
+    await syncs(mover);
+    q.meet = (_, asked) => {
+      if (asked === 'push') throw new Error('no signal');
+    };
+    await q.sync.now();
+    delete q.meet;
+    assert.deepEqual([has(q, ...(want ? [] : ['since then'])), spacesOf(q, f)], [want, !want || to === 'none' ? [] : [to]], `${why}: as soon as it hears`);
+    await syncs(q, p, p, q, olive);
+    assert.deepEqual(await liveIn(f), want ? [to === 'none' ? 'Unsorted' : to] : [], why);
+    // None of it is left where it was. (Deleted, it can be: the phone that deleted it hadn't heard of that line.)
+    if (want) assert.equal(await sql(`select count(*) from public.blocks b where folder_id = ${lit(f)} and deleted_at is null and not exists (select 1 from public.folders o where o.id = b.folder_id and o.space_id = b.space_id and o.deleted_at is null)`), '0', why);
+    for (const x of [p, q]) assert.deepEqual([has(x), spacesOf(x, f), others(x, f)], [want, !want || to === 'none' ? [] : [to], []], why);
+    assert.deepEqual(has(olive), to === 'Yard' || to === 'Club' ? want : null, why);
+    await agree([p, q, olive], why);
+  });
+});
+
+test('…also while someone else’s copy of it is live: it goes to his own, wherever that is now', async () => {
+  await each(Object.entries(EDITS).flatMap(([what, edit]) => ['Attic', 'no Space'].flatMap((to) => [false, true].map((off) => ({ what, edit, to, off })))), async ({ what, edit, to, off }) => {
+    const why = `${what}, moved to ${to}${off ? ', and sync turned off before it’s sent' : ''}`;
+    const w = await twoCopies({ into: to === 'Attic' ? ['Mine', 'Attic'] : ['Mine'] }); // (it lives in Mine)
+    w.b.store.setFolderSpaces(w.f, to === 'Attic' ? [spaceNamed(w.b, 'Attic')] : []);
+    edit(w.c, w.f);
+    const his = shows(w.c, w.f)!;
+    if (off) await sends(w.b), await w.c.sync.disableWhole(); // (it reads everything: Mine's old copy, deleted, and both that are live)
+    await syncs(w.b, w.b, w.c, w.a, w.b, w.c, w.olive);
+    has(w.c, w.f, HERS, 'Yard', [[his, to === 'Attic' ? ['Attic'] : []]], why);
+    assert.deepEqual([shows(w.olive, w.f), await copy(w.yard, w.f)], [HERS, HERS], why);
+    await agree([w.olive, w.a, w.b, w.c], why);
+  });
+});
+
+test('an idea once moved has old copies, deleted: they say nothing of the one that’s live', async () => {
+  await each(['sync stays on', 'he turns it off', 'an older write is under way'], async (how) => {
+    const p = await phone(await person());
+    const [one, two] = ['One', 'Two'].map((name) => p.store.createSpace(name, '#111111')!.id);
+    const f = await trip(p, one);
+    await syncs(p, p);
+    p.store.setFolderSpaces(f, [two]);
+    await syncs(p, p);
+    p.store.deleteBlock(line(p, f, 'pack'));
+    p.store.updateBlock(line(p, f, 'book'), { body: 'book 2' });
+    if (how === 'he turns it off') await p.sync.disableWhole();
+    await syncs(p);
+    assert.deepEqual([shows(p, f)!.lines, spacesOf(p, f), others(p, f)], [['book 2'], ['Two'], []], how);
+    await syncs(p);
+    assert.deepEqual(shows(p, f)!.lines, ['book 2'], how);
+    await agree([p], how);
+  });
+});
+
+
+test('an idea he moves, or takes out of a shared Space, while others change it: it has what he had, and what’s new; and it stays his', async () => {
+  type There = { olive: Phone; a: Phone; b: Phone; f: string };
+  const CASES: Record<string, (w: There) => Promise<{ lines: string[]; in: string[]; olive?: string[] }>> = {
+    'she adds a line before his move is sent': async ({ olive, a, f }) => {
+      a.store.setFolderSpaces(f, [spaceNamed(a, 'Mine')]);
+      olive.store.addNote(f, 'from Olive');
+      await syncs(olive);
+      return { lines: ['book', 'pack', 'from Olive'], in: ['Mine'] };
+    },
+    'he takes it to the same place on both his phones, with a line deleted on one': async ({ a, b, f }) => {
+      b.store.deleteBlock(line(b, f, 'pack'));
+      for (const p of [a, b]) p.store.setFolderSpaces(f, [spaceNamed(p, 'Mine')]);
+      return { lines: ['book'], in: ['Mine'] };
+    },
+    'she deletes it, not knowing he moved it': async ({ olive, a, b, f }) => {
+      a.store.setFolderSpaces(f, [spaceNamed(a, 'Mine')]);
+      await syncs(a, b, b);
+      olive.store.deleteFolder(f);
+      await sends(olive);
+      a.store.updateFolder(f, { title: 'Trip' });
+      return { lines: ['book', 'pack'], in: ['Mine'] };
+    },
+    'she deletes it, he has an edit to send, and his other phone a line she hadn’t heard of': async ({ olive, a, b, f }) => {
+      b.store.addNote(f, 'from B');
+      await syncs(b);
+      olive.store.deleteFolder(f);
+      await sends(olive);
+      a.store.updateBlock(line(a, f, 'pack'), { body: 'pack light' });
+      return { lines: ['book', 'pack light', 'from B'], in: ['Yard'], olive: ['book', 'pack light', 'from B'] };
+    },
+    'she deletes it, he moved it and back, and his other phone has a line she hadn’t heard of': async ({ olive, a, b, f }) => {
+      b.store.addNote(f, 'from B');
+      await syncs(b);
+      olive.store.deleteFolder(f);
+      await sends(olive);
+      a.store.setFolderSpaces(f, [spaceNamed(a, 'Mine')]);
+      a.store.undo(a.store.undoMark());
+      return { lines: ['book', 'pack', 'from B'], in: ['Yard'], olive: ['book', 'pack', 'from B'] };
+    },
+    'with sync off, she deletes a line of it before that’s sent': async ({ olive, a, b, f }) => {
+      await a.sync.disableWhole();
+      await syncs(b);
+      a.store.setFolderSpaces(f, [spaceNamed(a, 'Mine')]);
+      a.store.updateBlock(line(a, f, 'pack'), { body: 'pack light' });
+      olive.store.deleteBlock(line(olive, f, 'pack'));
+      await syncs(olive, a);
+      assert.deepEqual(shows(a, f)!.lines, ['book', 'pack light']);
+      await a.sync.enableWhole();
+      await b.sync.enableWhole();
+      return { lines: ['book', 'pack light'], in: ['Mine'] };
+    },
+    'with sync off, and then on again, on his other phone first': async ({ a, b, f }) => {
+      await a.sync.disableWhole();
+      await syncs(b);
+      a.store.setFolderSpaces(f, [spaceNamed(a, 'Mine')]);
+      await b.sync.enableWhole(); // its note that he had it in Yard goes up
+      await syncs(a);
+      await a.sync.enableWhole();
+      return { lines: ['book', 'pack'], in: ['Mine'] };
+    },
+  };
+  await each(Object.entries(CASES), async ([why, go]) => {
+    const olive = await phone(await person());
+    const a = await phone(await person());
+    const yard = olive.store.createSpace('Yard', '#111111')!.id;
+    await a.sync.join(await olive.sync.share(yard), 'Ed');
+    a.store.createSpace('Mine', '#222222');
+    const f = await trip(olive, yard);
+    await syncs(olive, a, a);
+    const b = await phone(a.me);
+    const want = await go({ olive, a, b, f });
+    await syncs(a, olive, b, a, olive, b);
+    for (const p of [a, b]) assert.deepEqual([shows(p, f)?.lines, spacesOf(p, f)], [want.lines, want.in], why);
+    assert.deepEqual(shows(olive, f)?.lines, want.olive, `${why}: Olive`);
+    await agree([olive, a, b], why);
+  });
+});
+
+test('an idea deleted on one phone comes back for an edit on the other; deleted there too, before it syncs again, it’s gone', async () => {
+  await each(['One', 'no Space'], async (where) => {
+    const p = await phone(await person());
+    const f = await trip(p, p.store.createSpace('One', '#111111')!.id);
+    if (where === 'no Space') p.store.setFolderSpaces(f, []);
+    await syncs(p, p);
+    const q = await phone(p.me);
+    p.store.deleteFolder(f);
+    q.store.addNote(f, 'from the other');
+    await syncs(p, q);
+    assert.deepEqual([await liveIn(f), spacesOf(q, f)], where === 'One' ? [['One'], ['One']] : [['Unsorted'], []], where);
+    q.store.deleteFolder(f);
+    await syncs(q, p, q);
+    assert.deepEqual([await liveIn(f), shows(p, f), shows(q, f)], [[], null, null], where);
+    await agree([p, q], where);
+  });
+});
+
+test('an idea moved on both his phones, to two Spaces, then deleted on the one that hasn’t sent its move: it’s gone everywhere', async () => {
+  await each([['Yard', 'Club'], ['Yard', 'Attic'], ['Attic', 'Club'], ['Attic', 'no Space']], async ([there, here]) => {
+    const why = `${there} and ${here}`;
+    const p = await phone(await person());
+    for (const name of ['One', 'Attic', 'Yard', 'Club']) p.store.createSpace(name, '#111111');
+    const olive = await phone(await person());
+    for (const name of ['Yard', 'Club']) await olive.sync.join(await p.sync.share(spaceNamed(p, name)), 'Olive');
+    const f = await trip(p, spaceNamed(p, 'One'));
+    await syncs(p, p);
+    const q = await phone(p.me);
+    p.store.setFolderSpaces(f, [spaceNamed(p, there)]);
+    q.store.setFolderSpaces(f, here === 'no Space' ? [] : [spaceNamed(q, here)]);
+    await syncs(p);
+    await hears(q);
+    q.store.deleteFolder(f);
+    await syncs(q, p, olive, q);
+    assert.deepEqual([await liveIn(f), ...[p, q, olive].map((x) => shows(x, f))], [[], null, null, null], why);
+    await agree([p, q, olive], why);
+  });
+});
+
+test('with sync off, each of his phones takes a shared idea for his own and changes it, and she still has hers: all three are kept', async () => {
+  await each([true, false], async (alike) => {
+    const why = alike ? 'the same change' : 'two changes';
+    const olive = await phone(await person(), false);
+    const [yard, club] = ['Yard', 'Club'].map((name) => olive.store.createSpace(name, '#111111')!.id);
+    const a = await phone(await person(), false);
+    for (const s of [yard, club]) await a.sync.join(await olive.sync.share(s), 'Ed');
+    const b = await phone(a.me, false);
+    const f = await trip(olive, yard);
+    await syncs(olive, a, b);
+    olive.store.setFolderSpaces(f, [club]);
+    for (const p of [a, b]) {
+      p.store.setFolderSpaces(f, []);
+      p.store.updateBlock(line(p, f, 'book'), { body: alike || p === a ? 'book, mine' : 'book, mine too' });
+    }
+    const [hers, ...his] = [olive, a, b].map((p) => shows(p, f));
+    await syncs(a, b, olive);
+    // One hears of hers before sync is on, and the other by turning it on.
+    await syncs(a);
+    await a.sync.enableWhole();
+    await b.sync.enableWhole();
+    await syncs(a, b, a, b);
+    for (const p of [a, b]) {
+      assert.deepEqual([shows(p, f), spacesOf(p, f)], [hers, ['Club']], why);
+      const own = others(p, f).map((x) => JSON.stringify(shows(p, x))).sort();
+      assert.deepEqual(own, [...new Set(his.map((x) => JSON.stringify(x)))].sort(), why);
+    }
+    await agree([a, b, olive], why);
+  });
+});
+
+test('an idea live in two shared Spaces: what he writes goes to the copy his phone shows, whatever he hears of the other', async () => {
+  const ed = await phone(await person());
+  const olive = await phone(await person());
+  for (const name of ['Yard', 'Club']) await ed.sync.join(await olive.sync.share(olive.store.createSpace(name, '#111111')!.id), 'Ed');
+  const f = await trip(olive, spaceNamed(olive, 'Yard'));
+  await syncs(olive, olive, ed);
+  const [yard, club] = ['Yard', 'Club'].map((name) => serverId(olive, spaceNamed(olive, name)));
+  await put(olive.me, { from: yard, to: club, f, title: 'Club’s', words: 'club words' });
+  await syncs(ed);
+  assert.deepEqual([shows(ed, f)!.title, await liveIn(f)], ['Trip', ['Club', 'Yard']]);
+  const theirs = await copy(club, f);
+  ed.store.updateBlock(line(ed, f, 'book'), { body: 'from Ed' });
+  await syncs(ed);
+  assert.deepEqual([(await copy(yard, f))!.lines, await copy(club, f)], [['from Ed', 'pack'], theirs]);
+});
+
+test('an idea she deleted comes back for his edit, with a line someone added meanwhile: she has that, too', async () => {
+  const olive = await phone(await person());
+  const yard = olive.store.createSpace('Yard', '#111111')!.id;
+  const [ed, sam] = [await phone(await person()), await phone(await person())];
+  await ed.sync.join(await olive.sync.share(yard), 'Ed');
+  await sam.sync.join(await olive.sync.share(yard), 'Sam');
+  const f = await trip(olive, yard);
+  await syncs(olive, olive, ed, sam);
+  olive.store.deleteFolder(f);
+  sam.store.addNote(f, 'from Sam');
+  await syncs(sam, olive);
+  ed.store.updateFolder(f, { title: 'Changed' });
+  await syncs(ed, olive, sam);
+  assert.deepEqual([shows(olive, f)!.title, shows(olive, f)!.lines], ['Changed', ['book', 'pack', 'from Sam']]);
+  await agree([olive, ed, sam], 'back');
+});
+
+test('an idea he takes out of a shared Space just as his other phone turns sync off, or off and on, goes up when it’s back on', async () => {
+  await each([['Mine'], []].flatMap((into) => [false, true].map((again) => ({ into, again }))), async ({ into, again }) => {
+    const why = `${into[0] ?? 'no Space'}, ${again ? 'off and on' : 'off'}`;
+    const p = await phone(await person());
+    for (const name of ['Yard', 'Mine']) p.store.createSpace(name, '#111111');
+    const olive = await phone(await person());
+    await olive.sync.join(await p.sync.share(spaceNamed(p, 'Yard')), 'Olive');
+    const f = await trip(p, spaceNamed(p, 'Yard'));
+    await syncs(p, p, olive);
+    const q = await phone(p.me);
+    p.store.setFolderSpaces(f, into.map((name) => spaceNamed(p, name)));
+    await q.sync.disableWhole();
+    if (again) await q.sync.enableWhole();
+    await syncs(olive, p, p, olive);
+    await p.sync.enableWhole();
+    await syncs(p, olive);
+    assert.deepEqual([await liveIn(f), spacesOf(p, f), shows(olive, f)], [[into[0] ?? 'Unsorted'], into, null], why);
+    await agree([p, olive], why);
+  });
+});
+
+test('he takes an idea to a Space of his own on one phone, and deletes that Space on the other, where an edit brings hers back: both are kept', async () => {
+  const a = await phone(await person());
+  for (const name of ['Attic', 'Yard']) a.store.createSpace(name, '#111111');
+  const olive = await phone(await person());
+  await olive.sync.join(await a.sync.share(spaceNamed(a, 'Yard')), 'Olive');
+  const f = await trip(a, spaceNamed(a, 'Yard'));
+  await syncs(a, a, olive);
+  const b = await phone(a.me);
+  a.store.setFolderSpaces(f, [spaceNamed(a, 'Attic')]);
+  a.store.updateBlock(line(a, f, 'book'), { body: 'book, mine' });
+  const his = shows(a, f);
+  olive.store.deleteFolder(f);
+  b.store.updateFolder(f, { title: 'Changed' });
+  b.store.deleteSpace(spaceNamed(b, 'Attic'));
+  const hers = shows(b, f);
+  await syncs(olive, a, b, a, olive, b);
+  for (const p of [a, b]) {
+    assert.deepEqual([shows(p, f), spacesOf(p, f)], [hers, ['Yard']]);
+    assert.deepEqual(others(p, f).map((x) => [shows(p, x), spacesOf(p, x)]), [[his, []]]);
+  }
+  await agree([a, b, olive], 'at the end');
+});
+
+test('an idea he shares on one phone while the other, with changes, takes it to a Space of his own: that one makes the two by itself', async () => {
+  await each([false, true], async (heard) => {
+    const why = heard ? 'heard of' : 'not heard of';
+    const a = await phone(await person());
+    for (const name of ['One', 'Attic', 'Yard']) a.store.createSpace(name, '#111111');
+    const olive = await phone(await person());
+    await olive.sync.join(await a.sync.share(spaceNamed(a, 'Yard')), 'Olive');
+    const f = await trip(a, spaceNamed(a, 'One'));
+    await syncs(a, a);
+    const b = await phone(a.me);
+    b.store.setFolderSpaces(f, [spaceNamed(b, 'Yard')]);
+    await syncs(b, olive);
+    const hers = shows(olive, f);
+    a.store.setFolderSpaces(f, [spaceNamed(a, 'Attic')]);
+    a.store.addNote(f, 'added');
+    const his = shows(a, f);
+    if (heard) await hears(a);
+    await syncs(a, a);
+    assert.deepEqual([shows(a, f), spacesOf(a, f), await liveIn(f)], [hers, ['Yard'], ['Yard']], why);
+    assert.deepEqual(others(a, f).map((x) => [shows(a, x), spacesOf(a, x)]), [[his, ['Attic']]], why);
+    assert.notEqual(a.store.getState().kv['sync.whole.apart'], '1', why); // (it doesn't go on reading everything)
+    await syncs(b);
+    await agree([a, b, olive], why);
+  });
+});
+
+test('an idea he shares on one phone while it’s on its way to a Space of his own on the other, where he then turns sync off: his own words stay his', async () => {
+  const hows = ['moved', 'taken out', 'its Space deleted'];
+  await each(hows.flatMap((how) => [false, true].flatMap((heard) => ['that one', 'the other', 'and on again'].map((off) => ({ how, heard, off })))), async ({ how, heard, off }) => {
+    const why = `${how}, ${heard ? 'heard of' : 'not heard of'}, off on ${off}`;
+    const a = await phone(await person());
+    for (const name of ['One', 'Attic', 'Yard']) a.store.createSpace(name, '#111111');
+    const olive = await phone(await person());
+    await olive.sync.join(await a.sync.share(spaceNamed(a, 'Yard')), 'Olive');
+    const f = await trip(a, spaceNamed(a, 'One'));
+    await syncs(a, a);
+    const b = await phone(a.me);
+    b.store.setFolderSpaces(f, [spaceNamed(b, 'Yard')]);
+    await syncs(b, olive);
+    const hers = shows(olive, f);
+    a.store.updateBlock(line(a, f, 'book'), { body: 'book, mine' });
+    if (how === 'its Space deleted') a.store.deleteSpace(spaceNamed(a, 'One'));
+    else a.store.setFolderSpaces(f, how === 'moved' ? [spaceNamed(a, 'Attic')] : []);
+    a.store.addNote(f, 'added');
+    const his = shows(a, f);
+    if (heard) await hears(a);
+    await (off === 'the other' ? b : a).sync.disableWhole();
+    // Until it hears of hers again, it has his alone, and that isn't in Yard.
+    if (off !== 'the other') assert.deepEqual([shows(a, f), spacesOf(a, f).includes('Yard')], [his, false], why);
+    if (off === 'and on again') await a.sync.enableWhole();
+    await syncs(a, a, b, olive, a);
+    assert.deepEqual([shows(a, f), spacesOf(a, f), shows(olive, f)], [hers, ['Yard'], hers], why);
+    assert.deepEqual(others(a, f).map((x) => [shows(a, x), spacesOf(a, x)]), [[his, how === 'moved' ? ['Attic'] : []]], why);
+    await agree([a, olive], why);
+  });
+});
+
+test('an idea put in a Space just as his other phone deletes that Space stays, in none', async () => {
+  await each(['new', 'moved', 'changed'].flatMap((how) => [1, 2].map((times) => ({ how, times }))), async ({ how, times }) => {
+    const why = `${how}, sent ${times === 1 ? 'just before' : 'and heard of'}`;
+    const p = await phone(await person());
+    const [one, two] = ['One', 'Two'].map((name) => p.store.createSpace(name, '#111111')!.id);
+    const f = how === 'new' ? '' : await trip(p, how === 'moved' ? one : two);
+    await syncs(p, p);
+    const q = await phone(p.me);
+    if (how === 'moved') p.store.setFolderSpaces(f, [two]);
+    if (how === 'changed') p.store.updateFolder(f, { title: 'Changed' });
+    const x = f || (await trip(p, two));
+    const want = shows(p, x);
+    q.store.deleteSpace(spaceNamed(q, 'Two'));
+    for (let i = 0; i < times; i++) await syncs(p);
+    await syncs(q, p, q, p);
+    // (What was changed in it was sent before the other phone's word on it, which is the last.)
+    for (const y of [p, q]) assert.deepEqual([how === 'changed' ? !!shows(y, x) : shows(y, x), spacesOf(y, x)], [how === 'changed' ? true : want, []], why);
+    assert.deepEqual(await liveIn(x), ['Unsorted'], why);
+    await agree([p, q], why);
+  });
+});
+
+test('she and he both move it at once, to Spaces the other isn’t in: one idea each', async () => {
+  const w = await twoCopies();
+  await syncs(w.a, w.b, w.c, w.olive);
+  const club = w.olive.store.createSpace('Club', '#333333')!.id;
+  await w.a.sync.join(await w.olive.sync.share(club), 'Ed');
+  await syncs(w.b);
+  w.olive.store.deleteBlock(line(w.olive, w.f, 'pack'));
+  w.olive.store.setFolderSpaces(w.f, [club]);
+  w.a.store.updateFolder(w.f, { title: 'for me' });
+  w.a.store.setFolderSpaces(w.f, []);
+  await syncs(w.olive, w.a, w.a, w.b, w.a, w.olive);
+  const hers = { ...HERS, lines: ['book'] };
+  assert.deepEqual([shows(w.olive, w.f), shows(w.a, w.f), spacesOf(w.a, w.f)], [hers, hers, ['Club']]);
+  assert.ok(others(w.a, w.f).some((x) => JSON.stringify([shows(w.a, x), spacesOf(w.a, x)]) === JSON.stringify([{ ...HERS, title: 'for me' }, []])));
+  await agree([w.olive, w.a, w.b], 'both moved it');
 });
 
 // ── An AI's suggestion, and an AI's work undone ─────────────────────────────────────────────────────────────────────
 
-test('approving the removal of one copy, with one that stays in a Space of any kind, and with an edit still to send', async () => {
-  for (const kind of ['her own', 'shared', 'no Space']) for (const what of ['nothing', 'a title', 'a line both have, pinned', 'a check-in']) {
+test('approving the removal of one copy, with one that stays in a Space of any kind: that one is as it was, and an edit still to send is in an idea of its own', async () => {
+  await each(['her own', 'shared', 'no Space'].flatMap((kind) => Object.entries(EDITS).map(([what, edit]) => ({ kind, what, edit }))), async ({ kind, what, edit }) => {
     const why = `kept in ${kind}, unsent: ${what}`;
     const olive = await phone(await person());
     const nook = olive.store.createSpace('Nook', '#111111')!.id;
@@ -507,61 +1306,51 @@ test('approving the removal of one copy, with one that stays in a Space of any k
     const f = await trip(olive, nook);
     await syncs(olive, olive);
     if (kind === 'shared') await (await phone(await person())).sync.join(await olive.sync.share(attic), 'Ed');
-    const w = { mine: serverId(olive, kind === 'no Space' ? '~unsorted' : attic), f, in: kind === 'no Space' ? [] : ['Attic'] };
-    const from = serverId(olive, nook);
-    await put(olive.me, { from, to: w.mine, f, title: 'Ed private', words: 'my own words' });
-    if (kind !== 'no Space') await as(olive.me, `insert into public.placements (space_id, folder_id) values (${lit(w.mine)}, ${lit(f)})`);
-    await syncs(olive);
-    await touch(olive.me, from, f);
-    await syncs(olive);
-    assert.equal(shows(olive, f)!.title, 'Trip', why);
+    const [from, stays] = [serverId(olive, nook), serverId(olive, kind === 'no Space' ? '~unsorted' : attic)];
+    await put(olive.me, { from, to: stays, f, title: 'Kept', words: 'kept words' });
+    const kept = await copy(stays, f);
     await as(olive.me, "select public.connect_ai('app', 'Claude', 'claude')");
     const asked = await as(olive.me, `select public.ai_propose_edit(${lit(f)}, '{"kind": "remove"}', null, ${lit(from)})->>'proposal_id'`, 'app');
-    UNSENT[what].edit(olive, f);
+    edit(olive, f);
+    const hers = shows(olive, f)!;
     assert.equal(await as(olive.me, `select public.approve_proposal(${lit(asked)})`), 'approved', why);
     await syncs(olive, olive);
-    await keeps(w, { ...PRIVATE, ...UNSENT[what].kept }, [olive], why);
-  }
+    assert.deepEqual([await copy(stays, f), shows(olive, f), spacesOf(olive, f)], [kept, kept, kind === 'no Space' ? [] : ['Attic']], why);
+    const rest = others(olive, f);
+    assert.deepEqual(rest.map((x) => shows(olive, x)), what === 'nothing' ? [] : [hers], why);
+    for (const n of rest) assert.equal((await liveIn(n)).includes('Attic'), false, why);
+    await agree([olive], why);
+  });
 });
 
 test('undoing what an AI logged, when someone else has a copy of their own: theirs is as it was', async () => {
-  const w = await twoCopies({
-    async make(olive, yard) {
-      await as(olive.me, "select public.connect_ai('app', 'Claude', 'claude')");
-      await as(olive.me, `select public.set_ai_allowed(${lit(serverId(olive, yard))}, true)`);
-      return as(olive.me, `select public.ai_log_task('Trip', ${lit(serverId(olive, yard))}, '{book,pack}', null,
-        '{"recur": "weekly", "days": [1], "start_minute": 600, "duration_minutes": 60}')->>'folder_id'`, 'app');
-    },
-  });
-  const entry = await sql(`select id from public.activity where folder_id = ${lit(w.f)} and action = 'log_task'`);
-  await as(w.olive.me, `select public.undo_ai(${entry})`);
-  await syncs(w.olive, w.a, w.a, w.b);
-  assert.deepEqual(await liveIn(w.f), ['Mine']);
-  assert.equal(shows(w.olive, w.f), null);
-  await keeps(w, w.kept, [w.a, w.b], 'undone');
-  assert.equal(w.kept.title, 'Ed private');
+  const olive = await phone(await person());
+  const a = await phone(await person());
+  const code = await olive.sync.share(olive.store.createSpace('Yard', '#111111')!.id);
+  const yard = serverId(olive, spaceNamed(olive, 'Yard'));
+  await a.sync.join(code, 'Ed');
+  a.store.createSpace('Mine', '#222222');
+  await syncs(a);
+  await as(olive.me, "select public.connect_ai('app', 'Claude', 'claude')");
+  await as(olive.me, `select public.set_ai_allowed(${lit(yard)}, true)`);
+  const f = await as(olive.me, `select public.ai_log_task('Trip', ${lit(yard)}, '{book,pack}', null,
+    '{"recur": "weekly", "days": [1], "start_minute": 600, "duration_minutes": 60}')->>'folder_id'`, 'app');
+  await syncs(olive, a);
+  const b = await phone(a.me);
+  const mine = serverId(a, spaceNamed(a, 'Mine'));
+  await put(a.me, { from: yard, to: mine, f, title: 'His own', words: 'his words' });
+  const his = (await copy(mine, f))!;
+  b.store.addNote(f, 'UNSENT');
+  const entry = await sql(`select id from public.activity where folder_id = ${lit(f)} and action = 'log_task'`);
+  await as(olive.me, `select public.undo_ai(${entry})`);
+  await syncs(olive, a, a, b, b, a);
+  assert.deepEqual([await liveIn(f), await copy(mine, f), shows(olive, f)], [['Mine'], his, null]);
+  // What he'd just added to hers, which nobody else has, is with what he saw there, in an idea of his own.
+  for (const p of [a, b]) has(p, f, his, 'Mine', [[{ ...his, title: 'Trip', lines: ['[] book', '[] pack', 'UNSENT'] }, []]], 'undone');
+  await agree([olive, a, b], 'undone');
 });
 
 // ── Nothing extra ───────────────────────────────────────────────────────────────────────────────────────────────────
-
-test('an idea moved on one phone while another had something to send for it: that goes where the idea is now', async () => {
-  for (const to of ['Two', 'no Space']) for (const what of ['a check-in', 'a new line']) {
-    const why = `${what}, moved to ${to}`;
-    const p = await phone(await person());
-    const [one, two] = ['One', 'Two'].map((name) => p.store.createSpace(name, '#111111')!.id);
-    const f = await trip(p, one);
-    await syncs(p, p);
-    const q = await phone(p.me);
-    p.store.setFolderSpaces(f, to === 'Two' ? [two] : []);
-    await syncs(p);
-    UNSENT[what].edit(q, f);
-    const want = shows(q, f)!;
-    await syncs(q, q, p, p, q);
-    assert.deepEqual(await liveIn(f), [to === 'Two' ? 'Two' : 'Unsorted'], why);
-    assert.deepEqual(await copy(serverId(p, to === 'Two' ? two : '~unsorted'), f), want, why);
-    for (const x of [p, q]) assert.deepEqual([shows(x, f), spacesOf(x, f), x.failed, x.store.pendingPushes(10)], [want, to === 'Two' ? ['Two'] : [], [], []], why);
-  }
-});
 
 test('an ordinary delete, and an ordinary move, go as ever', async () => {
   const p = await phone(await person());
@@ -588,7 +1377,7 @@ test('while someone’s older write is under way, a copy that goes still never l
   for (const what of ['Ed is removed from Yard', 'Yard’s is deleted, and then Mine’s edited']) {
     const w = await twoCopies();
     let older: Awaited<ReturnType<typeof olderWrite>>;
-    let want = PRIVATE;
+    let want = HIS;
     if (what === 'Ed is removed from Yard') {
       older = await olderWrite();
       await WAYS['she removes him'](w);
@@ -597,15 +1386,28 @@ test('while someone’s older write is under way, a copy that goes still never l
       await syncs(w.olive);
       older = await olderWrite();
       w.b.store.updateFolder(w.f, { title: 'from B' });
-      want = { ...PRIVATE, title: 'from B' };
+      want = { ...HIS, title: 'from B' };
       await syncs(w.b);
     }
     await syncs(w.a, w.a);
     await older.end();
     await syncs(w.a, w.a, w.b);
-    await keeps(w, want, [w.b], what);
-    assert.deepEqual(shows(w.a, w.f)!.title, want.title, what);
+    for (const p of [w.a, w.b]) has(p, w.f, want, 'Mine', [], what);
+    assert.deepEqual(await copy(w.mine, w.f), want, what);
   }
+});
+
+test('while someone’s older write is under way, two copies still become two ideas, and an edit to send is kept', async () => {
+  const w = await twoCopies();
+  w.c.store.addNote(w.f, 'UNSENT');
+  const his = shows(w.c, w.f)!;
+  const older = await olderWrite();
+  await syncs(w.a, w.c, w.b, w.a, w.olive);
+  has(w.c, w.f, HERS, 'Yard', [[his, ['Mine']]], 'meanwhile');
+  await older.end();
+  await syncs(w.a, w.b, w.c, w.olive);
+  has(w.a, w.f, HERS, 'Yard', [[his, ['Mine']]], 'after');
+  await agree([w.olive, w.a, w.b, w.c], 'after');
 });
 
 test('a Space joined while someone’s older write is under way comes with what’s in it, and nothing is missed later', async () => {
@@ -664,8 +1466,7 @@ test('a phone that pulls during overlapping writes ends up the same as one that 
   w.a.store.deleteBlock(line(w.a, g, 'b'));
   await syncs(w.a);
   assert.deepEqual(shows(w.a, g)!.lines, ['a, A']);
-  const back = w.a.store.undoMark();
-  w.a.store.undo(back);
+  w.a.store.undo(w.a.store.undoMark());
   await syncs(w.a, w.b);
   assert.deepEqual([shows(w.a, g)!.lines, shows(w.b, g)!.lines], [['a, A', 'b'], ['a, A', 'b']]);
   w.a.store.setFolderSpaces(g, []);
@@ -674,20 +1475,24 @@ test('a phone that pulls during overlapping writes ends up the same as one that 
   await syncs(w.olive, w.a, w.b, w.a);
   await older.end();
   await syncs(w.a, w.a, w.b, w.b);
-  const c = await phone(w.a.me);
-  await syncs(c);
-  const all = (p: Phone) => [w.f, g].map((f) => [shows(p, f), spacesOf(p, f)]);
-  assert.deepEqual(all(c), [[PRIVATE, ['Mine']], [{ title: 'List', urgency: null, lines: ['a, A', 'b'], times: [], checkIns: 0 }, []]]);
-  assert.deepEqual([all(w.a), all(w.b)], [all(c), all(c)]);
+  const fresh = await phone(w.a.me);
+  await syncs(fresh, w.c, w.c);
+  assert.deepEqual([shows(fresh, w.f), shows(fresh, g)!.lines, spacesOf(fresh, g)], [null, ['a, A', 'b'], []]);
+  assert.deepEqual(others(fresh, w.f, g).map((x) => [shows(fresh, x), spacesOf(fresh, x)]), [[HIS, ['Mine']]]);
+  await agree([w.olive, w.a, w.b, w.c, fresh], 'at the end');
 });
 
 test('one copy is deleted just as the other is edited, in either order: both land, and every phone has them', async () => {
-  for (const first of ['the delete', 'the edit']) {
+  for (const order of ['the delete', 'the edit']) {
     const w = await twoCopies();
     w.b.store.updateBlock(line(w.b, w.f, 'my own words'), { body: 'more of my own words' });
     w.b.store.addNote(w.f, 'and a line');
+    // (B has pulled before hers goes: what's under test is the two writes.)
     w.olive.store.deleteFolder(w.f);
-    const [one, other] = first === 'the delete' ? [w.olive, w.b] : [w.b, w.olive];
+    const [one, other] = order === 'the delete' ? [w.olive, w.b] : [w.b, w.olive];
+    for (const p of [one, other]) p.meet = (when, what) => {
+      if (when === 'ask' && what === 'pull') throw new Error('no signal');
+    };
     // The first has done its work and isn't committed, when the other's begins.
     const gate = await open(`select pg_advisory_xact_lock(${GATE})`);
     one.hold = true;
@@ -695,13 +1500,14 @@ test('one copy is deleted just as the other is edited, in either order: both lan
     await waiting(1);
     const after = other.sync.now();
     await Promise.race([after, waiting(2)]);
-    await syncs(w.a);
     await gate.end();
-    assert.deepEqual([await going, await after], [true, true], first);
+    await Promise.all([going, after]);
+    for (const p of [one, other]) delete p.meet;
     await syncs(w.olive, w.a, w.a, w.b, w.a);
-    await keeps(w, { ...PRIVATE, lines: ['more of my own words', 'and a line'] }, [w.a, w.b], `${first} first`);
-    assert.equal(shows(w.olive, w.f), null, first);
-    assert.deepEqual([w.olive.failed, w.b.failed], [[], []], first);
+    const his = { ...HIS, lines: ['more of my own words', 'and a line'] };
+    for (const p of [w.a, w.b]) has(p, w.f, his, 'Mine', [], `${order} first`);
+    assert.deepEqual([await copy(w.mine, w.f), shows(w.olive, w.f)], [his, null], order);
+    assert.deepEqual([w.olive.failed, w.b.failed], [[], []], order);
   }
 });
 
@@ -721,5 +1527,5 @@ test('two writes that wait on each other: one is undone whole, and its phone kee
   assert.deepEqual(await liveIn(w.f), ['Mine', 'Yard'], 'none of it landed');
   await syncs(w.olive, w.a, w.a, w.b);
   assert.deepEqual(await liveIn(w.f), ['Mine']);
-  await keeps(w, PRIVATE, [w.a, w.b], 'sent again');
+  for (const p of [w.a, w.b]) has(p, w.f, HIS, 'Mine', [], 'sent again');
 });

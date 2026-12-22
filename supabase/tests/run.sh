@@ -340,11 +340,14 @@ r=$(psql -X -At -c "select title from public.folders where id = '$f'")
 echo "ok own race: a person's edit isn't lost to an AI fixing its own"
 
 # People's phones against this server: the app's real store and sync engine, with their pulls and batches sent to the
-# functions above. Last and by itself: it counts the sessions that wait on a lock.
+# functions above. Last, and one file after the other: they count the sessions that wait on a lock. The second makes its
+# phones do things at random, the same every time (phones.random.test.ts says how to do more runs, or just one).
 root=$(cd "$here/../.." && pwd)
 (cd "$root" && node_modules/.bin/tsc --ignoreConfig --target ES2022 --module node16 --moduleResolution node16 --esModuleInterop --types node \
-  --strict --skipLibCheck --rootDir . --outDir "$dir/app" supabase/tests/phones.test.ts) || fail "phones.test.ts doesn't compile"
-PHONES_PSQL="$bin/psql" PHONES_DB="host=$dir port=54329 user=postgres" \
-  node --disable-warning=ExperimentalWarning --test --test-reporter=spec "$dir/app/supabase/tests/phones.test.js" >"$dir/phones.log" 2>&1 \
-  || { cat "$dir/phones.log"; fail "phones"; }
-sed -n 's/^✔ \(.*\) ([0-9.]*ms)$/ok phones: \1/p' "$dir/phones.log"
+  --strict --skipLibCheck --rootDir . --outDir "$dir/app" supabase/tests/phones*.test.ts) || fail "the phones' tests don't compile"
+for f in phones phones.random; do
+  PHONES_PSQL="$bin/psql" PHONES_DB="host=$dir port=54329 user=postgres" \
+    node --disable-warning=ExperimentalWarning --test --test-reporter=spec "$dir/app/supabase/tests/$f.test.js" >"$dir/phones.log" 2>&1 \
+    || { cat "$dir/phones.log"; fail "$f"; }
+  sed -n 's/^✔ \(.*\) ([0-9.]*ms)$/ok phones: \1/p' "$dir/phones.log"
+done

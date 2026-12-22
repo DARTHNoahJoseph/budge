@@ -104,6 +104,16 @@ export interface Tx {
   remove(table: Table, key: Row): void;
 }
 
+/** For ideas whose id shows another copy after a pull (logic/sync/keep.ts). */
+export interface Swap {
+  /** Writes (by seq) that aren't to be sent any more. */
+  drop: readonly number[];
+  /** Those ideas: Undo steps that hold anything of one were about the copy that's gone, and are retired. */
+  swapped: ReadonlySet<string>;
+  /** Idea → the one that has this person's own version now: a note half written goes with it. */
+  became: ReadonlyMap<string, string>;
+}
+
 export interface Store {
   getState(): State;
   subscribe(cb: () => void): () => void;
@@ -242,9 +252,10 @@ export interface Store {
    * Shared Spaces: the server's changes, shown and saved like any others but not undoable and not sent back.
    * `kv` (sync state) is saved in the same transaction. Undo entries that remember those rows take the other person's
    * newer fields, so a later Undo puts back only what this phone changed. Rows that are already as given are left
-   * alone. `pushes` are queued in the same transaction. False if the write didn't hold (or `generation` is out of date).
+   * alone. `pushes` are queued in the same transaction, and `swap` is done in it. False if the write didn't hold (or
+   * `generation` is out of date).
    */
-  applyRemote(changes: { table: Table; key: string; row: Row | null }[], kv?: Record<string, string>, generation?: number, pushes?: Push[]): boolean;
+  applyRemote(changes: { table: Table; key: string; row: Row | null }[], kv?: Record<string, string>, generation?: number, pushes?: Push[], swap?: Swap): boolean;
   /**
    * Changes each time everything is replaced (an import, Delete everything): a pull begun before one isn't applied
    * after it.
@@ -554,13 +565,15 @@ export function createStore(
    * (a row they removed is remembered as gone): Undo then puts back only what this phone changed. Something this phone
    * made that someone else has since changed is no longer this phone's to take away: that whole Undo step is retired
    * (returned with no snapshots, so it's removed) — taking back only part of it (a folder's link but not the folder)
-   * would be worse. Returns copies.
+   * would be worse. So is one that holds anything of an idea in `swapped`. Returns copies.
    */
-  function rebaseUndo(changes: { table: Table; key: string; row: Row | null }[]): Entry[] {
+  function rebaseUndo(changes: { table: Table; key: string; row: Row | null }[], swapped: ReadonlySet<string> = new Set()): Entry[] {
     const byKey = new Map(changes.map((c) => [`${c.table}\u0001${c.key}`, c]));
     const out: Entry[] = [];
+    const ofSwapped = ({ table, key, before }: Snapshot) =>
+      swapped.has(key.split('\u0000')[0]) || [before, tables[table].get(key)].some((r) => typeof r?.folder_id === 'string' && swapped.has(r.folder_id));
     for (const e of undoStack) {
-      if (e.snaps.some((sn) => sn.before === null && byKey.get(`${sn.table}\u0001${sn.key}`)?.row)) {
+      if (e.snaps.some((sn) => ofSwapped(sn) || (sn.before === null && byKey.get(`${sn.table}\u0001${sn.key}`)?.row))) {
         out.push({ ...e, snaps: [] });
         continue;
       }
@@ -1231,21 +1244,28 @@ export function createStore(
       return { app: 'budge-2', version: userVersion(db), exportedAt: new Date(now()).toISOString(), tables: out };
     },
 
-    applyRemote(changes, kv, gen, pushes = []) {
+    applyRemote(changes, kv, gen, pushes = [], swap) {
       if (readOnly) return refuse();
       if (gen !== undefined && gen !== generation) return false;
       const real = changes.filter((c) => !sameRow(tables[c.table].get(c.key) ?? null, c.row));
       const newKv = Object.fromEntries(Object.entries(kv ?? {}).filter(([k, v]) => state.kv[k] !== v));
-      if (!real.length && !Object.keys(newKv).length && !pushes.length) return true;
-      const rebased = rebaseUndo(real);
+      const drafts = [...(swap?.became ?? [])].map(([was, now]) => [`note:${was}`, `note:${now}`]).filter(([was]) => was in state.drafts);
+      const rebased = rebaseUndo(real, swap?.swapped);
+      if (!real.length && !Object.keys(newKv).length && !pushes.length && !swap?.drop.length && !drafts.length && !rebased.length) return true;
       const ok = apply(real, () => {
         for (const [k, v] of Object.entries(newKv)) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
         for (const e of rebased) {
           if (e.snaps.length) db.run('update undo set op = ? where seq = ?', [entryOp(e), e.seq]);
           else db.run('delete from undo where seq = ?', [e.seq]);
         }
+        for (const seq of swap?.drop ?? []) db.run('delete from outbox where seq = ?', [seq]);
+        for (const [was, now] of drafts) db.run('update or replace drafts set key = ? where key = ?', [now, was]);
         enqueue(pushes);
-      }, Object.keys(newKv).length ? (st) => ({ ...st, kv: { ...st.kv, ...newKv } }) : undefined, false);
+      }, (st) => ({
+        ...st,
+        kv: Object.keys(newKv).length ? { ...st.kv, ...newKv } : st.kv,
+        drafts: drafts.length ? Object.fromEntries(Object.entries(st.drafts).map(([k, v]) => [drafts.find(([was]) => was === k)?.[1] ?? k, v])) : st.drafts,
+      }), false);
       if (ok === null) return false;
       for (const e of rebased) {
         const i = undoStack.findIndex((x) => x.seq === e.seq);

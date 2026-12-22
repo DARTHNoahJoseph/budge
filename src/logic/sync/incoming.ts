@@ -28,18 +28,15 @@
  * idea isn't in on this phone — except when the idea moved, in the same pull, to another Space this phone syncs: then
  * the old Space's tombstones count (a line deleted before the move), but not for a line that arrived live with it.
  *
- * The same idea can be live in two Spaces, each copy with words of its own, and the phone shows one. When that one goes,
- * the server sends the other whole in the same pull, and the phone takes it, with unsent work or without. Of the copy
- * that goes, only what's unsent goes along: a line, time or check-in made here, or deleted here and had back
- * (`revive`), and the fields changed here (kept as above; the queue finds the row its Space no longer has, and sends it
- * where the idea lives now). Never the whole idea, which would put the words of the copy that goes over those of the one
- * that stays. A line deleted here in the copy that goes comes back if the one that stays has it: the delete was of the
- * other one's words.
+ * The same idea can be live in two Spaces, each copy with words of its own. This phone shows one of them (copies.ts),
+ * and takes its rows alone. When that one goes and the other was there all along, the other is taken exactly as the
+ * server has it: what's unsent here has become an idea of its own by then (keep.ts), so nothing here is mixed into it.
  *
  * Pure: given the pull and the phone's rows, it returns the row changes to apply and the new sync state.
  */
 import type { Row, Table } from '../../data/rows';
 import { UNSORTED, type SyncTable, type View } from './outgoing';
+import { copies, dead, type Shown } from './copies';
 import { colorForGravity, gravityForColor } from '../folder/urgency';
 
 export interface SyncState {
@@ -79,11 +76,11 @@ export interface Change { table: Table; key: string; row: Row | null }
 /** Rows with writes still queued here: the fields waiting, or 'all' (new or deleted here). */
 export type Waiting = ReadonlyMap<string, ReadonlySet<string> | 'all'>;
 
-/** What's waiting, from the queue. */
-export function waitingFrom(queue: readonly { kind: string; table: string; id: string; row: Row | null }[]): Waiting {
+/** What's waiting, from the queue. (An idea's placements each count by themselves: which Space it's put in, or taken out of.) */
+export function waitingFrom(queue: readonly { kind: string; table: string; id: string; spaceId?: string; row: Row | null }[]): Waiting {
   const out = new Map<string, Set<string> | 'all'>();
   for (const p of queue) {
-    const k = `${p.table}\u0001${p.id}`;
+    const k = `${p.table}\u0001${p.table === 'placements' ? link(p.id, p.spaceId ?? '') : p.id}`;
     const had = out.get(k);
     if (had === 'all') continue;
     if (p.kind !== 'patch' || !p.row) out.set(k, 'all');
@@ -103,7 +100,7 @@ export const CHILDREN = ['blocks', 'schedules', 'occurrences'] as const;
 
 /** Integer columns that are never null here: a row from an older phone, without them, gets 0. */
 const ZERO_DEFAULT: ReadonlySet<string> = new Set(['pinned', 'notes_custom']);
-const pick = (row: Row, cols: readonly string[]): Row => Object.fromEntries(cols.map((c) => [c, row[c] ?? (ZERO_DEFAULT.has(c) ? 0 : null)]));
+export const pick = (row: Row, cols: readonly string[]): Row => Object.fromEntries(cols.map((c) => [c, row[c] ?? (ZERO_DEFAULT.has(c) ? 0 : null)]));
 /**
  * One urgency on a pulled folder: its gravity when that's one of the five, else the urgency its color stands for; the
  * color is always that urgency's (or null). The server, and older phones, can still hold an old color or a violet.
@@ -117,6 +114,20 @@ function oneUrgency(row: Row): Row {
 export const phoneRow = (table: keyof typeof PHONE_COLUMNS, row: Row): Row =>
   table === 'folders' ? { ...oneUrgency(pick(row, PHONE_COLUMNS.folders)), deleted_at: null } : pick(row, PHONE_COLUMNS[table]);
 const link = (folderId: string, spaceId: string) => `${folderId}\u0000${spaceId}`;
+
+/**
+ * Whole-Budge sync, as this pull finds it. `replaced`: your unsorted Space has another id, so it was turned off and on
+ * again elsewhere: off here, as if it were missing (a personal Space of yours not in the pull must never read as
+ * deleted, and the new ones aren't adopted). `spaces`: the Spaces in the pull that sync here (server ids), and whether
+ * each is your own.
+ */
+export function syncedIn(pull: Pulled, state: SyncState, whole: boolean): { replaced: boolean; on: boolean; spaces: Map<string, boolean> } {
+  const had = state.spaces[UNSORTED];
+  const replaced = whole && !!had && pull.spaces.some((s) => !!s.unsorted && String(s.id) !== had.server);
+  const on = whole && !replaced;
+  const spaces = new Map(pull.spaces.map((s) => [String(s.id), !!s.personal || !!s.unsorted] as const).filter(([, own]) => on || !own));
+  return { replaced, on, spaces };
+}
 
 export function incoming(
   pull: Pulled,
@@ -132,6 +143,11 @@ export function incoming(
   whole = false,
   /** Folder id → the server id of the Space it lives in, as this phone knows it (lines are taken only from there). */
   knownHomes: ReadonlyMap<string, string> = new Map(),
+  /** Which copy of each idea in the pull this phone shows from now on. */
+  shown: ReadonlyMap<string, Shown> = copies({
+    folders: pull.folders, spaces: syncedIn(pull, state, whole).spaces, homes: knownHomes, full: false,
+    wasOwn: (s) => Object.values(state.spaces).some((e) => e.server === s && !!e.personal),
+  }).shown,
 ): {
   changes: Change[];
   state: SyncState;
@@ -161,16 +177,12 @@ export function incoming(
     return out;
   };
   const removed = new Set<string>(); // folders this pull takes off the phone
-  const dead = (r: Row) => r.deleted_at !== null && r.deleted_at !== undefined;
 
   const toPhone = new Map<string, string>();
   for (const [phoneId, s] of Object.entries(state.spaces)) toPhone.set(s.server, phoneId);
 
-  // Your unsorted Space with another id: it was turned off and on again elsewhere — off here, as if it were missing (a
-  // personal Space of yours not in the pull must never read as deleted, and the new ones aren't adopted).
   const had = state.spaces[UNSORTED];
-  const replaced = whole && !!had && pull.spaces.some((s) => !!s.unsorted && String(s.id) !== had.server);
-  const on = whole && !replaced;
+  const { replaced, on, spaces: synced } = syncedIn(pull, state, whole);
 
   // Spaces: the pull lists every Space you're in, whole.
   const next: SyncState = { cursor: pull.cursor, spaces: {}, ...(state.sharing ? { sharing: state.sharing } : {}) };
@@ -221,30 +233,18 @@ export function incoming(
     pull.folders.filter((r) => (r.deleted_at === null || r.deleted_at === undefined) && toPhone.has(String(r.space_id))).map((r) => String(r.id)),
   );
 
+  /** The ideas whose row a Space here doesn't have any more, by this pull. */
+  const leavesFrom = new Map(pull.folders.filter((r) => dead(r) && toPhone.has(String(r.space_id))).map((r) => [`${r.id}\u0001${r.space_id}`, String(r.deleted_at)]));
+
   // An idea taken out of a Space here: its link goes now; whether the idea goes too is decided once every link this
   // pull makes or takes is known (below). `home`: its row lived there (its tombstone, or its home Space gone).
   const dropped: { folder: string; space: string; home: boolean }[] = [];
   // Ideas kept with unsent work in a Space gone from the pull that was their home: they leave it too (they stay on
   // this phone, and with it on go to your own copy, never to a Space someone else is in).
   const stranded: { folder: string; space: string }[] = [];
-  const swapped = new Set<string>(); // ideas whose copy here goes while another arrives
   const dropFolder = (folderId: string, spaceId: string, home = true) => {
     if (spaceId !== UNSORTED) set('folder_spaces', link(folderId, spaceId), null);
-    if (!arriving.has(folderId)) {
-      dropped.push({ folder: folderId, space: spaceId, home });
-      return;
-    }
-    // It lives on, moved, or in the copy that stays: that one is taken, and what's new here in this one goes along.
-    swapped.add(folderId);
-    const into = pull.folders.find((r) => r.id === folderId && !dead(r) && toPhone.has(String(r.space_id)))!.space_id;
-    for (const { table, row } of phone.childrenOf(folderId)) {
-      if (!isWaiting(table, String(row.id))) continue;
-      revive.push({ table, id: String(row.id) });
-      // A check-in for a time that isn't there goes without it (the server would refuse the check-in).
-      const time = row.schedule_id;
-      if (typeof time !== 'string' || isWaiting('schedules', time)) continue;
-      if (!pull.schedules.some((t) => t.id === time && t.space_id === into)) set(table, String(row.id), { ...row, schedule_id: null });
-    }
+    if (!arriving.has(folderId)) dropped.push({ folder: folderId, space: spaceId, home }); // else it lives on, moved
   };
 
   // Spaces gone from the pull: left, removed, or no longer shared.
@@ -262,9 +262,9 @@ export function incoming(
     for (const f of phone.foldersIn(id)) {
       // Its home, as far as this phone knows (unknown: as if here, as before).
       const home = (knownHomes.get(f) ?? s.server) === s.server;
-      if (!leaving.has(id) && hasWaiting(f) && !arriving.has(f)) {
+      if (!leaving.has(id) && hasWaiting(f)) {
         kept = true; // unsent work stays, in the Space (private now)
-        if (home) stranded.push({ folder: f, space: id });
+        if (home && !arriving.has(f)) stranded.push({ folder: f, space: id });
       } else dropFolder(f, id, home);
     }
     if (!kept) set('spaces', id, null);
@@ -276,17 +276,32 @@ export function incoming(
   for (const r of [...pull.folders.filter((x) => !dead(x)), ...pull.folders.filter(dead)]) {
     const id = String(r.id);
     const space = toPhone.get(String(r.space_id));
-    if (space === undefined || isWaiting('folders', id)) continue;
-    if (r.deleted_at !== null && r.deleted_at !== undefined) {
-      if (!phone.get('folders', id)) continue;
-      // Deleted there while this phone has edits for it still to send: it stays, and comes back for everyone (unless
-      // another copy of it is live: sent whole, this one would replace what that one says).
+    if (space === undefined) continue;
+    const now = shown.get(id);
+    const have = phone.get('folders', id);
+    // The copy this phone shows is elsewhere (or only here, in none of the Spaces that sync), and isn't deleted: this one
+    // went, or was left behind long ago, and that's all it says.
+    const at = knownHomes.get(id);
+    const elsewhere = at === undefined ? space !== UNSORTED && !phone.spacesOf(id).includes(space) : at !== r.space_id && !leavesFrom.has(`${id}\u0001${at}`);
+    if (dead(r) && have && elsewhere) {
+      set('folder_spaces', link(id, space), null);
+      continue;
+    }
+    // (One waiting whole here is left as it is; if it moved, that goes to where it is now, so it's there here too.)
+    if (isWaiting('folders', id) && !(now?.how === 'moved' && have)) continue;
+    if (dead(r)) {
+      if (!have) continue;
+      // Deleted there while this phone has edits for it still to send: it stays, and comes back for everyone.
       if (hasWaiting(id) && !arriving.has(id)) revive.push({ table: 'folders', id });
       else dropFolder(id, space);
       continue;
     }
-    const have = phone.get('folders', id);
-    set('folders', id, keep('folders', id, { ...phoneRow('folders', r), pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
+    // Another copy: the idea is in that Space too, but its words aren't these. (One of your own beside a shared one is
+    // about to be an idea of its own, and isn't shown where others are.)
+    if (r.space_id !== now!.at && synced.get(now!.at) && !synced.get(String(r.space_id))) continue;
+    if (r.space_id === now!.at && !isWaiting('folders', id)) {
+      set('folders', id, keep('folders', id, { ...phoneRow('folders', r), pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
+    }
     if (space !== UNSORTED) {
       set('folder_spaces', link(id, space), { folder_id: id, space_id: space });
       homes.add(link(id, space));
@@ -294,20 +309,31 @@ export function incoming(
     live.add(id);
   }
 
-  // Placements: the other Spaces an idea is in. Tombstones first, so a live one for the same link wins.
-  const placed = on ? (pull.placements ?? []) : [];
+  // Placements: the other Spaces an idea is in. Tombstones first, so a live one for the same link wins; and what this
+  // phone still has to say about one stands.
+  const placed = (on ? (pull.placements ?? []) : []).filter((pl) => !isWaiting('placements', link(String(pl.folder_id), toPhone.get(String(pl.space_id)) ?? '')));
   for (const pl of placed.filter(dead)) {
     const space = toPhone.get(String(pl.space_id));
     const f = String(pl.folder_id);
     if (space === undefined || space === UNSORTED || homes.has(link(f, space))) continue;
+    if (knownHomes.get(f) === pl.space_id) continue; // it lives there: its row says when it leaves
     set('folder_spaces', link(f, space), null);
   }
-  // Your own placement in a Space the idea's row just left: stale (the engine takes it back), not a way back in.
+  // Your own placement in a Space the idea's row just left: stale (the engine takes it back), not a way back in. Nor is
+  // one in a shared Space that has another copy of it, when this phone shows your own: that one is never shown where the
+  // other is. Nor one from before the idea was deleted there: someone else moved it, and couldn't take yours back (a pull
+  // can bring it again, later). One made since is you, putting it there too.
   const gone = new Set(dropped.map((d) => link(d.folder, d.space)));
+  const stale = (pl: Row, f: string) => {
+    const server = String(pl.space_id);
+    const own = synced.get(shown.get(f)?.at ?? knownHomes.get(f) ?? '');
+    return synced.get(server) === false && ((own && pull.folders.some((r) => r.id === f && r.space_id === server && !dead(r)))
+      || String(pl.updated_at) < (leavesFrom.get(`${f}\u0001${server}`) ?? ''));
+  };
   for (const pl of placed.filter((x) => !dead(x))) {
     const space = toPhone.get(String(pl.space_id));
     const f = String(pl.folder_id);
-    if (space === undefined || space === UNSORTED || !(live.has(f) || !!phone.get('folders', f)) || gone.has(link(f, space))) continue;
+    if (space === undefined || space === UNSORTED || !(live.has(f) || !!phone.get('folders', f)) || gone.has(link(f, space)) || stale(pl, f)) continue;
     set('folder_spaces', link(f, space), { folder_id: f, space_id: space });
   }
 
@@ -332,45 +358,46 @@ export function incoming(
     for (const ch of phone.childrenOf(d.folder)) set(ch.table, String(ch.row.id), null);
   }
 
-  // Where each idea lives on the server: its live row in this pull, else where this phone knows it lives. A line (or
-  // its tombstone) in any other Space is an old copy left behind when the idea moved: never taken.
+  // Where each idea lives on the server: the copy this phone shows (copies.ts), else where this phone knows it lives. A
+  // line (or its tombstone) in any other Space is another copy's, or an old one left behind when the idea moved: never
+  // taken.
   // A line's tombstone is taken only where this phone knows the idea lives, and never from a Space the idea itself
   // leaves in this pull: then the idea decides (it goes with its lines, or stays here with them — dropFolder).
-  const liveAt = new Map<string, string>();
-  const leavesFrom = new Set<string>();
-  for (const r of pull.folders) {
-    if (!toPhone.has(String(r.space_id))) continue;
-    if (r.deleted_at === null || r.deleted_at === undefined) liveAt.set(String(r.id), String(r.space_id));
-    else leavesFrom.add(`${r.id}\u0001${r.space_id}`);
-  }
+  const liveAt = new Map([...shown].map(([f, { at }]) => [f, at]));
+  const since = new Map(pull.folders.filter((r) => !dead(r) && liveAt.get(String(r.id)) === r.space_id).map((r) => [String(r.id), String(r.live_since ?? '')]));
   // An idea that moved between two Spaces this phone syncs, in this pull (it follows the move): its lines' tombstones
   // in the Space it left still count (a line deleted there before the move) — but not one for a line that arrives live
   // in the new home in this same pull (moved along with it).
+  // Nor one from another Space than this phone has it in, if where it is now isn't in this pull, or was before that; nor
+  // any, of an idea taken out of every Space that syncs here ('' in `shown`): it's only on this phone.
   const cameAlong = new Set<string>();
   for (const table of CHILDREN) {
     for (const r of pull[table]) if (!dead(r) && liveAt.get(String(r.folder_id)) === String(r.space_id)) cameAlong.add(`${table}\u0001${r.id}`);
   }
+  // Another copy, there all along: the server sent it whole, so what else is here belonged to the one that's gone.
+  for (const [f, { how }] of shown) {
+    if (how !== 'other') continue;
+    for (const { table, row } of phone.childrenOf(f)) if (!cameAlong.has(`${table}\u0001${row.id}`) && !held(table, String(row.id))) set(table, String(row.id), null);
+  }
   for (const table of CHILDREN) {
     for (const r of pull[table]) {
       const id = String(r.id);
+      if (toPhone.get(String(r.space_id)) === undefined || isWaiting(table, id)) continue;
       const folder = String(r.folder_id);
-      if (toPhone.get(String(r.space_id)) === undefined) continue;
-      // One deleted here, unsent, in a copy that goes isn't deleted in the one that stays: that has its own words.
-      if (isWaiting(table, id) && !(swapped.has(folder) && !phone.get(table, id))) continue;
       const at = liveAt.get(folder) ?? knownHomes.get(folder);
-      const followed = dead(r) && liveAt.has(folder) && leavesFrom.has(`${folder}\u0001${r.space_id}`) && !cameAlong.has(`${table}\u0001${id}`);
+      const from = since.get(folder);
+      const after = (knownHomes.get(folder) ?? r.space_id) !== r.space_id && (from === undefined || (from !== '' && from < String(r.deleted_at)));
+      const followed = dead(r) && !!liveAt.get(folder) && leavesFrom.has(`${folder}\u0001${r.space_id}`) && !cameAlong.has(`${table}\u0001${id}`) && !after;
       if (at !== undefined && at !== String(r.space_id) && !followed) continue;
-      if (dead(r) && !followed) {
-        if (leavesFrom.has(`${folder}\u0001${r.space_id}`)) continue;
-        // Home unknown: only if the idea is in that Space on this phone (it may have left it in an earlier pull).
-        const sp = toPhone.get(String(r.space_id));
-        if (at === undefined && sp !== UNSORTED && !phone.spacesOf(folder).includes(sp!)) continue;
-      }
-      if (r.deleted_at !== null && r.deleted_at !== undefined) {
+      if (dead(r) && !followed && leavesFrom.has(`${folder}\u0001${r.space_id}`)) continue;
+      // Home unknown: only if the idea is in that Space on this phone (it may have left it in an earlier pull).
+      const sp = toPhone.get(String(r.space_id))!;
+      if (at === undefined && sp !== UNSORTED && phone.get('folders', folder) && !phone.spacesOf(folder).includes(sp)) continue;
+      if (dead(r)) {
         if (!phone.get(table, id)) continue;
         if (revive.some((x) => x.table === 'folders' && x.id === folder)) continue; // comes back with its folder
-        if (held(table, id)) revive.push({ table, id });
-        else set(table, id, null);
+        if (!held(table, id)) set(table, id, null);
+        else if (!followed) revive.push({ table, id }); // (what follows a move finds it gone there, and sends it whole)
         continue;
       }
       if (removed.has(folder) || (!live.has(folder) && !phone.get('folders', folder))) continue; // its folder is gone

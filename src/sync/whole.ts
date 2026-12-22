@@ -4,23 +4,23 @@
  * Space (`UNSORTED`).
  *
  * Turning it on backs the phone up first, then each sync makes on the server whatever's missing (`ensureWhole`) and
- * queues its ideas, and deletes the server copy of a Space deleted here (`deleteGone`). Turning it off keeps here what
- * only the server copy says (`keepFrom`), then deletes that copy in one server call; nothing on the phone is deleted,
- * ever. With it off, none of this does anything except turning it on (`turnOn`), keeping what a Space says before it's
- * no longer shared (`keepFrom` again) and, once it was turned off on another phone of yours, the one sweep this phone
- * still owes the server (`sweep`); `deleteEverything` / `replaceEverything` are then just the store's delete and the
- * replace, with no server call.
+ * queues its ideas, and deletes the server copy of a Space deleted here (`deleteGone`). An idea found both in a Space of
+ * this person's and in one they share becomes two (`part`). Turning it off does that first, then deletes the server
+ * copy in one server call; nothing on the phone is deleted, ever. With it off, none of this does anything except turning
+ * it on (`turnOn`), `part` before a Space stops being shared and, once it was turned off on another phone of yours, the
+ * one sweep this phone still owes the server (`sweep`); `deleteEverything` / `replaceEverything` are then just the
+ * store's delete and the replace, with no server call.
  *
  * `createSync` builds these once, with what they read from it (`WholeContext`), and calls through them.
  */
-import { newId } from '../data/ids';
 import type { Row } from '../data/rows';
 import type { Store } from '../data/store';
-import { homeSpace, homesAfter, placementsFor, rehome, serverRow, UNSORTED, type Push, type SharedMap } from '../logic/sync/outgoing';
+import { homeSpace, homesAfter, placementsFor, rehome, serverRow, UNSORTED, type Push, type SharedMap, type View } from '../logic/sync/outgoing';
 import type { incoming, Pulled, SyncState } from '../logic/sync/incoming';
-import { keepOwn } from '../logic/sync/keep';
+import { dead } from '../logic/sync/copies';
+import { apart } from '../logic/sync/keep';
 import { fitName, homesKv, isPermanent, personalOf, readHomes, sharedMap, SYNC_KEY } from './state';
-import type { Remote, Sync } from './engine';
+import type { BatchOp, BatchResult, Remote, Sync } from './engine';
 
 /** Whole-Budge sync: 'on', or anything else (off). */
 export const WHOLE_KEY = 'sync.whole';
@@ -34,6 +34,12 @@ export const WHOLE_TODO_KEY = 'sync.whole.todo';
  * anything it made in a race with that. Retried while no unsorted Space of yours is back; cleared on success or turn-on.
  */
 export const WHOLE_SWEEP_KEY = 'sync.whole.sweep';
+
+/**
+ * '1': an idea was found live both in a Space of this person's own and in another, and is still to become two (`part`).
+ * Saved with the pull that finds it: an app killed in between does it next time.
+ */
+export const APART_KEY = 'sync.whole.apart';
 
 export function wholeOn(kv: Record<string, string>): boolean {
   return kv[WHOLE_KEY] === 'on';
@@ -62,14 +68,14 @@ export interface WholeContext {
   tell: (s: SyncState) => void;
   /** The engine's pull (`full`: from the very start): what the server sent, or null if it wasn't applied here. */
   pull: (full?: boolean) => Promise<Pulled | null>;
-  /** The engine's push: sends what's queued. */
-  push: () => Promise<void>;
+  /** Sends one batch in one call (one transaction). */
+  send: (ops: BatchOp[]) => Promise<BatchResult[]>;
   /** Turning off: nothing new is made on the server meanwhile. */
   stopping: () => boolean;
 }
 
 export function createWhole(ctx: WholeContext) {
-  const { store, remote, state, on, tell, pull, push, stopping } = ctx;
+  const { store, remote, state, on, tell, pull, send, stopping } = ctx;
 
   /**
    * Your own Spaces deleted on this phone whose server copy is still to go (deleteGone): left out of the pull, or it
@@ -123,7 +129,7 @@ export function createWhole(ctx: WholeContext) {
    * unsorted — never a Space you share with others (only your own doing puts an idea there). Your own placement in the
    * Space it left is taken back, or a fresh phone would put it there again.
    */
-  function leftBehind(r: ReturnType<typeof incoming>, view: ReturnType<Store['syncView']>, after: SharedMap): Push[] {
+  function leftBehind(r: ReturnType<typeof incoming>, view: View, after: SharedMap): Push[] {
     const from = new Map<string, Set<string>>();
     for (const d of r.departed) from.set(d.folder, new Set([...(from.get(d.folder) ?? []), d.space]));
     const links = new Map<string, { add: Set<string>; del: Set<string> }>();
@@ -262,7 +268,7 @@ export function createWhole(ctx: WholeContext) {
   /** The server copy of a Space deleted on this phone goes (its ideas were sent to their next home first). */
   async function deleteGone(): Promise<void> {
     for (const [id, e] of Object.entries(state().spaces)) {
-      if (!e.personal || id === UNSORTED || store.getState().spaces[id]) continue;
+      if (!e.personal || id === UNSORTED || store.getState().spaces[id] || !ready.has(e.server)) continue;
       if (!on() || stopping()) return;
       await remote.deleteSpace(e.server);
       const was = state();
@@ -275,43 +281,67 @@ export function createWhole(ctx: WholeContext) {
   /** On, and the next pull starts over: personal Spaces and their rows skipped while it was off arrive. */
   function turnOn(): void {
     const s = state();
-    if (!store.queuePushes([], { [WHOLE_KEY]: 'on', [WHOLE_TODO_KEY]: '[]', [WHOLE_SWEEP_KEY]: '', [SYNC_KEY]: JSON.stringify({ ...s, cursor: '0' }) })) throw new Error('Couldn’t save');
+    // An idea that lived in a Space of this person's own when it was on before lives nowhere on the server now.
+    const homes = new Map([...readHomes(store.getState().kv)].filter(([, sp]) => s.spaces[sp] && !s.spaces[sp].personal));
+    if (!store.queuePushes([], { ...homesKv(homes), [WHOLE_KEY]: 'on', [WHOLE_TODO_KEY]: '[]', [WHOLE_SWEEP_KEY]: '', [SYNC_KEY]: JSON.stringify({ ...s, cursor: '0' }) })) throw new Error('Couldn’t save');
     tell(s);
   }
 
+  /** Spaces of this person's own (server ids) deleted on this phone, whose server copy is still to go. */
+  const deleted = () => Object.entries(state().spaces).filter(([id, e]) => e.personal && id !== UNSORTED && !store.getState().spaces[id]).map(([, e]) => e.server);
+  /** Whether `part` is due: an idea to make two of was found, or a Space goes, and there may be one in it. */
+  const toPart = () => store.getState().kv[APART_KEY] === '1' || deleted().length > 0;
+
+  /** Spaces deleted here (server ids) with nothing in them any more that would be lost. */
+  let ready: ReadonlySet<string> = new Set();
+
   /**
-   * Before Spaces that stay on this phone go from the server: this person's own version of an idea that's also in
-   * another shared Space is kept here, as an idea of its own (keep.ts). Everything is read first, since the phone shows
-   * only one of the two; if that fails it throws, and nothing has changed.
+   * Every idea live both in a Space of this person's own (or one about to go: `going`, server ids) and in another
+   * becomes two (keep.ts `apart`), on the server first and then here, by the pull after it. Nothing of it is queued, so
+   * nothing can be sent late. The old copies go only once the server has every row of the new idea: if it refused one,
+   * that idea is left as it is, to try again with the next sync (false: one was). `read`: everything, if it's just been
+   * pulled. If it can't be read or sent it throws; what's been done holds, and the rest is done next time.
    */
-  async function keepFrom(going: () => Iterable<string>): Promise<void> {
-    const pulled = await pull(true);
+  async function part(read?: Pulled, going: readonly string[] = []): Promise<boolean> {
+    const pulled = read ?? (await pull(true));
     const me = remote.me();
     if (!pulled || !me) throw new Error('Couldn’t read everything first');
-    const kv = store.getState().kv;
-    const now = state();
-    const kept = keepOwn({
-      pulled, queue: store.pendingPushes(100000), view: store.syncView(), state: now, shared: sharedMap(now, on()), personal: personalOf(now),
-      homes: readHomes(kv), going: new Set(going()), me, newId,
-    });
-    if (!kept.changes.length) return;
-    if (!store.applyRemote(kept.changes, homesKv(kept.homes), undefined, kept.pushes)) throw new Error('Couldn’t save');
-    // Sent before the Space goes: left in the queue, its deletes would hide what else changes in those ideas meanwhile.
-    if (kept.pushes.length) await push();
+    const lost = new Set(deleted());
+    ready = new Set();
+    const queue = store.pendingPushes(100000);
+    const all = apart({ pulled, state: state(), whole: on(), me, going: new Set([...going, ...lost]), lost, queue });
+    let done = true;
+    for (let i = 0; i < all.length; i += 10) {
+      const some = all.slice(i, i + 10); // (a few at a time: each can have a few hundred rows)
+      const results = await send(some.flatMap((x) => x.make));
+      let at = 0;
+      const landed = some.filter(({ make }) => results.slice(at, (at += make.length)).every((r) => r.ok && !r.refused?.length));
+      if (landed.length < some.length) done = false;
+      await send(landed.flatMap((x) => x.then));
+    }
+    if (done) {
+      ready = lost;
+      // (One that a move here is still to make so stays noted: it can be two only once that's sent.)
+      const later = queue.some((p) => p.table === 'folders' && p.kind === 'whole' && pulled.folders.some((r) => r.id === p.id && !dead(r)));
+      if (!later && store.getState().kv[APART_KEY]) store.queuePushes([], { [APART_KEY]: '' });
+    }
+    if (all.length) await pull();
+    return done;
   }
 
-  /** Keeps what only the server copy says, then deletes it (one call; throws if it fails, still on): it's off here. */
+  /** What only the server copy says is an idea here first; then it's deleted (one call; throws if it fails, still on). */
   async function turnOff(): Promise<void> {
-    await keepFrom(() => personalOf(state()));
+    if (!(await part(undefined, Object.values(state().spaces).filter((e) => e.personal).map((e) => e.server)))) throw new Error('Couldn’t keep everything first');
     await remote.disableWhole();
-    // One write: no longer linked, and off. Everything on the phone stays.
+    // One write: no longer linked, and off. Everything on the phone stays. The next pull starts over: an idea on its way
+    // here to a Space of their own, which another phone has shared meanwhile, is theirs alone now, and becomes two by it.
     const was = state();
-    const next: SyncState = { ...was, spaces: Object.fromEntries(Object.entries(was.spaces).filter(([, e]) => !e.personal)) };
+    const next: SyncState = { ...was, cursor: '0', spaces: Object.fromEntries(Object.entries(was.spaces).filter(([, e]) => !e.personal)) };
     if (!store.queuePushes([], { [SYNC_KEY]: JSON.stringify(next), [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]' })) throw new Error('Couldn’t save');
     tell(next);
   }
 
-  return { ensureWhole, deleteGone, leftBehind, makeUnsorted, makePersonal, queueMade, link, addTodo, turnOn, turnOff, keepFrom, going, leaveOut, sweep };
+  return { ensureWhole, deleteGone, leftBehind, makeUnsorted, makePersonal, queueMade, link, addTodo, turnOn, turnOff, toPart, part, going, leaveOut, sweep };
 }
 
 /**

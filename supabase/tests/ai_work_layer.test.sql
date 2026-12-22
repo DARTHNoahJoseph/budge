@@ -198,6 +198,7 @@ select t.is(has_function_privilege(r, f, 'execute')::int, case when r = 'authent
     ('public.end_proposal(uuid, text, text)', 0), ('public.base_holds(public.proposals, jsonb)', 0),
     ('public.still_holds(public.proposals)', 0), ('public.apply_change(text, text, jsonb)', 0),
     ('public.stale_proposals()', 0), ('public.send_copies(text[], text, uuid[])', 0), ('public.keep_copies()', 0),
+    ('public.live_since()', 0),
     ('public.task_row(text, text)', 0), ('public.task_work(public.folders)', 0), ('public.expire_claims()', 0),
     ('public.drop_holds()', 0), ('public.can_work(text, uuid, uuid)', 0), ('public.actor_name(uuid, uuid, text)', 0),
     ('public.log(uuid, text, text, uuid, uuid, text, text, jsonb)', 0)) as v (f, want),
@@ -220,7 +221,7 @@ select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, aclde
     ('public.live_prints(text, text, text)'), ('public.idea_name(text)'), ('public.end_proposal(uuid, text, text)'),
     ('public.base_holds(public.proposals, jsonb)'), ('public.still_holds(public.proposals)'),
     ('public.apply_change(text, text, jsonb)'), ('public.stale_proposals()'),
-    ('public.send_copies(text[], text, uuid[])'), ('public.keep_copies()')) as v (f);
+    ('public.send_copies(text[], text, uuid[])'), ('public.keep_copies()'), ('public.live_since()')) as v (f);
 -- What an AI works through: each notes its connection as seen (a write), so none may be marked stable, where Postgres
 -- could skip or reuse a call; each runs as the tables' owner, checking first. The person's undo, approve and decline
 -- write too.
@@ -240,7 +241,7 @@ select t.is((select count(*) from pg_proc p where p.pronamespace = 'public'::reg
     'drop_holds', 'can_work', 'actor_name', 'log', 'me_conn', 'ai_log_task', 'ai_add_note', 'add_note_line', 'undo_ai',
     'keep_author', 'row_print', 'last_print', 'check_pace', 'ai_propose_edit', 'approve_proposal', 'decline_proposal',
     'check_time', 'time_after', 'check_change', 'live_prints', 'idea_name', 'idea_done', 'target_row', 'end_proposal', 'base_holds', 'still_holds',
-    'apply_change', 'stale_proposals', 'send_copies', 'keep_copies', 'disconnect_ai'])
+    'apply_change', 'stale_proposals', 'send_copies', 'keep_copies', 'live_since', 'disconnect_ai'])
   and replace(p.prosrc, 'so delete it on the idea instead', '') ~* '\m(delete|truncate)\M'), 0, 'no AI function deletes');
 select t.is((has_any_column_privilege(r, tb, 'insert') or has_any_column_privilege(r, tb, 'update')
     or has_table_privilege(r, tb, 'delete') or has_table_privilege(r, tb, 'truncate'))::int, 0, tb || ': no writes for ' || r)
@@ -2839,6 +2840,64 @@ select t.is((select count(*) from t.stamps s join aiw_stamps w using (tbl, id) w
   '…as it was, but for this transaction''s txid');
 select t.person(:olive);
 
+-- Since when a copy has been live: the time of the write that made it live, whatever a phone says. `at` is that of the
+-- copy in a Space; `was` is what it was when last noted.
+create function t.since(sid text) returns timestamptz language sql security definer as $$
+  select live_since from public.folders where space_id = sid and id = 'aiwprosince'
+$$;
+create function t.writes(ops jsonb) returns void language plpgsql as $$
+declare
+  r jsonb;
+begin
+  r := public.push_batch(ops);
+  if r::text ~ '"ok": false|refused' then raise exception 'FAIL: refused: %', r; end if;
+end $$;
+grant execute on function t.since(text), t.writes(jsonb) to authenticated;
+create temp table aiw_since (at timestamptz);
+grant select, insert, delete on aiw_since to authenticated;
+set role authenticated;
+select t.person(:olive);
+begin;
+select t.writes('[{"op": "upsert", "table": "folders", "rows": [{"space_id": "aiwpronook1", "id": "aiwprosince", "title": "Since", "created_at": 1, "touched_at": 1, "live_since": "2020-01-01"}]}]');
+select t.is((select 1 from (select 1) x where t.since('aiwpronook1') = now()), 1, 'a new idea is live since now, whatever a phone says');
+commit;
+insert into aiw_since select t.since('aiwpronook1');
+-- An edit, the row whole again, one through the table API, and being sent again by us: none changes it.
+select t.writes('[{"op": "patch", "table": "folders", "space_id": "aiwpronook1", "id": "aiwprosince", "fields": {"title": "Since then", "live_since": "2020-01-01"}}]');
+select t.writes('[{"op": "upsert", "table": "folders", "rows": [{"space_id": "aiwpronook1", "id": "aiwprosince", "title": "Since", "created_at": 1, "touched_at": 1, "deleted_at": null, "live_since": null}]}]');
+update public.folders set live_since = '2020-01-01' where space_id = 'aiwpronook1' and id = 'aiwprosince';
+reset role;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+update public.folders set txid = '7', live_since = null where space_id = 'aiwpronook1' and id = 'aiwprosince';
+set role authenticated;
+select t.person(:olive);
+select t.is((select count(*) from aiw_since where at = t.since('aiwpronook1')), 1, 'no edit changes since when it''s been live');
+-- A move: both in one call, and what a phone reads of the two is one and the same.
+select t.writes('[{"op": "tombstone", "table": "folders", "space_id": "aiwpronook1", "ids": ["aiwprosince"]},
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "aiwproattic", "id": "aiwprosince", "title": "Since", "created_at": 1, "touched_at": 1}]}]');
+select t.is((select count(*) from aiw_since where at = t.since('aiwpronook1')), 1, 'a deleted copy keeps its own');
+select t.is((select count(*) from public.pull_whole('0') p, jsonb_array_elements(p->'folders') a, jsonb_array_elements(p->'folders') b
+  where a->>'id' = 'aiwprosince' and b->>'id' = 'aiwprosince' and a->>'space_id' = 'aiwpronook1' and b->>'space_id' = 'aiwproattic'
+    and a->>'deleted_at' = b->>'live_since' and b->>'deleted_at' is null and a->>'live_since' < b->>'live_since'), 1,
+  'a move: the new copy is live since the old one was deleted');
+-- Back in Nook too, while Attic's is there: that's another copy, live since now.
+delete from aiw_since;
+insert into aiw_since select t.since('aiwproattic');
+begin;
+select t.writes('[{"op": "upsert", "table": "folders", "rows": [{"space_id": "aiwpronook1", "id": "aiwprosince", "title": "Since", "created_at": 1, "touched_at": 1, "deleted_at": null}]}]');
+select t.is((select 1 from (select 1) x where t.since('aiwpronook1') = now()), 1, 'one that''s back is live since now');
+commit;
+-- And when that one goes again, the one that stays is sent again as it is: it was there all along.
+select t.writes('[{"op": "tombstone", "table": "folders", "space_id": "aiwpronook1", "ids": ["aiwprosince"]}]');
+select t.is((select count(*) from public.folders a, public.folders b, aiw_since s where a.id = 'aiwprosince' and b.id = a.id
+  and a.space_id = 'aiwpronook1' and b.space_id = 'aiwproattic' and b.live_since = s.at and b.live_since < a.deleted_at and b.txid = a.txid), 1,
+  'a copy that stays is as it was, though it''s sent with the one that goes');
+reset role;
+-- It says nothing of what's in an idea, so an AI's own work counts as unchanged whenever that came to be.
+select t.is((select count(*) from public.folders f where f.id = 'aiwprosince' and public.row_print(to_jsonb(f)) = public.row_print(to_jsonb(f) - 'live_since')), 2,
+  'since when it''s been live isn''t in a row''s fingerprint');
+select t.person(:olive);
+
 -- What a phone wouldn't keep, or Budge doesn't know, is refused before anything is written. So is a change to what isn't
 -- there, or what cl can't see. A person changes things herself.
 delete from aiw_digest;
@@ -3036,9 +3095,9 @@ reset role;
 
 -- ── A person's writes are as they were ─────────────────────────────────────────────────────────────────────────────
 -- The same writes, by table and by batch, on an idea with suggestions waiting on all of it and on one with none: each
--- answers the same and leaves the same rows.
+-- answers the same and leaves the same rows (but for when that was, and when each idea was made).
 create function t.shape(f text) returns text language sql security definer as $$
-  select string_agg(replace((x.r - array['txid', 'updated_at'])::text, f, 'IT'), ' ' order by x.k) from (
+  select string_agg(replace((x.r - array['txid', 'updated_at', 'live_since'])::text, f, 'IT'), ' ' order by x.k) from (
     select 'f', to_jsonb(r) from public.folders r where r.id = f
     union all select 'b' || r.id, to_jsonb(r) from public.blocks r where r.folder_id = f
     union all select 's' || r.id, to_jsonb(r) from public.schedules r where r.folder_id = f) x (k, r)

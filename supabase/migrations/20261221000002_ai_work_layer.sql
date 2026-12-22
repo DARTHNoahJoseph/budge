@@ -29,7 +29,8 @@
 -- in the log, and the person can undo it from there.
 --
 -- A copy that stays. The same idea can be live in two Spaces. When one copy goes, by anyone's doing, the others are
--- sent to phones again with it, so a phone that was showing the one that went never sends it over one that stayed.
+-- sent to phones again with it, so a phone that was showing the one that went never sends it over one that stayed. And
+-- each copy says since when it's been live, so the phone can tell an idea that moved from another copy of it.
 --
 -- Edits ask. Changing, finishing or deleting something that exists is a suggestion: nothing changes until the person
 -- approves it, and one about something that has changed meanwhile is out of date and changes nothing. Only what an AI
@@ -771,6 +772,25 @@ create trigger keep_copies after update on public.folders for each row
 create trigger keep_copies after delete on public.members for each row execute function public.keep_copies();
 create trigger keep_copies before delete on public.spaces for each row execute function public.keep_copies();
 
+-- Since when a copy has been live: when it was made, or last brought back. A move deletes an idea in one Space and makes
+-- it live in the other in one write, so there the old copy's deleted_at is the new one's live_since; a copy that was
+-- there all along, or came back by itself, has another. That's how a phone tells the two apart, and it matters: what it
+-- hasn't sent yet follows a move, and never goes into someone's other copy. Phones pull it with the idea, and one that
+-- doesn't know it yet ignores it. Null on a copy from before this: such a phone takes it for one that was there all
+-- along. A deleted copy keeps its own.
+alter table public.folders add column live_since timestamptz;
+
+-- Keeps live_since true, whatever a write says. (Triggers run in name order, so it's settled before stamp() looks at
+-- what changed.)
+create function public.live_since() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.live_since := case when tg_op = 'INSERT' or (old.deleted_at is not null and new.deleted_at is null) then now()
+    else old.live_since end;
+  return new;
+end $$;
+create trigger live_since before insert or update on public.folders for each row execute function public.live_since();
+
 -- pull(since) and pull_whole(since) as before (20261221000001_whole_followups.sql), but they send every row they can
 -- see that changed since the last pull, not only those from before hi. hi is the oldest write still under way, by
 -- anyone; it's the next cursor, so that a write that commits late is never skipped. But the Spaces you're in are
@@ -969,14 +989,14 @@ begin
 end $$;
 
 -- A row's fingerprint, by what it says: the row without when it was opened (touched_at, which a phone changes just by
--- opening an idea) and without its stamp. Nulls are left out, so a column added later changes none that doesn't use
--- it. But a column added later as not null, with a default, puts a value in every row, and so would change every
--- fingerprint there is: such a column must be left out here, with the others below. Whatever an AI writes, its log row
--- records, in ref->'prints', as {"<table>:<id>": fingerprint} (a placement goes by its idea's id); while a row's
--- fingerprint is still that one, nobody has changed it. Internal.
+-- opening an idea), since when it's been live, and its stamp. Nulls are left out, so a column added later changes none
+-- that doesn't use it. But a column added later as not null, with a default, puts a value in every row, and so would
+-- change every fingerprint there is: such a column must be left out here, with the others below. Whatever an AI writes,
+-- its log row records, in ref->'prints', as {"<table>:<id>": fingerprint} (a placement goes by its idea's id); while a
+-- row's fingerprint is still that one, nobody has changed it. Internal.
 create function public.row_print(r jsonb) returns text
 language sql immutable set search_path = '' as $$
-  select md5(jsonb_strip_nulls(r - array['touched_at', 'created_by', 'updated_by', 'updated_at', 'txid'])::text)
+  select md5(jsonb_strip_nulls(r - array['touched_at', 'live_since', 'created_by', 'updated_by', 'updated_at', 'txid'])::text)
 $$;
 
 -- The latest fingerprint AI c recorded for a row (key "<table>:<id>") of idea fid in Space sid; null if it never wrote
@@ -1987,7 +2007,8 @@ revoke execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(t
   public.idea_done(text, text), public.check_change(jsonb), public.idea_name(text),
   public.end_proposal(uuid, text, text), public.base_holds(public.proposals, jsonb), public.still_holds(public.proposals),
   public.apply_change(text, text, jsonb), public.stale_proposals(), public.ai_propose_edit(text, jsonb, text, text),
-  public.approve_proposal(uuid), public.decline_proposal(uuid, text), public.send_copies(text[], text, uuid[]), public.keep_copies()
+  public.approve_proposal(uuid), public.decline_proposal(uuid, text), public.send_copies(text[], text, uuid[]), public.keep_copies(),
+  public.live_since()
   from public, anon, authenticated;
 -- The rules above call these as the caller.
 grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(text),
