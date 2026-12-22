@@ -410,7 +410,9 @@ $$;
 -- (or done, if its idea is) with nobody on it, logged in its Space (in its owner's log if the holder's account is
 -- gone). Every call runs this (through expire_claims), so a hold outlives its holder's right to work there only until
 -- the next call by anyone; it reads only what's held (work_held). Tasks are locked in key order, as expire_claims locks
--- them, so two calls never wait on each other in a circle.
+-- them, so two calls never wait on each other in a circle. Waiting for a task's lock can take a while, and what was
+-- true when the sweep looked may not be by then (the idea was brought back, say): so each is looked at again once it's
+-- locked, and left alone if nothing is wrong with it any more.
 -- Then, the same way, it ends every suggestion still waiting that has nothing left to wait for: withdrawn when its AI
 -- can't work in its Space any more, so nothing from an AI that was shut out waits on a person; out of date when its idea
 -- is no longer live there (a line or a time can be left as it was when its idea goes, and then nothing else ends what
@@ -420,6 +422,7 @@ language plpgsql security definer set search_path = '' as $$
 declare
   w public.work;
   able boolean;
+  here boolean; -- the idea is live there
   done boolean;
   p record;
 begin
@@ -429,7 +432,9 @@ begin
         or not exists (select 1 from public.folders d where d.space_id = x.space_id and d.id = x.folder_id and d.deleted_at is null))
       order by x.space_id, x.folder_id for update loop
     done := public.idea_done(w.space_id, w.folder_id);
-    able := public.can_work(w.space_id, w.holder_user, w.holder_conn); -- then it's the idea that left, unless it's done
+    able := public.can_work(w.space_id, w.holder_user, w.holder_conn);
+    here := exists (select 1 from public.folders d where d.space_id = w.space_id and d.id = w.folder_id and d.deleted_at is null);
+    if able and here and not done then continue; end if;
     update public.work x set state = case when done then 'done' else 'open' end, holder_user = null, holder_conn = null,
       claim_expires_at = null, since = now(), updated_at = now()
       where x.space_id = w.space_id and x.folder_id = w.folder_id;
@@ -443,7 +448,10 @@ begin
   for p in select * from public.proposals x where x.status = 'pending' and (not public.can_work(x.space_id, x.user_id, x.conn_id)
         or not exists (select 1 from public.folders d where d.space_id = x.space_id and d.id = x.folder_id and d.deleted_at is null))
       order by x.id for update loop
-    if public.can_work(p.space_id, p.user_id, p.conn_id) then
+    able := public.can_work(p.space_id, p.user_id, p.conn_id);
+    here := exists (select 1 from public.folders d where d.space_id = p.space_id and d.id = p.folder_id and d.deleted_at is null);
+    if able and here then continue; end if;
+    if able then
       perform public.end_proposal(p.id, 'stale',
         public.idea_name(public.target_row('folders', p.space_id, p.folder_id)->>'title') || ' was changed, so your suggestion is out of date');
     else
@@ -727,9 +735,57 @@ drop trigger keep_history on public.blocks;
 create trigger keep_history after update on public.blocks for each row
   when (old.author_conn is null or new.author_conn is not null) execute function public.keep_history();
 
+-- stamp() as before (20261219000001_whole_budge.sql), plus: a row can be sent to phones again as it is. An update by one
+-- of our own functions that moves a row's txid and nothing else keeps who changed it last, and when: nobody did now, and
+-- in a shared Space it would put one member's name on another's lines (apply_change does this for a copy that stays).
+-- It's never a phone's write, whatever that sends: a phone may write every column of a row, txid too, but it writes as
+-- itself, in push_batch as well, and only a function that runs as the tables' owner passes here. Not security definer:
+-- it must see who is really writing.
+create or replace function public.stamp() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'UPDATE' and tg_table_name <> 'spaces' then
+    if old.deleted_at is not null and new.deleted_at is not distinct from old.deleted_at
+       and current_setting('budge.sharing_personal', true) is not distinct from old.space_id then
+      if new.id is distinct from old.id or new.space_id is distinct from old.space_id then
+        raise exception 'a row can''t change id or Space' using errcode = '42501';
+      end if;
+      new.updated_at := old.updated_at;
+      new.updated_by := old.updated_by;
+      new.txid := old.txid;
+      new.created_by := old.created_by;
+      return new;
+    end if;
+    if current_user not in ('anon', 'authenticated') and new.txid is distinct from old.txid
+       and to_jsonb(new) - 'txid' = to_jsonb(old) - 'txid' then
+      new.txid := pg_current_xact_id();
+      return new;
+    end if;
+  end if;
+  new.updated_at := now();
+  new.updated_by := auth.uid();
+  new.txid := pg_current_xact_id();
+  if tg_op = 'INSERT' then
+    new.created_by := auth.uid();
+  else
+    if new.id is distinct from old.id then
+      raise exception 'a row can''t change id' using errcode = '42501';
+    end if;
+    if tg_table_name <> 'spaces' then
+      if new.space_id is distinct from old.space_id then
+        raise exception 'a row can''t change Space' using errcode = '42501';
+      end if;
+    end if;
+    new.created_by := old.created_by;
+  end if;
+  return new;
+end $$;
+
 -- keep_history() as before (20261221000001_whole_followups.sql), plus: a row whose Space is being deleted keeps none.
 -- Deleting a Space (or its owner's account) also unassigns the times and check-ins in it as its members go, which is an
 -- update of rows whose Space is already gone; history for it has nowhere to be, and trying stopped the deletion.
+-- And a row only sent again keeps none: it's by the same person as before (new.updated_by is whoever is writing now,
+-- unless stamp left it alone).
 create or replace function public.keep_history() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -738,7 +794,7 @@ begin
     return new;
   end if;
   -- Only when someone else's edit is replaced; your own edits in a row don't pile up history.
-  if old.updated_by is distinct from auth.uid() and exists (select 1 from public.spaces s where s.id = old.space_id) then
+  if old.updated_by is distinct from new.updated_by and exists (select 1 from public.spaces s where s.id = old.space_id) then
     insert into public.history (space_id, tbl, row_id, old, replaced_by)
     values (old.space_id, tg_table_name, old.id, to_jsonb(old), auth.uid());
   end if;
@@ -1295,11 +1351,12 @@ end $$;
 -- the idea is touched; new words date a line; a line goes with its own time; an idea goes with its lines, times,
 -- check-ins and the person's placements in every Space, each marked deleted. But an idea can be live in two of their
 -- Spaces under one id (a move half pulled, say), and removing one copy must leave the other where they put it: then only
--- the placement in this Space goes, or their phone would drop the idea they still have. A copy among their ideas in no
--- Space has no placement to keep it by; a phone keeps it only if it arrives live in the same pull as the deletion. So
--- that copy is stamped again, whole: the idea, and its live lines, times and check-ins, since a line that doesn't arrive
--- with it goes by the deleted copy's. Nothing in it changes, so nothing is kept in history, and what's suggested about it
--- still stands. (Only there: in a shared Space it would put their name on other people's lines.)
+-- the placement in this Space goes, or their phone would drop the idea they still have. And every other live copy they
+-- can see is sent to phones again, whole: the idea, and its live lines, times and check-ins. A phone may be showing the
+-- copy that goes, and it knows only one: hearing just that it's gone, it would send what it shows over the copy that
+-- stays, or make another. Hearing of both at once, it takes the one that stays, as it does when an idea moves. (A line
+-- that didn't arrive with it would go by the deleted copy's.) Nothing in those rows changes, nor who changed them last,
+-- so nothing is kept in history, what's suggested about them still stands, and other members' phones hear nothing new.
 -- Finishing or removing an idea also finishes or frees its task. Internal: the callers check who's asking, and that the
 -- change fits, with the rows locked.
 create function public.apply_change(sid text, fid text, ch jsonb) returns void
@@ -1308,7 +1365,8 @@ declare
   t bigint := floor(extract(epoch from now()) * 1000)::bigint;
   what text := ch->>'kind';
   tm jsonb;
-  loose text; -- the Space of their ideas in no Space, if this one is live there too
+  tx xid8;
+  other text; -- a Space the idea is live in as well
 begin
   if ch = '{"kind": "remove"}' then
     update public.work x set state = 'open', holder_user = null, holder_conn = null, claim_expires_at = null,
@@ -1321,17 +1379,15 @@ begin
     update public.schedules x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     update public.blocks x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     update public.occurrences x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
-    select s.id into loose from public.spaces s join public.folders x on x.space_id = s.id
-      where s.owner_id = auth.uid() and s.unsorted and x.id = fid and x.deleted_at is null;
-    if found then
-      -- The switch keep_history knows: whoever wrote these rows last, nobody is editing them now.
-      perform set_config('budge.blanking', loose, true);
-      update public.folders x set deleted_at = null where x.space_id = loose and x.id = fid and x.deleted_at is null;
-      update public.schedules x set deleted_at = null where x.space_id = loose and x.folder_id = fid and x.deleted_at is null;
-      update public.blocks x set deleted_at = null where x.space_id = loose and x.folder_id = fid and x.deleted_at is null;
-      update public.occurrences x set deleted_at = null where x.space_id = loose and x.folder_id = fid and x.deleted_at is null;
-      perform set_config('budge.blanking', '', true);
-    end if;
+    tx := pg_current_xact_id();
+    for other in select x.space_id from public.folders x where x.id = fid and x.deleted_at is null and public.ai_can_see(x.space_id)
+        order by x.space_id loop
+      -- Only the txid moves, or stamp would take it for an edit; so not one sent already in this transaction, either.
+      update public.folders x set txid = tx where x.space_id = other and x.id = fid and x.txid <> tx;
+      update public.schedules x set txid = tx where x.space_id = other and x.folder_id = fid and x.deleted_at is null and x.txid <> tx;
+      update public.blocks x set txid = tx where x.space_id = other and x.folder_id = fid and x.deleted_at is null and x.txid <> tx;
+      update public.occurrences x set txid = tx where x.space_id = other and x.folder_id = fid and x.deleted_at is null and x.txid <> tx;
+    end loop;
     return;
   end if;
   update public.folders x set touched_at = t, title = case when what = 'title' then ch->>'title' else x.title end,

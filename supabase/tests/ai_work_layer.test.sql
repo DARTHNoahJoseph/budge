@@ -2427,18 +2427,33 @@ reset role;
 select t.is((select count(*) from public.folders where id = 'aiwprotwin1' and (space_id, title) in (('aiwproattic', 'Attic twin'),
   ('aiwpronook1', 'Nook twin'))), 2, '…changes Attic''s alone');
 
--- Deleting one of two live copies takes only what's in its Space: Double is live in Nook and Attic, and placed in both
--- and in Yard. Olive approves deleting Nook's. Attic's stays, with its lines and her placements outside Nook, and what
--- her phone then pulls says just that.
+-- Every row of idea f in a Space, who changed it last and when too, but for its txid; and its fingerprints.
+create function t.copy(sid text, f text) returns text language sql as $$
+  select string_agg((x.r - 'txid')::text || public.row_print(x.r), ' ' order by x.k) from (
+    select 'f', to_jsonb(r) from public.folders r where r.space_id = sid and r.id = f
+    union all select 'b' || r.id, to_jsonb(r) from public.blocks r where r.space_id = sid and r.folder_id = f
+    union all select 's' || r.id, to_jsonb(r) from public.schedules r where r.space_id = sid and r.folder_id = f
+    union all select 'o' || r.id, to_jsonb(r) from public.occurrences r where r.space_id = sid and r.folder_id = f) x (k, r)
+$$;
+-- The rows of idea f, live ones or deleted ones, in a pull kept in aiw_res.
+create function t.pulled(pull text, f text, what text, alive boolean) returns text language sql as $$
+  select string_agg((x->>'space_id') || ' ' || (x->>'id'), ', ' order by x->>'space_id', x->>'id') from aiw_res r, jsonb_array_elements(r.r->what) x
+    where r.k = pull and coalesce(x->>'folder_id', x->>'id') = f and (x->>'deleted_at' is null) = alive
+$$;
+-- Deleting one of two live copies takes only what's in its Space: Double is live in Nook and, with other words, in
+-- Attic, and placed in both and in Yard. Olive approves deleting Nook's. Attic's stays, with its lines and her
+-- placements outside Nook. Her phone may be showing Nook's, so it hears of both: Nook's gone, and all of Attic's.
 select t.person(:olive);
 set role authenticated;
 select t.idea('aiwprodoubl', 'aiwpronook1', 'Double');
-select t.idea('aiwprodoubl', 'aiwproattic', 'Double');
+select t.idea('aiwprodoubl', 'aiwproattic', 'Double, kept');
+update public.blocks set body = body || ', kept' where folder_id = 'aiwprodoubl' and space_id = 'aiwproattic';
 insert into public.placements (space_id, folder_id) values ('aiwproyard1', 'aiwprodoubl');
 insert into aiw_ids select 'double', t.suggest('aiwprodoubl', '{"kind": "remove"}', 'aiwpronook1');
 reset role;
 delete from aiw_k where k = 'cursor';
 insert into aiw_k select 'cursor', pg_current_xact_id()::text;
+insert into aiw_k select 'double before', t.copy('aiwproattic', 'aiwprodoubl');
 set role authenticated;
 select t.person(:olive);
 select t.says(public.approve_proposal((select id from aiw_ids where k = 'double')), 'approved', 'Olive approves deleting Nook''s Double');
@@ -2455,11 +2470,17 @@ select t.is((select count(*) from public.folders where id = 'aiwprodoubl' and sp
   '…and none of Attic''s');
 select t.says((select string_agg(space_id, ' ' order by space_id) from public.placements where folder_id = 'aiwprodoubl' and deleted_at is null),
   'aiwproattic aiwproyard1', '…nor her other placements');
-select t.is((select count(*) from aiw_res r where r.k = 'double pull'
-  and (select jsonb_agg(x->>'space_id') from jsonb_array_elements(r.r->'folders') x where x->>'id' = 'aiwprodoubl' and x->>'deleted_at' is not null) = '["aiwpronook1"]'
-  and (select jsonb_agg(x->>'space_id') from jsonb_array_elements(r.r->'placements') x where x->>'folder_id' = 'aiwprodoubl') = '["aiwpronook1"]'
-  and (select bool_and(x->>'space_id' = 'aiwpronook1' and x->>'deleted_at' is not null) from jsonb_array_elements(r.r->'blocks') x where x->>'folder_id' = 'aiwprodoubl')), 1,
-  '…and her phone hears only of Nook''s');
+select t.says(t.copy('aiwproattic', 'aiwprodoubl'), (select v from aiw_k where k = 'double before'), '…and Attic''s is as it was, to who changed it last');
+select t.says(t.pulled('double pull', 'aiwprodoubl', 'folders', false), 'aiwpronook1 aiwprodoubl', 'her phone hears that Nook''s is gone');
+select t.is((select count(*) from aiw_res r, jsonb_array_elements(r.r->'placements') x where r.k = 'double pull'
+  and x->>'folder_id' = 'aiwprodoubl' and x->>'space_id' = 'aiwpronook1' and x->>'deleted_at' is not null
+  and jsonb_array_length(r.r->'placements') = 1), 1, '…and her placement there');
+select t.says(t.pulled('double pull', 'aiwprodoubl', 'blocks', false), 'aiwpronook1 aiwprodoubla, aiwpronook1 aiwprodoublb, aiwpronook1 aiwprodoubln',
+  '…with its lines');
+select t.says(t.pulled('double pull', 'aiwprodoubl', 'folders', true), 'aiwproattic aiwprodoubl', '…and, in the same pull, that Attic''s is live');
+select t.says(t.pulled('double pull', 'aiwprodoubl', 'blocks', true), 'aiwproattic aiwprodoubla, aiwproattic aiwprodoublb, aiwproattic aiwprodoubln',
+  '…with its lines');
+select t.says(t.pulled('double pull', 'aiwprodoubl', 'schedules', true), 'aiwproattic aiwprodoubls, aiwproattic aiwprodoublt', '…and its times');
 -- A copy she can't see, or one that's deleted, is no reason to leave anything: all her placements go.
 select t.person(:ed);
 insert into public.spaces (id, name, color, personal) values ('aiwproedown', 'Ed''s own', 't', true);
@@ -2482,7 +2503,7 @@ select t.is((select count(*) from (select txid, deleted_at from public.folders w
   union all select txid, deleted_at from public.blocks where folder_id = 'aiwprosolo1' and space_id = 'aiwunsort01'
   except all select * from aiw_solo) x), 0, '…and a deleted one of hers in no Space is left alone');
 
--- A copy in no Space has no placement to keep it by, so it's sent again with the deletion, whole: Lone is live in Nook,
+-- A copy in no Space is kept the same way, and it has no placement to keep it by: Lone is live in Nook,
 -- and among Olive's ideas in no Space, with a line cl wrote and a check-in there, and a line, a time and a check-in that
 -- are deleted. Ed has one of the same id among his. Some of hers was last written by nobody (a row can be, by an upkeep job), which history would notice.
 select t.person(:ed);
@@ -2518,39 +2539,29 @@ insert into aiw_ids select 'lone time', t.suggest('aiwprolone1',
   '{"kind": "schedule", "schedule_id": "aiwprolone1s", "fields": {"start_minute": 5}}', 'aiwunsort01');
 reset role;
 select t.person(:olive);
--- Every row of a copy, but for its stamp; and its fingerprints.
-create function t.copy(sid text, f text) returns text language sql as $$
-  select string_agg((x.r - array['txid', 'updated_at', 'updated_by'])::text || public.row_print(x.r), ' ' order by x.k) from (
-    select 'f', to_jsonb(r) from public.folders r where r.space_id = sid and r.id = f
-    union all select 'b' || r.id, to_jsonb(r) from public.blocks r where r.space_id = sid and r.folder_id = f
-    union all select 's' || r.id, to_jsonb(r) from public.schedules r where r.space_id = sid and r.folder_id = f
-    union all select 'o' || r.id, to_jsonb(r) from public.occurrences r where r.space_id = sid and r.folder_id = f) x (k, r)
-$$;
 insert into aiw_k select 'lone before', t.copy('aiwunsort01', 'aiwprolone1');
 insert into aiw_k select 'lone history', count(*)::text from public.history where space_id = 'aiwunsort01';
-insert into aiw_k select 'lone gone', txid::text from public.blocks where id = 'aiwprolone1x';
+insert into aiw_k select 'lone gone', (select string_agg(txid::text, ' ') from (select txid from public.blocks where id = 'aiwprolone1x'
+  union all select txid from public.schedules where id = 'aiwprolone1y' union all select txid from public.occurrences where id = 'aiwprolone1z') x);
 insert into aiw_k select 'lone ed', string_agg(txid::text, ' ' order by id) from public.blocks where space_id = 'aiwproeduns';
 insert into aiw_k select 'lone cursor', pg_current_xact_id()::text;
 set role authenticated;
 select t.says(public.approve_proposal((select id from aiw_ids where k = 'lone')), 'approved', 'Olive approves deleting Nook''s Lone');
 insert into aiw_res select 'lone pull', public.pull_whole((select v from aiw_k where k = 'lone cursor'));
 reset role;
-create function t.pulled(what text, alive boolean) returns text language sql as $$
-  select string_agg((x->>'space_id') || ' ' || (x->>'id'), ', ' order by x->>'id') from aiw_res r, jsonb_array_elements(r.r->what) x
-    where r.k = 'lone pull' and coalesce(x->>'folder_id', x->>'id') = 'aiwprolone1' and (x->>'deleted_at' is null) = alive
-$$;
-select t.says(t.pulled('folders', false), 'aiwpronook1 aiwprolone1', 'her phone hears that Nook''s is gone');
-select t.says(t.pulled('blocks', false), 'aiwpronook1 aiwprolone1a, aiwpronook1 aiwprolone1b, aiwpronook1 aiwprolone1n', '…with its lines');
-select t.says(t.pulled('folders', true), 'aiwunsort01 aiwprolone1', '…and, in the same pull, that hers in no Space is live');
+select t.says(t.pulled('lone pull', 'aiwprolone1', 'folders', false), 'aiwpronook1 aiwprolone1', 'her phone hears that Nook''s is gone');
+select t.says(t.pulled('lone pull', 'aiwprolone1', 'blocks', false), 'aiwpronook1 aiwprolone1a, aiwpronook1 aiwprolone1b, aiwpronook1 aiwprolone1n', '…with its lines');
+select t.says(t.pulled('lone pull', 'aiwprolone1', 'folders', true), 'aiwunsort01 aiwprolone1', '…and, in the same pull, that hers in no Space is live');
 select t.is((select count(*) from aiw_res r, jsonb_array_elements(r.r->'blocks') x where r.k = 'lone pull' and x->>'space_id' = 'aiwunsort01'
   and x->>'folder_id' = 'aiwprolone1' and x->>'deleted_at' is null
   and x->>'id' in ('aiwprolone1a', 'aiwprolone1b', 'aiwprolone1n', (select v from aiw_k where k = 'lone line'))), 4, '…with all its live lines, cl''s too');
-select t.says(t.pulled('schedules', true), 'aiwunsort01 aiwprolone1s, aiwunsort01 aiwprolone1t', '…its times');
-select t.says(t.pulled('occurrences', true), 'aiwunsort01 aiwprolone1o', '…and its check-in');
+select t.says(t.pulled('lone pull', 'aiwprolone1', 'schedules', true), 'aiwunsort01 aiwprolone1s, aiwunsort01 aiwprolone1t', '…its times');
+select t.says(t.pulled('lone pull', 'aiwprolone1', 'occurrences', true), 'aiwunsort01 aiwprolone1o', '…and its check-in');
 select t.says(t.copy('aiwunsort01', 'aiwprolone1'), (select v from aiw_k where k = 'lone before'), 'nothing in it changed, nor any fingerprint');
 select t.says((select count(*)::text from public.history where space_id = 'aiwunsort01'), (select v from aiw_k where k = 'lone history'),
   '…no history is kept of it');
-select t.says((select txid::text from public.blocks where id = 'aiwprolone1x'), (select v from aiw_k where k = 'lone gone'),
+select t.says((select string_agg(txid::text, ' ') from (select txid from public.blocks where id = 'aiwprolone1x'
+  union all select txid from public.schedules where id = 'aiwprolone1y' union all select txid from public.occurrences where id = 'aiwprolone1z') x), (select v from aiw_k where k = 'lone gone'),
   '…what''s deleted in it isn''t sent again');
 select t.says((select string_agg(txid::text, ' ' order by id) from public.blocks where space_id = 'aiwproeduns'), (select v from aiw_k where k = 'lone ed'),
   '…and Ed''s own is left alone');
@@ -2566,11 +2577,149 @@ select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.c
 update public.folders set color = 'x' where id = 'aiwprolone2' and space_id = 'aiwunsort01';
 select t.person(:olive);
 select t.says(public.approve_proposal((select id from public.proposals where folder_id = 'aiwprolone2')), 'approved', 'and Lone 2');
-select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
 update public.folders set color = 'y' where id = 'aiwprolone2' and space_id = 'aiwunsort01';
-select t.is((select count(*) from public.history where space_id = 'aiwunsort01' and row_id = 'aiwprolone2' and old->>'updated_by' = :olive), 2,
-  'someone else''s edits before and after it both keep their history');
+select t.is((select count(*) from public.history where space_id = 'aiwunsort01' and row_id = 'aiwprolone2'), 2,
+  'edits before and after it, each of someone else''s, both keep their history');
 rollback;
+
+-- Copies that stay in Spaces of every kind: Both is live in Nook, in Attic (Olive's own), among her ideas in no Space,
+-- and in Yard, where Ed wrote it and shares it with her. Two suggestions wait on Ed's, from his AI. Olive approves
+-- deleting Nook's, and then Attic's too, both in one transaction (so the two that stay are met twice).
+select t.person(:ed);
+select t.idea('aiwproboth1', 'aiwproyard1', 'Both, Ed''s');
+insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status) values
+  ('aiwproyard1', 'aiwproboth1o', 'aiwproboth1', 'aiwproboth1s', '2026-12-25', 540, 30, 'user', 'done');
+select t.person(:olive);
+select t.idea('aiwproboth1', 'aiwpronook1', 'Both');
+select t.idea('aiwproboth1', 'aiwproattic', 'Both, too');
+select t.idea('aiwproboth1', 'aiwunsort01', 'Both, in none');
+delete from public.placements where folder_id = 'aiwproboth1' and space_id = 'aiwunsort01';
+set role authenticated;
+select t.person(:ed);
+select public.connect_ai('ours-test', 'Ours', 'other');
+select t.ai(:ed, 'ours-test');
+insert into aiw_ids select 'both ed ' || (c->>'kind'), (public.ai_propose_edit('aiwproboth1', c, null, 'aiwproyard1')->>'proposal_id')::uuid
+  from (values ('{"kind": "remove"}'::jsonb), ('{"kind": "title", "title": "Both of us"}')) x (c);
+select t.person(:olive);
+insert into aiw_ids select 'both nook', t.suggest('aiwproboth1', '{"kind": "remove"}', 'aiwpronook1');
+insert into aiw_ids select 'both attic', t.suggest('aiwproboth1', '{"kind": "remove"}', 'aiwproattic');
+select t.person(:ed);
+insert into aiw_res select 'both ed before', public.pull_whole('0');
+reset role;
+insert into aiw_k select 'both before', t.copy('aiwproyard1', 'aiwproboth1');
+insert into aiw_k select 'both none before', t.copy('aiwunsort01', 'aiwproboth1');
+insert into aiw_k select 'both history', count(*)::text from public.history where space_id = 'aiwproyard1';
+insert into aiw_k select 'both cursor', pg_current_xact_id()::text;
+set role authenticated;
+select t.person(:olive);
+begin;
+select t.says(public.approve_proposal((select id from aiw_ids where k = 'both nook')), 'approved', 'Olive approves deleting Nook''s Both');
+select t.says(public.approve_proposal((select id from aiw_ids where k = 'both attic')), 'approved', '…and Attic''s');
+commit;
+insert into aiw_res select 'both pull', public.pull_whole((select v from aiw_k where k = 'both cursor'));
+select t.person(:ed);
+insert into aiw_res select 'both ed pull', public.pull_whole((select v from aiw_k where k = 'both cursor'));
+reset role;
+select t.says(t.pulled('both pull', 'aiwproboth1', 'folders', false), 'aiwproattic aiwproboth1, aiwpronook1 aiwproboth1', 'her phone hears that two are gone');
+select t.says(t.pulled('both pull', 'aiwproboth1', 'folders', true), 'aiwproyard1 aiwproboth1, aiwunsort01 aiwproboth1', '…and that the other two are live');
+select t.says(t.pulled('both pull', 'aiwproboth1', 'blocks', true), 'aiwproyard1 aiwproboth1a, aiwproyard1 aiwproboth1b, aiwproyard1 aiwproboth1n, '
+  || 'aiwunsort01 aiwproboth1a, aiwunsort01 aiwproboth1b, aiwunsort01 aiwproboth1n', '…with their lines');
+select t.says(t.pulled('both pull', 'aiwproboth1', 'schedules', true), 'aiwproyard1 aiwproboth1s, aiwproyard1 aiwproboth1t, aiwunsort01 aiwproboth1s, aiwunsort01 aiwproboth1t', '…their times');
+select t.says(t.pulled('both pull', 'aiwproboth1', 'occurrences', true), 'aiwproyard1 aiwproboth1o', '…and its check-in');
+select t.says(t.copy('aiwproyard1', 'aiwproboth1'), (select v from aiw_k where k = 'both before'), 'nothing in Ed''s changed, nor any fingerprint');
+select t.says(t.copy('aiwunsort01', 'aiwproboth1'), (select v from aiw_k where k = 'both none before'), '…nor in hers');
+select t.is((select count(*) from (select updated_by from public.folders where id = 'aiwproboth1' and space_id = 'aiwproyard1'
+  union all select updated_by from public.blocks where folder_id = 'aiwproboth1' and space_id = 'aiwproyard1'
+  union all select updated_by from public.schedules where folder_id = 'aiwproboth1' and space_id = 'aiwproyard1'
+  union all select updated_by from public.occurrences where folder_id = 'aiwproboth1' and space_id = 'aiwproyard1') x where updated_by = :ed), 7, '…it all says Ed, not Olive');
+select t.says((select count(*)::text from public.history where space_id = 'aiwproyard1'), (select v from aiw_k where k = 'both history'), '…no history is kept of it');
+select t.says(p.status || ' ' || public.still_holds(p), 'pending true', 'what waits on it still stands: ' || i.k) from aiw_ids i, public.proposals p
+  where p.id = i.id and i.k in ('both ed remove', 'both ed title');
+-- Ed's phone gets the same rows as it had, and nothing of Olive's other copies.
+select t.is((select count(*) from unnest(array['folders', 'blocks', 'schedules', 'occurrences']) w (t), aiw_res b, aiw_res a
+  where b.k = 'both ed before' and a.k = 'both ed pull'
+    and (select jsonb_agg(x order by x->>'id') from jsonb_array_elements(b.r->w.t) x where coalesce(x->>'folder_id', x->>'id') = 'aiwproboth1')
+      = (select jsonb_agg(x order by x->>'id') from jsonb_array_elements(a.r->w.t) x)), 4, 'Ed''s phone hears the same again, no more');
+
+-- What a phone writes is stamped as ever, whatever it sends: its writer's name, now, and this transaction; and what it
+-- replaces of someone else's is kept in history. Even the row just as it is, and even with only its txid changed, which
+-- is how our own functions send a row again. Stamps is Ed's, in Yard, and each time Olive writes.
+select t.person(:ed);
+select t.idea('aiwprostamp', 'aiwproyard1', 'Stamps');
+insert into public.occurrences (space_id, id, folder_id, schedule_id, date, start_minute, duration_minutes, origin, status) values
+  ('aiwproyard1', 'aiwprostampo', 'aiwprostamp', 'aiwprostamps', '2026-12-25', 540, 30, 'user', 'done');
+create view t.stamps as
+  select 'folders' as tbl, id, updated_by, updated_at, txid, created_by, to_jsonb(r) as r from public.folders r where space_id = 'aiwproyard1' and id = 'aiwprostamp'
+  union all select 'blocks', id, updated_by, updated_at, txid, created_by, to_jsonb(r) from public.blocks r where space_id = 'aiwproyard1' and id = 'aiwprostampa'
+  union all select 'schedules', id, updated_by, updated_at, txid, created_by, to_jsonb(r) from public.schedules r where space_id = 'aiwproyard1' and id = 'aiwprostamps'
+  union all select 'occurrences', id, updated_by, updated_at, txid, created_by, to_jsonb(r) from public.occurrences r where space_id = 'aiwproyard1' and id = 'aiwprostampo';
+create temp table aiw_stamps as select * from t.stamps;
+grant select on aiw_stamps to authenticated;
+-- The rows are Ed's again, and noted.
+create function t.eds() returns void language plpgsql security definer as $$
+begin
+  perform t.person('00000000-0000-0000-0000-0000000000ed');
+  update public.folders set color = color where space_id = 'aiwproyard1' and id = 'aiwprostamp';
+  update public.blocks set checked = checked where space_id = 'aiwproyard1' and id = 'aiwprostampa';
+  update public.schedules set days = days where space_id = 'aiwproyard1' and id = 'aiwprostamps';
+  update public.occurrences set status = status where space_id = 'aiwproyard1' and id = 'aiwprostampo';
+  delete from aiw_stamps;
+  insert into aiw_stamps select * from t.stamps;
+  perform t.person('00000000-0000-0000-0000-0000000000a1');
+end $$;
+-- That Olive has since written `want` of the four rows, each stamped as hers, with Ed's kept in history.
+create function t.stamped(want bigint, what text) returns void language plpgsql security definer as $$
+declare
+  n bigint;
+begin
+  select count(*) into n from t.stamps s join aiw_stamps w using (tbl, id) where s.updated_by = '00000000-0000-0000-0000-0000000000a1'
+    and s.updated_at > w.updated_at and s.txid > w.txid and s.created_by = w.created_by and exists (select 1 from public.history h where h.space_id = 'aiwproyard1'
+      and h.tbl = s.tbl and h.row_id = s.id and h.old = w.r and h.replaced_by = s.updated_by);
+  if n <> want then raise exception 'FAIL: % — % rows stamped, want %', what, n, want; end if;
+end $$;
+grant execute on function t.eds(), t.stamped(bigint, text) to authenticated;
+set role authenticated;
+select t.eds();
+select public.push_batch((select jsonb_agg(jsonb_build_object('op', 'upsert', 'table', tbl, 'rows', jsonb_build_array(r)) order by tbl <> 'folders', tbl <> 'schedules') from aiw_stamps));
+select t.stamped(4, 'each row sent again just as it is, in a batch');
+select t.eds();
+select public.push_batch((select jsonb_agg(jsonb_build_object('op', 'patch', 'table', tbl, 'space_id', 'aiwproyard1', 'id', id, 'fields', '{"txid": "7"}'::jsonb)) from aiw_stamps));
+select t.stamped(4, 'only the txid sent, in a batch');
+select t.eds();
+insert into public.folders select (jsonb_populate_record(null::public.folders, r)).* from aiw_stamps where tbl = 'folders'
+  on conflict (space_id, id) do update set title = excluded.title, updated_by = excluded.updated_by, updated_at = excluded.updated_at, txid = excluded.txid;
+insert into public.blocks select (jsonb_populate_record(null::public.blocks, r)).* from aiw_stamps where tbl = 'blocks'
+  on conflict (space_id, id) do update set body = excluded.body, updated_by = excluded.updated_by, updated_at = excluded.updated_at, txid = excluded.txid;
+select t.stamped(2, 'a row sent again just as it is, through the table API');
+select t.eds();
+update public.folders set txid = '7' where space_id = 'aiwproyard1' and id = 'aiwprostamp';
+update public.blocks set txid = '7' where space_id = 'aiwproyard1' and id = 'aiwprostampa';
+update public.schedules set txid = '7' where space_id = 'aiwproyard1' and id = 'aiwprostamps';
+update public.occurrences set txid = '7' where space_id = 'aiwproyard1' and id = 'aiwprostampo';
+select t.stamped(4, 'only the txid sent, through the table API');
+select t.eds();
+update public.folders set title = 'Stamps, hers' where space_id = 'aiwproyard1' and id = 'aiwprostamp';
+select t.stamped(1, 'an edit');
+select t.eds();
+select public.push_batch('[{"op": "tombstone", "table": "blocks", "space_id": "aiwproyard1", "ids": ["aiwprostampa"]}]');
+select t.stamped(1, 'a deletion');
+-- Her placement, stamped again by her phone.
+insert into public.placements (space_id, folder_id) values ('aiwproyard1', 'aiwprostamp');
+insert into aiw_k select 'stamps placement', txid::text from public.placements where folder_id = 'aiwprostamp' and owner_id = :olive;
+select public.push_batch('[{"op": "restamp", "rows": [{"space_id": "aiwproyard1", "folder_id": "aiwprostamp"}]}]');
+select t.is((select count(*) from public.placements p, aiw_k k where k.k = 'stamps placement' and p.folder_id = 'aiwprostamp' and p.owner_id = :olive
+  and p.txid > k.v::xid8), 1, 'a placement stamped again');
+reset role;
+-- One of our own functions that changes anything besides is an edit like any other; and one that sends a row again can't
+-- choose its txid.
+select t.eds();
+update public.folders set txid = '7', title = 'Stamps, ours' where space_id = 'aiwproyard1' and id = 'aiwprostamp';
+select t.stamped(1, 'a change of our own with a txid of its own');
+select t.eds();
+update public.folders set txid = '7' where space_id = 'aiwproyard1' and id = 'aiwprostamp';
+select t.stamped(0, 'sent again by us');
+select t.is((select count(*) from t.stamps s join aiw_stamps w using (tbl, id) where s.tbl = 'folders' and s.r - 'txid' = w.r - 'txid' and s.txid > w.txid), 1,
+  '…as it was, but for this transaction''s txid');
 select t.person(:olive);
 
 -- What a phone wouldn't keep, or Budge doesn't know, is refused before anything is written. So is a change to what isn't

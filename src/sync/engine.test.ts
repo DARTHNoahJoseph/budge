@@ -3155,3 +3155,135 @@ test('whole: a pull can’t land between an idea’s new home row and its old ho
     everyLiveOnce(srv);
   }
 });
+
+// ── A copy of an idea is deleted by approving an AI's suggestion, and another copy stays ─────────────────────────────
+
+/** One copy of idea X in a Space, as the server keeps it and pull_whole sends it (its shape from a run of supabase/tests). */
+function serverCopy(space_id: string, by: string, words: string, tag: string, deleted_at: string | null = null) {
+  const of = { space_id, created_by: by, updated_by: by, updated_at: '2026-12-21T18:27:56.550557-05:00', deleted_at };
+  const line = { ...of, folder_id: 'x', pinned: 0, checked: 0, edited_at: null, created_at: 1, author_conn: null };
+  return {
+    folders: [{ ...of, id: 'x', kind: null, color: null, title: words, symbol: null, gravity: null, created_at: 1, touched_at: 1, completed_at: null, notes_custom: 0 }],
+    schedules: [{ ...of, id: `${tag}s`, folder_id: 'x', recur: 'weekly', days: '1,5', date: null, start_minute: words.length, duration_minutes: 30, travel_minutes: null, travel_source: null, assigned_to: null, block_id: null }],
+    blocks: [{ ...line, id: `${tag}a`, kind: 'check', body: `${words}: a`, position: 1024 }, { ...line, id: `${tag}b`, kind: 'text', body: `${words}: b`, position: 2048 }],
+    occurrences: [{ ...of, id: `${tag}o`, folder_id: 'x', schedule_id: `${tag}s`, date: '2026-12-25', start_minute: 540, duration_minutes: 30, origin: 'user', status: 'done', completed_at: null, recovery_choice: null, assigned_to: null }],
+  } as Record<string, Row[]>;
+}
+/** Rows written on the server in one transaction (an approval, or whatever put them there). */
+function land(srv: FakeServer, copies: Record<string, Row[]>[], placements: Row[] = []) {
+  const txid = srv.txid++;
+  for (const c of copies) for (const [t, rows] of Object.entries(c)) for (const r of rows) srv.rows[t].set(`${r.space_id}|${r.id}`, { ...r, txid });
+  for (const p of placements) srv.placements.set(`${p.owner_id}|${p.space_id}|${p.folder_id}`, { ...p, txid });
+}
+/** Olive's Nook and Attic, her unsorted, and Yard, shared with Ed. */
+function oliveAndEd(srv: FakeServer) {
+  const add = (id: string, name: string, owner_id: string, personal: boolean, unsorted = false) => {
+    srv.spaces.set(id, { id, name, color: 't', symbol: null, owner_id, personal, unsorted, client_ref: null });
+    srv.members.push({ space_id: id, user_id: owner_id, role: 'owner', display_name: '', joined: srv.txid++ });
+  };
+  add('nook', 'Nook', 'u-olive', true);
+  add('attic', 'Attic', 'u-olive', true);
+  add('none', '', 'u-olive', true, true);
+  add('yard', 'Yard', 'u-olive', false);
+  add('eds', '', 'u-ed', true, true);
+  srv.members.push({ space_id: 'yard', user_id: 'u-ed', role: 'editor', display_name: 'Ed', joined: srv.txid++ });
+}
+/** The server's rows of X in one Space, all but their txid. */
+const rowsIn = (srv: FakeServer, space: string): Row[] =>
+  Object.entries(srv.rows).flatMap(([t, m]) => [...m.values()].filter((r) => r.space_id === space && (r.id === 'x' || r.folder_id === 'x')).map(({ txid: _, ...r }) => ({ t, ...r })));
+/** What a phone shows of X. */
+const shown = (s: Store) => ({
+  title: s.getState().folders.x?.title,
+  spaces: s.getState().folderSpaces.x ?? [],
+  lines: Object.values(s.getState().blocks).filter((b) => b.folderId === 'x').map((b) => b.body).sort(),
+  times: Object.values(s.getState().schedules).map((t) => t.startMinute),
+  checkIns: Object.values(s.getState().occurrences).length,
+});
+
+test('whole: a copy of an idea is deleted by approving a suggestion — the copy that stays is never overwritten, nor copied', async () => {
+  for (const kept of ['attic', 'yard', 'none']) for (const ids of ['same', 'different']) for (const phoneShows of ['the copy that goes', 'the copy that stays', 'nothing yet']) {
+    const why = `kept in ${kept}, ${ids} line ids, the phone shows ${phoneShows}`;
+    const srv = new FakeServer();
+    oliveAndEd(srv);
+    const { r, calls } = recording(srv, 'u-olive');
+    const olive = phone(srv, 'u-olive', r);
+    const syncs = async () => {
+      for (let i = 0; i < 3; i++) assert.equal(await olive.sync.now(), true, why);
+    };
+    const place = (space_id: string, deleted_at: string | null = null) => (space_id === 'none' ? [] : [{ owner_id: 'u-olive', space_id, folder_id: 'x', deleted_at }]);
+    const fresh = phoneShows === 'nothing yet';
+    const stays = serverCopy(kept, kept === 'yard' ? 'u-ed' : 'u-olive', 'Kept', ids === 'same' ? 'l' : 'k');
+    if (!fresh) await olive.sync.enableWhole();
+    // The copy that lands last is the one an up-to-date phone shows.
+    for (const space of phoneShows === 'the copy that goes' ? [kept, 'nook'] : ['nook', kept]) {
+      land(srv, [space === 'nook' ? serverCopy('nook', 'u-olive', 'Deleted one', 'l') : stays], place(space));
+      if (!fresh) await syncs();
+    }
+    if (!fresh) assert.equal(shown(olive.store).title, phoneShows === 'the copy that goes' ? 'Deleted one' : 'Kept', why);
+    const before = rowsIn(srv, kept);
+
+    // The approval, as its pull says it: Nook's copy and placement deleted, and the copy that stays sent again whole.
+    calls.length = 0;
+    land(srv, [serverCopy('nook', 'u-olive', 'Deleted one', 'l', 'now'), stays], place('nook', 'now'));
+    if (fresh) await olive.sync.enableWhole();
+    await syncs();
+
+    assert.deepEqual(rowsIn(srv, kept), before, `${why}: the copy that stays is as it was`);
+    assert.deepEqual(live(srv, 'x'), [kept], `${why}: no other copy is made`);
+    assert.deepEqual(calls.flat().filter((o) => /"x"/.test(JSON.stringify(o))), [], `${why}: nothing is sent`);
+    assert.deepEqual(olive.store.pendingPushes(10), [], why);
+    const link = kept === 'none' ? [] : [Object.values(olive.store.getState().spaces).find((s) => s.name === (kept === 'yard' ? 'Yard' : 'Attic'))!.id];
+    assert.deepEqual(shown(olive.store), { title: 'Kept', spaces: link, lines: ['Kept: a', 'Kept: b'], times: [4], checkIns: 1 }, why);
+
+    // And that's where her next edit goes.
+    olive.store.updateFolder('x', { title: 'Hers' });
+    await syncs();
+    assert.equal(srv.rows.folders.get(`${kept}|x`)!.title, 'Hers', why);
+    assert.deepEqual(live(srv, 'x'), [kept], why);
+  }
+});
+
+test('a copy that stays in a shared Space is sent again — someone else’s phone shows and sends the same as if it weren’t', async () => {
+  for (const whole of [false, true]) for (const again of [false, true]) {
+    const why = `Ed’s whole-Budge sync ${whole ? 'on' : 'off'}, ${again ? 'sent again' : 'as it was'}`;
+    const srv = new FakeServer();
+    oliveAndEd(srv);
+    const { r, calls } = recording(srv, 'u-ed');
+    const ed = phone(srv, 'u-ed', r);
+    if (whole) await ed.sync.enableWhole();
+    const stays = serverCopy('yard', 'u-ed', 'Kept', 'k');
+    land(srv, [stays], [{ owner_id: 'u-ed', space_id: 'yard', folder_id: 'x', deleted_at: null }]);
+    await ed.sync.now();
+    const had = shown(ed.store);
+    const before = rowsIn(srv, 'yard');
+    assert.deepEqual([had.title, had.lines], ['Kept', ['Kept: a', 'Kept: b']], why);
+
+    // With nothing waiting on his phone, nothing changes on it or on the server.
+    calls.length = 0;
+    if (again) land(srv, [stays]);
+    await ed.sync.now();
+    await ed.sync.now();
+    assert.deepEqual(shown(ed.store), had, why);
+    assert.deepEqual(rowsIn(srv, 'yard'), before, why);
+    assert.deepEqual(calls, [], `${why}: nothing is sent`);
+
+    // With a title, a line edited, one deleted and one added still waiting, those all hold, and only those are sent.
+    ed.store.updateFolder('x', { title: 'Ed’s title' });
+    ed.store.updateBlock('ka', { body: 'Ed’s words' });
+    ed.store.deleteBlock('kb');
+    ed.store.updateBlock(ed.store.addBlock('x', 'text')!.id, { body: 'Ed’s line' });
+    const mine = shown(ed.store);
+    if (again) land(srv, [stays]);
+    await ed.sync.now();
+    await ed.sync.now();
+    assert.deepEqual(shown(ed.store), mine, why);
+    assert.deepEqual([mine.title, mine.lines], ['Ed’s title', ['Ed’s line', 'Ed’s words']], why);
+    assert.deepEqual(calls.flat().map(opName).sort(), ['patch blocks', 'patch folders', 'tombstone blocks', 'upsert blocks'], why);
+    const now = rowsIn(srv, 'yard');
+    assert.equal(now.find((x) => x.t === 'folders')!.title, 'Ed’s title', why);
+    assert.deepEqual(now.filter((x) => x.t === 'blocks' && x.deleted_at === null).map((x) => x.body).sort(), ['Ed’s line', 'Ed’s words'], why);
+    assert.deepEqual(now.filter((x) => x.t === 'schedules' || x.t === 'occurrences'), before.filter((x) => x.t === 'schedules' || x.t === 'occurrences'), why);
+    assert.deepEqual(ed.store.pendingPushes(10), [], why);
+    assert.deepEqual(live(srv, 'x'), ['yard'], why);
+  }
+});

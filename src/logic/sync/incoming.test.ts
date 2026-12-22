@@ -493,38 +493,53 @@ test('an idea an AI logged arrives in its Space with its lines', () => {
   assert.equal(r.wholeOff, false);
 });
 
-test('deleting one of two live copies of an idea leaves the other on the phone, with its lines and its link', () => {
+test('deleting one of two live copies of an idea leaves the other on the phone, whole, and nothing left behind', () => {
   // What the server's pull_whole sends after Olive approves an AI's suggestion to delete Double from Nook, while the same
-  // idea is also live in Attic and placed in Yard (copied from a run of supabase/tests, cut to those Spaces): Nook's
-  // rows and her placement there, each deleted, and nothing of the others.
+  // idea, with other words, is also live in Attic, and placed in Yard (copied from a run of supabase/tests, cut to those
+  // Spaces): Nook's rows and her placement there, each deleted, and in the same pull all of Attic's, live. Without
+  // Attic's, the phone would take the idea for one left behind (`departed`), and send what it shows, Nook's words, over
+  // Attic's. The first line and the time have the same ids in both; the second line has another in each.
   const olive = '00000000-0000-0000-0000-0000000000a1';
   const at = '2026-12-21T18:27:56.550557-05:00';
+  const f = 'aiwprodoubl';
   const space = (id: string, name: string, personal: boolean, unsorted = false) => ({ id, name, color: 't', symbol: null, owner_id: olive, personal, unsorted, ai_allowed: !personal, client_ref: null, created_by: olive, updated_at: at, updated_by: olive });
-  const gone = { space_id: 'aiwpronook1', folder_id: 'aiwprodoubl', created_by: olive, deleted_at: at, updated_at: at, updated_by: olive };
-  const fromServer = {
+  const copy = (space_id: string, words: string, second: string, deleted_at: string | null) => {
+    const of = { space_id, created_by: olive, deleted_at, updated_at: at, updated_by: olive };
+    const line = { ...of, folder_id: f, kind: 'check', pinned: 0, checked: 0, edited_at: null, created_at: 1, author_conn: null };
+    return {
+      folder: { ...of, id: f, kind: null, color: null, title: `Double${words}`, symbol: null, gravity: null, created_at: 1, touched_at: 1, completed_at: null, notes_custom: 0 },
+      lines: [{ ...line, id: 'aiwprodoubla', body: `buy washer${words}`, position: 1024 }, { ...line, id: second, body: `call Ed${words}`, position: 2048 }],
+      time: { ...of, id: 'aiwprodoubls', folder_id: f, date: null, days: '1,5', recur: 'weekly', block_id: null, assigned_to: null, start_minute: 540, travel_source: null, travel_minutes: null, duration_minutes: 30 },
+    };
+  };
+  const nook = copy('aiwpronook1', '', 'aiwprodoublb', at);
+  const attic = copy('aiwproattic', ', kept', 'aiwprodoublc', null);
+  const fromServer = (copies: ReturnType<typeof copy>[]) => ({
     cursor: '1721',
     spaces: [space('aiwunsort01', '', true, true), space('aiwpronook1', 'Nook', true), space('aiwproattic', 'Attic', true), space('aiwproyard1', 'Yard', false)],
     members: [],
-    folders: [{ id: 'aiwprodoubl', kind: null, color: null, title: 'Double', symbol: null, gravity: null, space_id: 'aiwpronook1', created_at: 1, created_by: olive, deleted_at: at, touched_at: 1, updated_at: at, updated_by: olive, completed_at: null, notes_custom: 0 }],
-    blocks: [
-      { ...gone, id: 'aiwprodoubla', body: 'buy washer', kind: 'check', pinned: 0, checked: 0, position: 1024, edited_at: null, created_at: 1, author_conn: null },
-      { ...gone, id: 'aiwprodoublb', body: 'call Ed', kind: 'check', pinned: 0, checked: 0, position: 2048, edited_at: null, created_at: 1, author_conn: null },
-    ],
-    schedules: [{ ...gone, id: 'aiwprodoubls', date: null, days: '1,5', recur: 'weekly', block_id: null, assigned_to: null, start_minute: 540, travel_source: null, travel_minutes: null, duration_minutes: 30 }],
-    occurrences: [],
-    placements: [{ owner_id: olive, space_id: 'aiwpronook1', folder_id: 'aiwprodoubl', deleted_at: at, updated_at: at }],
-  } as unknown as Pulled;
+    folders: copies.map((c) => c.folder), blocks: copies.flatMap((c) => c.lines), schedules: copies.map((c) => c.time), occurrences: [],
+    placements: [{ owner_id: olive, space_id: 'aiwpronook1', folder_id: f, deleted_at: at, updated_at: at }],
+  }) as unknown as Pulled;
   const own = (server: string) => ({ server, owner: true, personal: true as const });
   const state: SyncState = { cursor: '5', spaces: { [UNSORTED]: own('aiwunsort01'), nook: own('aiwpronook1'), attic: own('aiwproattic'), yard: { server: 'aiwproyard1', owner: true } } };
-  const f = 'aiwprodoubl';
-  const p = phone(
-    { spaces: [{ id: 'nook' }, { id: 'attic' }, { id: 'yard' }], folders: [{ id: f }], blocks: [{ id: 'aiwprodoubla', folder_id: f }, { id: 'aiwprodoublb', folder_id: f }], schedules: [{ id: 'aiwprodoubls', folder_id: f }] },
-    { [f]: ['nook', 'attic', 'yard'] },
-  );
-  // Whichever of the two copies this phone takes for its home.
-  for (const home of ['aiwpronook1', 'aiwproattic']) {
-    const r = incoming(fromServer, p, state, olive, new Map(), 3, new Set(), true, new Map([[f, home]]));
-    assert.deepEqual(keys(r.changes).filter((k) => !k.includes('spaces:nook') && !/^\+spaces:/.test(k)), [`-folder_spaces:${f}/nook`], home);
+  // Whichever of the two copies this phone takes for its home, and shows; and whichever the server lists first.
+  for (const [home, second] of [['aiwpronook1', 'aiwprodoublb'], ['aiwproattic', 'aiwprodoublc']]) {
+    const p = phone(
+      { spaces: [{ id: 'nook' }, { id: 'attic' }, { id: 'yard' }], folders: [{ id: f }], blocks: [{ id: 'aiwprodoubla', folder_id: f }, { id: second, folder_id: f }], schedules: [{ id: 'aiwprodoubls', folder_id: f }] },
+      { [f]: ['nook', 'attic', 'yard'] },
+    );
+    for (const copies of [[nook, attic], [attic, nook]]) {
+      const r = incoming(fromServer(copies), p, state, olive, new Map(), 3, new Set(), true, new Map([[f, home]]));
+      assert.deepEqual(r.departed, [], `${home}: nothing left behind to send`);
+      assert.deepEqual(keys(r.changes.filter((c) => c.table !== 'spaces')).sort(), [
+        '+blocks:aiwprodoubla', '+blocks:aiwprodoublc', `+folder_spaces:${f}/attic`, `+folders:${f}`, '+schedules:aiwprodoubls',
+        ...(second === 'aiwprodoublb' ? ['-blocks:aiwprodoublb'] : []), `-folder_spaces:${f}/nook`,
+      ], home);
+      const words = (table: string, id: string) => r.changes.find((c) => c.table === table && c.key === id)!.row!;
+      assert.equal(words('folders', f).title, 'Double, kept');
+      assert.equal(words('blocks', 'aiwprodoubla').body, 'buy washer, kept');
+    }
   }
 });
 

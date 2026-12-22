@@ -298,6 +298,34 @@ wait
 r="$(status "$p") $(status "$p2")"
 [ "$r" = "declined pending" ] || fail "again race: '$r', want 'declined pending'"
 echo "ok again race: a suggestion declined as it's made again stays declined"
+# The sweep picks what to free, then may wait for its lock; what it saw is looked at again once it has it.
+# 1) One holds Back, which Cleo marked done. Two's call sweeps, and waits for Back's task. Cleo brings Back back, and only
+#    then is the task free: One still holds it, and nothing is logged.
+idea raceback001
+psql -X -c "$(ai race-one)" -c "select public.ai_claim('raceback001')" >/dev/null
+psql -X -c "$person" -c "update public.folders set completed_at = 5 where id = 'raceback001'" >/dev/null
+psql -X -c "begin; select 1 from public.work where folder_id = 'raceback001' for update; select pg_sleep(2); commit;" >/dev/null &
+sleeping
+psql -X -c "$(ai race-two)" -c "select public.ai_ping('Anyone there?')" >/dev/null &
+locked 1
+psql -X -c "$person" -c "update public.folders set completed_at = null where id = 'raceback001'" >/dev/null
+wait
+r=$(psql -X -At -c "select w.state || ' ' || (w.holder_conn is not distinct from '$one') || ' ' || (select count(*) from public.activity a where a.folder_id = 'raceback001' and a.action = 'dropped') from public.work w where w.folder_id = 'raceback001'")
+[ "$r" = "claimed true 0" ] || fail "back race: the task is '$r', want 'claimed true 0'"
+echo "ok back race: a hold on an idea brought back while the sweep waited stays"
+# 2) The same with a suggestion on a line of Undo, which Cleo deletes, and has back: it still waits, and nobody is told.
+idea raceundo001
+p=$(suggest raceundo001 '{"kind": "block", "block_id": "raceundo001b", "body": "new"}')
+psql -X -c "$person" -c "update public.folders set deleted_at = now() where id = 'raceundo001'" >/dev/null
+psql -X -c "begin; select 1 from public.proposals where id = '$p' for update; select pg_sleep(2); commit;" >/dev/null &
+sleeping
+psql -X -c "$(ai race-two)" -c "select public.ai_ping('Anyone there?')" >/dev/null &
+locked 1
+psql -X -c "$person" -c "update public.folders set deleted_at = null where id = 'raceundo001'" >/dev/null
+wait
+r="$(status "$p") $(psql -X -At -c "select count(*) from public.inbox where proposal_id = '$p' and to_conn is not null")"
+[ "$r" = "pending 0" ] || fail "undo race: the suggestion is '$r', want 'pending 0'"
+echo "ok back race: a suggestion on an idea had back while the sweep waited still waits"
 # An AI fixes the title it just gave a task, while Cleo is changing it herself: the fix waits for hers, sees it isn't its
 # own title any more, and asks.
 f=$(psql -X -At -c "$(ai race-one)" -c "select public.ai_log_task('Tyle', 'spaceclaims')->>'folder_id'" | tail -1)
