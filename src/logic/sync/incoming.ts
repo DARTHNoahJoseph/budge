@@ -93,13 +93,13 @@ export function waitingFrom(queue: readonly { kind: string; table: string; id: s
 }
 
 /** The phone's columns for each synced table (the server adds space_id and who/when; it's dropped here). */
-const PHONE_COLUMNS: Record<Exclude<SyncTable, 'spaces'>, readonly string[]> = {
+export const PHONE_COLUMNS: Record<Exclude<SyncTable, 'spaces'>, readonly string[]> = {
   folders: ['id', 'title', 'color', 'symbol', 'gravity', 'created_at', 'touched_at', 'completed_at', 'kind', 'notes_custom'],
   blocks: ['id', 'folder_id', 'kind', 'body', 'checked', 'position', 'created_at', 'edited_at', 'pinned'],
   schedules: ['id', 'folder_id', 'recur', 'days', 'date', 'start_minute', 'duration_minutes', 'travel_minutes', 'travel_source', 'assigned_to', 'block_id'],
   occurrences: ['id', 'folder_id', 'schedule_id', 'date', 'start_minute', 'duration_minutes', 'origin', 'status', 'completed_at', 'recovery_choice', 'assigned_to'],
 };
-const CHILDREN = ['blocks', 'schedules', 'occurrences'] as const;
+export const CHILDREN = ['blocks', 'schedules', 'occurrences'] as const;
 
 /** Integer columns that are never null here: a row from an older phone, without them, gets 0. */
 const ZERO_DEFAULT: ReadonlySet<string> = new Set(['pinned', 'notes_custom']);
@@ -113,6 +113,9 @@ function oneUrgency(row: Row): Row {
   const g = colorForGravity(n) !== null ? n : gravityForColor(typeof row.color === 'string' ? row.color : null);
   return { ...row, gravity: g, color: colorForGravity(g) };
 }
+/** A server row as the phone keeps it, but for an idea's pin. */
+export const phoneRow = (table: keyof typeof PHONE_COLUMNS, row: Row): Row =>
+  table === 'folders' ? { ...oneUrgency(pick(row, PHONE_COLUMNS.folders)), deleted_at: null } : pick(row, PHONE_COLUMNS[table]);
 const link = (folderId: string, spaceId: string) => `${folderId}\u0000${spaceId}`;
 
 export function incoming(
@@ -283,7 +286,7 @@ export function incoming(
       continue;
     }
     const have = phone.get('folders', id);
-    set('folders', id, keep('folders', id, { ...oneUrgency(pick(r, PHONE_COLUMNS.folders)), deleted_at: null, pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
+    set('folders', id, keep('folders', id, { ...phoneRow('folders', r), pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
     if (space !== UNSORTED) {
       set('folder_spaces', link(id, space), { folder_id: id, space_id: space });
       homes.add(link(id, space));
@@ -371,7 +374,7 @@ export function incoming(
         continue;
       }
       if (removed.has(folder) || (!live.has(folder) && !phone.get('folders', folder))) continue; // its folder is gone
-      set(table, id, keep(table, id, pick(r, PHONE_COLUMNS[table])));
+      set(table, id, keep(table, id, phoneRow(table, r)));
     }
   }
 

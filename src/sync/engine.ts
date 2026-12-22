@@ -200,14 +200,20 @@ export interface Sync {
   invite(spaceId: string): Promise<string>;
   /** Joins with an invite code; returns the phone id of the Space. */
   join(code: string, name: string): Promise<string>;
-  /** Leaves a Space someone else shared (it goes from this phone), or, for the owner, stops sharing it (it stays). */
+  /**
+   * Leaves a Space someone else shared (it goes from this phone), or, for the owner, stops sharing it (it stays, with
+   * its own version of an idea that's also in another shared Space).
+   */
   leave(spaceId: string): Promise<void>;
   /**
    * Whole-Budge sync on: a backup on the phone first, then everything here goes up with the following syncs (it
    * doesn't wait for them to finish). Throws 'not signed in' without an account.
    */
   enableWhole(): Promise<void>;
-  /** Whole-Budge sync off: deletes the server copy (one call; throws if it fails, still on). Nothing here is deleted. */
+  /**
+   * Whole-Budge sync off: deletes the server copy (throws if it fails, still on). Nothing here is deleted, and this
+   * person's own version of an idea that's also in a shared Space is kept too, as an idea of its own.
+   */
   disableWhole(): Promise<void>;
 }
 
@@ -229,7 +235,7 @@ export function createSync(
   const synced = (s: SyncState) => sharedMap(s, on());
   const tell = (s: SyncState) => onShared(synced(s), personalOf(s));
   tell(state());
-  const wholeSync = createWhole({ store, remote, state, on, tell, pull, stopping: () => stopping });
+  const wholeSync = createWhole({ store, remote, state, on, tell, pull, push, stopping: () => stopping });
 
   /**
    * A row as it's sent whole to a Space (phone id). A time or check-in keeps who it's for only if that person is in the
@@ -360,26 +366,29 @@ export function createSync(
     }
   }
 
-  /** `full`: from the very start (everything this person can see), not just what changed since the last pull. */
-  async function pull(full = false): Promise<void> {
+  /**
+   * `full`: from the very start (everything this person can see), not just what changed since the last pull. Resolves
+   * what the server sent, or null if it wasn't applied.
+   */
+  async function pull(full = false): Promise<Pulled | null> {
     const me = remote.me();
-    if (!me) return;
+    if (!me) return null;
     const gen = store.generation();
     const before = state();
     const whole = on();
-    let pulled = await remote.pull(full ? '0' : before.cursor);
+    const sent = await remote.pull(full ? '0' : before.cursor);
     // Turned on or off (or started over) while this was on its way: the next pull is the one that counts.
-    if (on() !== whole || state().cursor !== before.cursor) return;
+    if (on() !== whole || state().cursor !== before.cursor) return null;
     const waiting = waitingFrom(store.pendingPushes(100000));
     const positions = Object.values(store.getState().spaces).map((s) => s.position);
     const view = store.syncView();
     const was = state();
     const homes = readHomes(store.getState().kv);
     // Your own Spaces deleted on this phone whose server copy is still to go: left out of the pull (whole.ts).
-    const going = whole ? wholeSync.going(pulled, was) : [];
+    const going = whole ? wholeSync.going(sent, was) : [];
     // Whether an unsorted Space of yours is on the server (said before anything is left out).
-    const mineUnsorted = pulled.spaces.some((sp) => !!sp.unsorted && sp.owner_id === me);
-    pulled = wholeSync.leaveOut(pulled, going);
+    const mineUnsorted = sent.spaces.some((sp) => !!sp.unsorted && sp.owner_id === me);
+    const pulled = wholeSync.leaveOut(sent, going);
     // Where this phone knows each idea lives on the server (lines are taken only from there).
     const known = new Map<string, string>();
     for (const [f, sp] of homes) if (was.spaces[sp]) known.set(f, was.spaces[sp].server);
@@ -420,11 +429,13 @@ export function createSync(
     // Turned off on another phone of yours: off here too, keeping everything (incoming.ts). If your unsorted Space is
     // gone (not replaced by a new one), sweep once for anything this phone made in a race with that turn-off.
     if (r.wholeOff) Object.assign(kv, { [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]', ...(mineUnsorted ? {} : { [WHOLE_SWEEP_KEY]: '1' }) });
-    if (store.applyRemote(r.changes, kv, gen, pushes)) {
+    const applied = store.applyRemote(r.changes, kv, gen, pushes);
+    if (applied) {
       for (const id of leaving) if (!r.state.spaces[id]) leaving.delete(id);
       tell(r.state);
     }
     await wholeSync.sweep(mineUnsorted);
+    return applied ? sent : null;
   }
 
   async function once(): Promise<boolean> {
@@ -457,6 +468,14 @@ export function createSync(
       }
     }
     return ok;
+  }
+
+  /** Runs with no sync under way, and none beginning until it's over (one asked for meanwhile follows it). */
+  async function alone(work: () => Promise<void>): Promise<void> {
+    while (running) await running.catch(() => false);
+    const done = work();
+    running = done.then(() => true, () => false).finally(() => (running = null));
+    await done;
   }
 
   /** A synced Space becomes personal or stops being: its ideas' homes are worked out again (one write). */
@@ -565,8 +584,12 @@ export function createSync(
         await sync.now();
         return;
       }
-      if (s.owner) await remote.deleteSpace(s.server);
-      else await remote.leave(s.server);
+      if (s.owner) {
+        await alone(async () => {
+          await wholeSync.keepFrom(() => [spaceId]);
+          await remote.deleteSpace(s.server);
+        });
+      } else await remote.leave(s.server);
       leaving.add(spaceId); // your own choice: it goes, even with edits still waiting
       await sync.now();
     },
@@ -585,8 +608,7 @@ export function createSync(
       stopping = true;
       try {
         // Let a sync that's making things on the server finish first, so nothing is made after the delete.
-        while (running) await running.catch(() => false);
-        await wholeSync.turnOff();
+        await alone(wholeSync.turnOff);
       } finally {
         stopping = false;
       }

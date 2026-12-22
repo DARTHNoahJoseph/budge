@@ -4,18 +4,21 @@
  * Space (`UNSORTED`).
  *
  * Turning it on backs the phone up first, then each sync makes on the server whatever's missing (`ensureWhole`) and
- * queues its ideas, and deletes the server copy of a Space deleted here (`deleteGone`). Turning it off is one server
- * call that deletes the server copy; nothing on the phone is deleted, ever. With it off, none of this does anything
- * except turning it on (`turnOn`) and, once it was turned off on another phone of yours, the one sweep this phone still
- * owes the server (`sweep`); `deleteEverything` / `replaceEverything` are then just the store's delete and the replace,
- * with no server call.
+ * queues its ideas, and deletes the server copy of a Space deleted here (`deleteGone`). Turning it off keeps here what
+ * only the server copy says (`keepFrom`), then deletes that copy in one server call; nothing on the phone is deleted,
+ * ever. With it off, none of this does anything except turning it on (`turnOn`), keeping what a Space says before it's
+ * no longer shared (`keepFrom` again) and, once it was turned off on another phone of yours, the one sweep this phone
+ * still owes the server (`sweep`); `deleteEverything` / `replaceEverything` are then just the store's delete and the
+ * replace, with no server call.
  *
  * `createSync` builds these once, with what they read from it (`WholeContext`), and calls through them.
  */
+import { newId } from '../data/ids';
 import type { Row } from '../data/rows';
 import type { Store } from '../data/store';
 import { homeSpace, homesAfter, placementsFor, rehome, serverRow, UNSORTED, type Push, type SharedMap } from '../logic/sync/outgoing';
 import type { incoming, Pulled, SyncState } from '../logic/sync/incoming';
+import { keepOwn } from '../logic/sync/keep';
 import { fitName, homesKv, isPermanent, personalOf, readHomes, sharedMap, SYNC_KEY } from './state';
 import type { Remote, Sync } from './engine';
 
@@ -57,14 +60,16 @@ export interface WholeContext {
   on: () => boolean;
   /** Tells the app which Spaces sync now. */
   tell: (s: SyncState) => void;
-  /** The engine's pull (`full`: from the very start). */
-  pull: (full?: boolean) => Promise<void>;
+  /** The engine's pull (`full`: from the very start): what the server sent, or null if it wasn't applied here. */
+  pull: (full?: boolean) => Promise<Pulled | null>;
+  /** The engine's push: sends what's queued. */
+  push: () => Promise<void>;
   /** Turning off: nothing new is made on the server meanwhile. */
   stopping: () => boolean;
 }
 
 export function createWhole(ctx: WholeContext) {
-  const { store, remote, state, on, tell, pull, stopping } = ctx;
+  const { store, remote, state, on, tell, pull, push, stopping } = ctx;
 
   /**
    * Your own Spaces deleted on this phone whose server copy is still to go (deleteGone): left out of the pull, or it
@@ -274,8 +279,30 @@ export function createWhole(ctx: WholeContext) {
     tell(s);
   }
 
-  /** Deletes the server copy (one call; throws if it fails, still on), then it's off here. */
+  /**
+   * Before Spaces that stay on this phone go from the server: this person's own version of an idea that's also in
+   * another shared Space is kept here, as an idea of its own (keep.ts). Everything is read first, since the phone shows
+   * only one of the two; if that fails it throws, and nothing has changed.
+   */
+  async function keepFrom(going: () => Iterable<string>): Promise<void> {
+    const pulled = await pull(true);
+    const me = remote.me();
+    if (!pulled || !me) throw new Error('Couldn’t read everything first');
+    const kv = store.getState().kv;
+    const now = state();
+    const kept = keepOwn({
+      pulled, queue: store.pendingPushes(100000), view: store.syncView(), state: now, shared: sharedMap(now, on()), personal: personalOf(now),
+      homes: readHomes(kv), going: new Set(going()), me, newId,
+    });
+    if (!kept.changes.length) return;
+    if (!store.applyRemote(kept.changes, homesKv(kept.homes), undefined, kept.pushes)) throw new Error('Couldn’t save');
+    // Sent before the Space goes: left in the queue, its deletes would hide what else changes in those ideas meanwhile.
+    if (kept.pushes.length) await push();
+  }
+
+  /** Keeps what only the server copy says, then deletes it (one call; throws if it fails, still on): it's off here. */
   async function turnOff(): Promise<void> {
+    await keepFrom(() => personalOf(state()));
     await remote.disableWhole();
     // One write: no longer linked, and off. Everything on the phone stays.
     const was = state();
@@ -284,7 +311,7 @@ export function createWhole(ctx: WholeContext) {
     tell(next);
   }
 
-  return { ensureWhole, deleteGone, leftBehind, makeUnsorted, makePersonal, queueMade, link, addTodo, turnOn, turnOff, going, leaveOut, sweep };
+  return { ensureWhole, deleteGone, leftBehind, makeUnsorted, makePersonal, queueMade, link, addTodo, turnOn, turnOff, keepFrom, going, leaveOut, sweep };
 }
 
 /**
