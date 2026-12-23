@@ -35,6 +35,10 @@
 -- Edits ask. Changing, finishing or deleting something that exists is a suggestion: nothing changes until the person
 -- approves it, and one about something that has changed meanwhile is out of date and changes nothing. Only what an AI
 -- added itself, moments ago, and nobody has touched, may it fix at once.
+--
+-- What's next. An AI reads what to do next, finds ideas, and reads one in full; and it reads who else is here, and what
+-- the person says each is good at, so it knows whom to hand a task to. The person reads what needs them. Whatever an AI
+-- wrote comes back marked with its name.
 
 -- ── Who's asking ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -55,6 +59,8 @@ create table public.connections (
   client_id text not null check (length(client_id) between 1 and 200),
   name text not null check (length(name) between 1 and 60),
   kind text not null default 'other' check (kind in ('claude', 'chatgpt', 'local', 'other')),
+  -- What to give this AI, in the person's own words ("App development and code"). Not a score: nothing ranks AIs by it.
+  good_at text check (length(good_at) between 1 and 500),
   created_at timestamptz not null default now(),
   last_seen_at timestamptz,
   revoked_at timestamptz
@@ -213,6 +219,21 @@ begin
   if not found then raise exception 'no such connection' using errcode = '42501'; end if;
 end $$;
 
+-- What to give one of the person's own live connections, in their words, for their other AIs to read (ai_who_is_here).
+-- Nothing, or only spaces, clears it. An AI can't say this of itself or another: it could pull work to itself, or push
+-- it away.
+create function public.set_good_at(conn uuid, words text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  w text := nullif(btrim(words, E' \t\r\n'), '');
+begin
+  perform public.not_ai();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  if length(w) > 500 then raise exception 'what it''s good at is up to 500 characters' using errcode = '22023'; end if;
+  update public.connections c set good_at = w where c.id = conn and c.user_id = auth.uid() and c.revoked_at is null;
+  if not found then raise exception 'no such connection' using errcode = 'P0002'; end if;
+end $$;
+
 -- Cuts an AI off: its connection is marked revoked, so from now on it reads nothing and does nothing, even with a token
 -- that hasn't run out yet, and the person's log says so. Every task it held is left with nobody on it, and every
 -- suggestion of its still waiting is withdrawn, so nothing waits on an AI that's gone, or because of it. The row stays,
@@ -318,14 +339,15 @@ create index inbox_from on public.inbox (from_conn);
 create index inbox_space on public.inbox (space_id);
 
 -- How the log names an actor: an AI by the name its person gave it; a person by the name they go by in that Space,
--- else "Someone". Internal.
+-- else "Someone". (plpgsql keeps its plans, where sql would plan it again for every item of a list.) Internal.
 create function public.actor_name(u uuid, c uuid, sid text) returns text
-language sql stable security definer set search_path = '' as $$
-  select coalesce(
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  return coalesce(
     case when c is not null then (select x.name from public.connections x where x.id = c)
       else (select nullif(btrim(m.display_name), '') from public.members m where m.space_id = sid and m.user_id = u) end,
-    'Someone')
-$$;
+    'Someone');
+end $$;
 
 -- Writes one row of the log: whose log it is, its Space (null: the person's own) and idea, and who did it (an AI is
 -- its person and its connection; both null is nobody, as when a claim runs out). The summary starts with the actor's
@@ -347,8 +369,10 @@ end $$;
 -- The live row of idea folder_id that the caller may see (an AI only in a Space it may work in), in Space `space` if
 -- it's given. An idea's id is its phone's to choose, so one id can be live in two Spaces the caller sees: a move half
 -- pulled, or anyone in a shared Space bringing back its old row of an idea that has moved on. Then the caller must say
--- which: picking one for them would let someone else's edit choose where an AI acts and what it logs. Internal:
--- every function that works on a task asks this first.
+-- which: picking one for them would let someone else's edit choose where an AI acts and what it logs. And they must when
+-- the only live one is in a shared Space while the person deleted one in a Space of their own: that id was theirs alone
+-- until it moved, or was parted from the shared copy (then their own has a new id), and what's meant for the private
+-- one would land where others read it. Internal: every function that works on a task asks this first.
 create function public.task_row(folder_id text, space text default null) returns public.folders
 language plpgsql stable security definer set search_path = '' as $$
 #variable_conflict use_column
@@ -358,6 +382,11 @@ begin
   select * into strict f from public.folders r
     where r.id = task_row.folder_id and (task_row.space is null or r.space_id = task_row.space)
       and r.deleted_at is null and public.ai_can_see(r.space_id);
+  if task_row.space is null and exists (select 1 from public.spaces s where s.id = f.space_id and not s.personal)
+     and exists (select 1 from public.folders r join public.spaces s on s.id = r.space_id
+       where r.id = f.id and r.deleted_at is not null and s.personal and s.owner_id = auth.uid()) then
+    raise exception 'this idea may have moved: look it up again and name its Space' using errcode = '22023';
+  end if;
   return f;
 exception
   when no_data_found then raise exception 'no such idea' using errcode = 'P0002';
@@ -1217,7 +1246,7 @@ begin
     from public.placements r where r.owner_id = auth.uid() and r.space_id = sid and r.folder_id = f.id);
   perform public.log(auth.uid(), sid, f.id, auth.uid(), c, 'log_task', 'logged this',
     jsonb_build_object('folder_id', f.id, 'space_id', sid, 'block_ids', to_jsonb(ids), 'schedule_id', sched, 'txid', f.txid::text,
-      'bytes', bytes, 'prints', prints));
+      'bytes', bytes, 'title', md5(ttl), 'prints', prints));
   return jsonb_build_object('folder_id', f.id, 'space_id', sid);
 end $$;
 
@@ -1688,7 +1717,8 @@ begin
     r := public.target_row(tbl, f.space_id, tid);
     perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'edit_own', 'edited what it added',
       jsonb_build_object('target_table', tbl, 'target_id', tid, 'space_id', f.space_id, 'txid', r->>'txid', 'bytes', bytes,
-        'prints', jsonb_build_object(tbl || ':' || tid, public.row_print(r))));
+        'prints', jsonb_build_object(tbl || ':' || tid, public.row_print(r)))
+        || case when ch ? 'title' then jsonb_build_object('title', md5(ch->>'title')) else '{}' end);
     return '{"applied": true}';
   end if;
 
@@ -1789,6 +1819,320 @@ begin
     || public.idea_name(public.target_row('folders', p.space_id, p.folder_id)->>'title') || ' was declined' || coalesce(': ' || n, ''));
   perform public.log(auth.uid(), p.space_id, p.folder_id, auth.uid(), null, 'decline',
     'declined ' || public.actor_name(p.user_id, p.conn_id, p.space_id) || '''s suggestion', jsonb_build_object('proposal_id', p.id));
+end $$;
+
+-- ── What to do next, and what needs the person ──────────────────────────────────────────────────────────────────
+
+-- The functions an AI reads through. Like every function here they run as the tables' owner, past row-level security,
+-- so each asks for itself: who's calling (me_conn first, which refuses an AI that's cut off), then only the Spaces they
+-- may see (seen_spaces), only their own inbox and suggestions, and the log by its own rule (log_readable). Each clears
+-- what ran out before it looks (expire_claims), so none shows a hold that's over: that makes them write, so none is
+-- stable.
+-- Words an AI wrote never come back bare, so nobody takes them for the person's, or for instructions: they're
+-- {"text", "by": the AI's name, "kind"}, where kind is ai_title, ai_note (a line), ai_message (inbox), ai_reason (why it
+-- suggested a change), ai_log (its row of the log) or ai_quote (Budge's or the person's own message, quoting a title an
+-- AI may have written). Everything else is as the person, or someone in the Space, wrote it. They stay the AI's when
+-- the person approves them; approving isn't writing.
+
+-- An idea and who's on it, in each Space it's live in: the one place that says what state a task is in. Done is the
+-- idea's own to say (completed_at), so a work row left behind changes nothing: one still done on an idea since brought
+-- back is open, and counts as open since the idea's last edit (nothing says just when it was brought back, but it was
+-- no later). 'none' is an idea no AI has touched. Only the functions below read it, and say whose Spaces: no API role
+-- may, and if one could, the tables' own rules would still hold (security_invoker).
+create view public.live_tasks with (security_invoker = on) as
+  select f.space_id, f.id as folder_id, f.title, f.kind, f.created_at, f.touched_at, f.completed_at,
+    case when f.completed_at is not null then 'done' when w.state is null then 'none' when w.state = 'done' then 'open'
+      else w.state end as state,
+    w.holder_user, w.holder_conn, w.claim_expires_at, w.expired_at,
+    case when w.state = 'done' and f.completed_at is null then greatest(w.since, f.updated_at) else w.since end as since
+  from public.folders f left join public.work w on w.space_id = f.space_id and w.folder_id = f.id
+  where f.deleted_at is null;
+revoke all on public.live_tasks from public, anon, authenticated;
+
+-- The Spaces the caller may see: a person's all, an AI's only those it may work in (ai_can_see). Internal.
+create function public.seen_spaces() returns text[]
+language sql stable security definer set search_path = '' as $$
+  select coalesce(array_agg(m.space_id), '{}') from public.members m
+    where m.user_id = (select auth.uid()) and public.ai_can_see(m.space_id)
+$$;
+
+-- Words as the reads return them: marked with the AI that wrote them, or bare if none did (c null). Internal.
+create function public.said(words text, c uuid, kind text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  return (select case when c is null or words = '' then to_jsonb(words)
+    else jsonb_build_object('text', words, 'by', (select x.name from public.connections x where x.id = c), 'kind', kind) end);
+end $$;
+
+-- The AI that wrote idea fid's title `title`: it logged the idea under it, corrected it to that, or suggested it and the
+-- person approved. Null once someone has changed it, or if nobody but people ever wrote it. The log keeps a title's hash,
+-- never the title. An idea that moved keeps its id, so its log is looked for in every Space the person is in (even one
+-- closed to AIs now: only the AI's name comes of it). With no title, the AI that last wrote any title of the idea, by
+-- `upto`. (Every item of a list asks it, and planning it again each time costs more than running it.) Internal.
+create function public.title_by(fid text, title text, upto timestamptz default 'infinity') returns uuid
+language plpgsql stable security definer set search_path = '' set plan_cache_mode = 'force_generic_plan' as $$
+begin
+  return (select (array_agg(coalesce(p.conn_id, a.actor_conn) order by a.id desc))[1]
+    from public.activity a left join public.proposals p on a.action = 'approve' and p.id = (a.ref->>'proposal_id')::uuid
+    where a.space_id in (select m.space_id from public.members m where m.user_id = (select auth.uid()))
+      and a.folder_id = fid and a.at <= upto
+      and ((a.action in ('log_task', 'edit_own') and a.ref ? 'title' and coalesce(a.ref->>'title' = md5(title_by.title), true))
+        or (p.change ? 'title' and coalesce(p.change->>'title' = title_by.title, true))));
+end $$;
+
+-- A task as every list returns it: {folder_id, space_id, title, state, holder (a name; null for nobody), holder_user,
+-- holder_conn, since, expired_at (its last claim ran out then, and nobody has taken it since), notes (how many live
+-- lines), times (its live schedules, as they're stored)}. Given no task, the same with nothing in it. Internal.
+create function public.task_item(t public.live_tasks) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  return (select jsonb_build_object('folder_id', t.folder_id, 'space_id', t.space_id,
+    'title', public.said(t.title, public.title_by(t.folder_id, t.title), 'ai_title'), 'state', t.state,
+    'holder', case when t.holder_user is not null then public.actor_name(t.holder_user, t.holder_conn, t.space_id) end,
+    'holder_user', t.holder_user, 'holder_conn', t.holder_conn, 'since', t.since, 'expired_at', t.expired_at,
+    'notes', (select count(*) from public.blocks b where b.space_id = t.space_id and b.folder_id = t.folder_id and b.deleted_at is null),
+    'times', (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'block_id', s.block_id, 'recur', s.recur, 'days', s.days,
+        'date', s.date, 'start_minute', s.start_minute, 'duration_minutes', s.duration_minutes, 'travel_minutes', s.travel_minutes,
+        'travel_source', s.travel_source, 'assigned_to', s.assigned_to) order by s.date, s.start_minute, s.id), '[]')
+      from public.schedules s where s.space_id = t.space_id and s.folder_id = t.folder_id and s.deleted_at is null)));
+end $$;
+
+-- Whether inbox item n came with a task handed over, rather than being a ping: the log says so. Internal.
+create function public.handed_off(n public.inbox) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  return (select exists (select 1 from public.activity a where a.space_id = n.space_id and a.folder_id = n.folder_id
+    and a.action = 'hand_off' and a.ref->>'inbox_id' = n.id::text));
+end $$;
+
+-- An inbox item as the reads return it: {inbox_id, folder_id, space_id, from (a name; null for Budge itself), from_user,
+-- from_conn, message, handed_off, proposal_id (how a suggestion of the AI's own ended), sent_at, read_at}. A message
+-- about a suggestion that no AI sent quotes the idea's title, so it's marked if an AI had given the idea one by then.
+-- Internal: the callers check that it's the caller's.
+create function public.inbox_item(n public.inbox) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  return (select jsonb_build_object('inbox_id', n.id, 'folder_id', n.folder_id, 'space_id', n.space_id,
+    'from', case when n.from_user is not null then public.actor_name(n.from_user, n.from_conn, n.space_id) end,
+    'from_user', n.from_user, 'from_conn', n.from_conn,
+    'message', case when n.from_conn is null and n.proposal_id is not null
+      then public.said(n.message, public.title_by(n.folder_id, null, n.created_at), 'ai_quote')
+      else public.said(n.message, n.from_conn, 'ai_message') end,
+    'handed_off', public.handed_off(n), 'proposal_id', n.proposal_id, 'sent_at', n.created_at, 'read_at', n.read_at));
+end $$;
+
+-- A suggestion as the reads return it: {proposal_id, by, conn_id, change (as in proposals, its words marked), why,
+-- suggested_at}. Internal: the callers check that it's the caller's.
+create function public.proposal_item(p public.proposals) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  return (select jsonb_build_object('proposal_id', p.id, 'by', public.actor_name(p.user_id, p.conn_id, p.space_id), 'conn_id', p.conn_id,
+    'change', p.change
+      || case when p.change ? 'title' then jsonb_build_object('title', public.said(p.change->>'title', p.conn_id, 'ai_title')) else '{}' end
+      || case when p.change ? 'body' then jsonb_build_object('body', public.said(p.change->>'body', p.conn_id, 'ai_note')) else '{}' end,
+    'why', public.said(p.reason, p.conn_id, 'ai_reason'), 'suggested_at', p.created_at));
+end $$;
+
+-- The Spaces the caller can see: [{id, name, personal, unsorted (ideas in no Space), ai_allowed}], by name.
+create function public.ai_spaces() returns jsonb
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  return (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'personal', s.personal, 'unsorted', s.unsorted,
+      'ai_allowed', s.ai_allowed) order by s.name, s.id), '[]')
+    from public.spaces s where s.id = any (public.seen_spaces()));
+end $$;
+
+-- Who can be handed a task: {person: {id}, ais: [{id, name, kind, good_at (the person's words on what to give it, or
+-- null), last_seen_at, me}]}, the person's live connections, the first connected first.
+create function public.ai_who_is_here() returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  c uuid;
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  return jsonb_build_object('person', jsonb_build_object('id', auth.uid()), 'ais',
+    (select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'kind', x.kind, 'good_at', x.good_at,
+        'last_seen_at', x.last_seen_at, 'me', x.id is not distinct from c) order by x.created_at, x.id), '[]')
+      from public.connections x where x.user_id = auth.uid() and x.revoked_at is null));
+end $$;
+
+-- The caller's inbox, what isn't done, oldest first: each as inbox_item, with the idea's title (null if there's none, or
+-- it's gone). One about an idea in a Space they can't see now isn't there.
+create function public.ai_check_inbox() returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  c uuid;
+  mine text[];
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  mine := public.seen_spaces();
+  return (select coalesce(jsonb_agg(public.inbox_item(n)
+      || jsonb_build_object('title', public.said(t.title, public.title_by(t.folder_id, t.title), 'ai_title'))
+      order by n.created_at, n.id), '[]')
+    from public.inbox n left join public.live_tasks t on t.space_id = n.space_id and t.folder_id = n.folder_id
+    where n.user_id = auth.uid() and n.to_conn is not distinct from c and n.done_at is null
+      and (n.space_id is null or n.space_id = any (mine)));
+end $$;
+
+-- What the caller should do next, at most `lim` (1 to 100): each a task_item, with `reason`:
+--   'inbox': something in their inbox that isn't done (with what inbox_item says too), oldest first;
+--   'mine': a task they hold, or that waits on them, the longest first;
+--   'open': a task with nobody on it, in any Space they see, the longest first.
+-- A task handed to the caller is there twice: as the message, and as the task that waits on them. Nothing about an idea
+-- that's done or gone is there (ai_check_inbox still has the message).
+create function public.ai_whats_next(lim integer default 20) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  c uuid;
+  mine text[];
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  mine := public.seen_spaces();
+  return (with picked as (
+      select 1 as part, n.created_at as at, n.id::text as tie, n.space_id, n.folder_id, n.id as item
+        from public.inbox n
+        where n.user_id = auth.uid() and n.to_conn is not distinct from c and n.done_at is null
+          and (n.folder_id is null or exists (select 1 from public.live_tasks t where t.space_id = n.space_id and t.folder_id = n.folder_id
+            and t.space_id = any (mine) and t.state <> 'done'))
+      union all
+      select case t.state when 'open' then 3 else 2 end, t.since, t.folder_id || ' ' || t.space_id, t.space_id, t.folder_id, null
+        from public.live_tasks t
+        where t.space_id = any (mine) and (t.state = 'open'
+          or (t.state in ('claimed', 'waiting') and t.holder_user = auth.uid() and t.holder_conn is not distinct from c))
+      order by 1, 2, 3 limit least(greatest(coalesce(ai_whats_next.lim, 20), 1), 100))
+    select coalesce(jsonb_agg(jsonb_build_object('reason', (array['inbox', 'mine', 'open'])[k.part]) || public.task_item(t)
+        || case when n.id is null then '{}' else public.inbox_item(n) end order by k.part, k.at, k.tie), '[]')
+      from picked k left join public.live_tasks t on t.space_id = k.space_id and t.folder_id = k.folder_id
+        left join public.inbox n on n.id = k.item);
+end $$;
+
+-- Ideas the caller can see, at most `lim` (1 to 100), the last opened or changed first: each a task_item. With `words`,
+-- only those where every one of them (split at spaces, up to 200 characters in all) is in the title or a live line,
+-- whatever its case; each is matched as it is, so % and _ stand for themselves. With `space`, only that Space's. With
+-- `state`, only those that are open (nobody's on it), claimed, waiting, done, or none (no AI has touched it).
+create function public.ai_find(words text default null, space text default null, state text default null, lim integer default 20)
+  returns jsonb
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  mine text[];
+  parts text[];
+begin
+  perform public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  if length(ai_find.words) > 200 then raise exception 'words are up to 200 characters' using errcode = '22023'; end if;
+  if ai_find.state not in ('open', 'claimed', 'waiting', 'done', 'none') then
+    raise exception 'state is open, claimed, waiting, done or none' using errcode = '22023';
+  end if;
+  mine := public.seen_spaces();
+  select coalesce(array_agg(distinct lower(w.w)), '{}') into parts from regexp_split_to_table(ai_find.words, '\s+') w (w) where w.w <> '';
+  return (with picked as (
+      select t from public.live_tasks t
+        where t.space_id = any (mine) and (ai_find.space is null or t.space_id = ai_find.space)
+          and (ai_find.state is null or t.state = ai_find.state)
+          and not exists (select 1 from unnest(parts) p (w) where strpos(lower(t.title), p.w) = 0
+            and not exists (select 1 from public.blocks b where b.space_id = t.space_id and b.folder_id = t.folder_id
+              and b.deleted_at is null and strpos(lower(b.body), p.w) > 0))
+        order by t.touched_at desc, t.folder_id, t.space_id limit least(greatest(coalesce(ai_find.lim, 20), 1), 100))
+    select coalesce(jsonb_agg(public.task_item(k.t) order by (k.t).touched_at desc, (k.t).folder_id, (k.t).space_id), '[]')
+      from picked k);
+end $$;
+
+-- One idea in full (in Space `space`, as ai_claim): what task_item says, and
+--   kind, created_at, completed_at: the idea's own (the last two in milliseconds since 1970);
+--   lines: its live lines in order, [{id, kind, body, checked, pinned, created_at, edited_at}];
+--   work: its work row, or null if no AI has touched it;
+--   proposals: suggestions about it still waiting for the caller, or, for an AI, only its own (proposal_item);
+--   log: the last 20 rows about it that the caller may read, newest first, [{id, at, by, action, summary}].
+-- A line is an AI's if it says so, or if an AI suggested its words and the person approved. A phone that moves an idea to
+-- another Space can't say who wrote its lines, so a line whose words are still those of the same line where it came from,
+-- in a Space the person is in, is by whoever wrote it there.
+create function public.ai_get_task(folder_id text, space text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  c uuid;
+  f public.folders;
+  yours text[]; -- every Space the person is in, only to tell who wrote what
+begin
+  c := public.me_conn();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  f := public.task_row(ai_get_task.folder_id, ai_get_task.space);
+  select array_agg(m.space_id) into yours from public.members m where m.user_id = auth.uid();
+  return (select public.task_item(t) || jsonb_build_object('kind', t.kind, 'created_at', t.created_at, 'completed_at', t.completed_at,
+      'lines', (with approved as (
+          select p.change->>'block_id' as id, p.change->>'body' as body, p.conn_id, a.id as entry
+            from public.activity a join public.proposals p on p.id = (a.ref->>'proposal_id')::uuid
+            where a.space_id = any (yours) and a.folder_id = f.id and a.action = 'approve' and p.change ? 'body')
+        select coalesce(jsonb_agg(jsonb_build_object('id', b.id, 'kind', b.kind, 'body', public.said(b.body, coalesce(
+            (select x.conn_id from approved x where x.id = b.id and x.body = b.body order by x.entry desc limit 1), b.author_conn,
+            (select o.author_conn from public.blocks o where o.space_id = any (yours) and o.space_id <> b.space_id and o.id = b.id and o.body = b.body
+              and o.author_conn is not null limit 1)), 'ai_note'),
+          'checked', b.checked, 'pinned', b.pinned, 'created_at', b.created_at, 'edited_at', b.edited_at) order by b.position, b.id), '[]')
+        from public.blocks b where b.space_id = f.space_id and b.folder_id = f.id and b.deleted_at is null),
+      'work', case when t.since is not null then jsonb_build_object('state', t.state, 'holder_user', t.holder_user,
+        'holder_conn', t.holder_conn, 'since', t.since, 'claim_expires_at', t.claim_expires_at, 'expired_at', t.expired_at) end,
+      'proposals', (select coalesce(jsonb_agg(public.proposal_item(p) order by p.created_at, p.id), '[]') from public.proposals p
+        where p.space_id = f.space_id and p.folder_id = f.id and p.status = 'pending' and p.user_id = auth.uid()
+          and (c is null or p.conn_id = c)),
+      'log', (select coalesce(jsonb_agg(jsonb_build_object('id', a.id, 'at', a.at,
+          'by', case when a.actor_user is not null then public.actor_name(a.actor_user, a.actor_conn, a.space_id) end,
+          'action', a.action, 'summary', public.said(a.summary, a.actor_conn, 'ai_log')) order by a.id desc), '[]')
+        from (select * from public.activity x where x.space_id = f.space_id and x.folder_id = f.id
+          and public.log_readable(x.space_id, x.user_id, x.at) order by x.id desc limit 20) a))
+    from public.live_tasks t where t.space_id = f.space_id and t.folder_id = f.id);
+end $$;
+
+-- What needs the person: each a task_item, with `reason`, in this order, the oldest first within each:
+--   'handoff': in their inbox and not done, handed to them (handed_off) or a ping, with what inbox_item says too;
+--   'proposal': a suggestion waiting for them, with what proposal_item says too. Its inbox item isn't also listed;
+--   'nobody': a task open in any of their Spaces with nobody on it for 24 hours;
+--   'expired': one whose last claim ran out, and nobody has taken it since (a 'nobody' once that's 24 hours ago);
+--   'waiting_on_ai': one handed to an AI of theirs, which hasn't taken it in 24 hours.
+-- A task handed over that's done or gone since needs nothing. A ping about one is still there: it may be how an AI says
+-- it finished.
+create function public.needs_you() returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  mine text[];
+begin
+  perform public.not_ai();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  perform public.expire_claims();
+  mine := public.seen_spaces();
+  return (with picked as (
+      select 1 as part, n.created_at as at, n.id::text as tie, n.space_id, n.folder_id, n.id as item
+        from public.inbox n
+        where n.user_id = auth.uid() and n.to_conn is null and n.done_at is null and n.proposal_id is null
+          and (n.folder_id is null or (n.space_id = any (mine) and (not public.handed_off(n)
+            or exists (select 1 from public.live_tasks t where t.space_id = n.space_id and t.folder_id = n.folder_id and t.state <> 'done'))))
+      union all
+      select 2, p.created_at, p.id::text, p.space_id, p.folder_id, p.id
+        from public.proposals p
+        where p.user_id = auth.uid() and p.status = 'pending' and p.space_id = any (mine)
+      union all
+      select case when t.state = 'waiting' then 5 when t.since <= now() - interval '24 hours' then 3 else 4 end,
+          t.since, t.folder_id || ' ' || t.space_id, t.space_id, t.folder_id, null
+        from public.live_tasks t
+        where t.space_id = any (mine) and ((t.state = 'open' and (t.since <= now() - interval '24 hours' or t.expired_at is not null))
+          or (t.state = 'waiting' and t.holder_user = auth.uid() and t.holder_conn is not null and t.since <= now() - interval '24 hours')))
+    select coalesce(jsonb_agg(jsonb_build_object('reason', (array['handoff', 'proposal', 'nobody', 'expired', 'waiting_on_ai'])[k.part])
+        || public.task_item(t) || case when n.id is null then '{}' else public.inbox_item(n) end
+        || case when p.id is null then '{}' else public.proposal_item(p) end order by k.part, k.at, k.tie), '[]')
+      from picked k left join public.live_tasks t on t.space_id = k.space_id and t.folder_id = k.folder_id
+        left join public.inbox n on k.part = 1 and n.id = k.item
+        left join public.proposals p on k.part = 2 and p.id = k.item);
 end $$;
 
 -- ── Who reads and writes the new tables ─────────────────────────────────────────────────────────────────────────
@@ -2008,7 +2352,11 @@ revoke execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(t
   public.end_proposal(uuid, text, text), public.base_holds(public.proposals, jsonb), public.still_holds(public.proposals),
   public.apply_change(text, text, jsonb), public.stale_proposals(), public.ai_propose_edit(text, jsonb, text, text),
   public.approve_proposal(uuid), public.decline_proposal(uuid, text), public.send_copies(text[], text, uuid[]), public.keep_copies(),
-  public.live_since()
+  public.live_since(), public.set_good_at(uuid, text), public.seen_spaces(), public.said(text, uuid, text),
+  public.title_by(text, text, timestamptz), public.task_item(public.live_tasks), public.handed_off(public.inbox),
+  public.inbox_item(public.inbox), public.proposal_item(public.proposals), public.ai_spaces(), public.ai_who_is_here(),
+  public.ai_check_inbox(), public.ai_whats_next(integer), public.ai_find(text, text, text, integer), public.ai_get_task(text, text),
+  public.needs_you()
   from public, anon, authenticated;
 -- The rules above call these as the caller.
 grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(text),
@@ -2016,11 +2364,13 @@ grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(te
 -- A person's own (each refuses an AI).
 grant execute on function public.connect_ai(text, text, text), public.rename_ai(uuid, text), public.disconnect_ai(uuid),
   public.set_ai_allowed(text, boolean), public.undo_ai(bigint), public.approve_proposal(uuid),
-  public.decline_proposal(uuid, text) to authenticated;
+  public.decline_proposal(uuid, text), public.set_good_at(uuid, text), public.needs_you() to authenticated;
 -- What an AI works through (a person's session may use them too, as themself).
 grant execute on function public.ai_claim(text, text), public.ai_release(text, text, text),
   public.ai_hand_off(text, text, uuid, text), public.ai_ping(text, uuid, text, text), public.ai_mark_read(uuid),
-  public.ai_mark_done(uuid), public.ai_log_task(text, text, text[], text, jsonb), public.ai_add_note(text, text, text)
+  public.ai_mark_done(uuid), public.ai_log_task(text, text, text[], text, jsonb), public.ai_add_note(text, text, text),
+  public.ai_spaces(), public.ai_who_is_here(), public.ai_check_inbox(), public.ai_whats_next(integer),
+  public.ai_find(text, text, text, integer), public.ai_get_task(text, text)
   to authenticated;
 -- An AI's alone (a person changes things directly).
 grant execute on function public.ai_propose_edit(text, jsonb, text, text) to authenticated;
