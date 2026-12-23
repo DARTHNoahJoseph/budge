@@ -13,6 +13,7 @@ import { URGENCY_FILTERS, readUrgencyFilter } from '../../src/logic/folder/urgen
 import { completedFolders, homeSections, parseHomeView, tuckedFolders, type HomeView } from '../../src/logic/board/order';
 import { TUCKED_KEY, parseTucked } from '../../src/logic/board/tucked';
 import { describeSchedules } from '../../src/logic/board/describe';
+import type { Follow } from '../../src/logic/sync/follow';
 import { localDateKey } from '../../src/logic/services/time';
 import { FolderCard, type CardDrag, type DragAt } from '../../src/board/FolderCard';
 import { sweep } from '../../src/logic/board/sweep';
@@ -43,6 +44,9 @@ import { S } from '../../src/strings';
 /** How cards make room as others come and go: the snappy spring (never overshoots). */
 const FLY = LinearTransition.springify().damping(SPRINGS.snappy.damping).stiffness(SPRINGS.snappy.stiffness);
 
+/** An idea, and from when. */
+type Held = { id: string; at: Follow };
+
 export default function Home() {
   const store = useStore();
   const router = useRouter();
@@ -58,10 +62,14 @@ export default function Home() {
   const [showTucked, setShowTucked] = useState(false);
   /** Tuck mode: Select, entered from an idea's fan (Tuck away) with that idea marked; the bar only tucks away. */
   const [tuckMode, setTuckMode] = useState(false);
-  const [picked, setPicked] = useState<string[]>([]);
+  // Ideas held for a while (marked, fanned out, dragged): each is the version it was then, whatever ids a pull gives it.
+  const hold = (id: string): Held => ({ id, at: store.follow() });
+  const [marked, setMarked] = useState<Held[]>([]);
+  const pickedNow = () => marked.flatMap(({ id, at }) => at.now(id) ?? []);
+  const picked = pickedNow();
   const armed = useRef(false);
   /** The idea whose options are fanned out (hold an idea), and where; one at a time. */
-  const [fan, setFan] = useState<{ id: string; seq: number; options: IdeaFanOption[]; origin: { x: number; y: number }; spots: { x: number; y: number }[]; area: { x: number; y: number; width: number; height: number } } | null>(null);
+  const [fan, setFan] = useState<{ held: Held; seq: number; options: IdeaFanOption[]; origin: { x: number; y: number }; spots: { x: number; y: number }[]; area: { x: number; y: number; width: number; height: number } } | null>(null);
   const fanSeq = useRef(0);
   /** The finger that held the idea, while it's still down (Home's coordinates), and a bump when it lets go. */
   const [fanFinger, setFanFinger] = useState<{ x: number; y: number } | null>(null);
@@ -136,11 +144,11 @@ export default function Home() {
   }, [schedules, today]);
   const scope = sections.spaceId ? spaces[sections.spaceId] : null;
 
-  const toggle = (id: string) => setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const toggle = (id: string) => setMarked((cur) => (cur.some((x) => x.at.now(x.id) === id) ? cur.filter((x) => x.at.now(x.id) !== id) : [...cur, hold(id)]));
   const endSelect = () => {
     setSelecting(false);
     setTuckMode(false);
-    setPicked([]);
+    setMarked([]);
   };
   const tuckPicked = () => {
     if (store.setTucked(picked, true)) {
@@ -233,9 +241,11 @@ export default function Home() {
     const me = restNow.current.find((r) => r.id === id);
     return me ? restNow.current.filter((r) => r.gravity === me.gravity).map((r) => r.id) : [];
   };
+  const dragging = useRef<Held | null>(null);
   const dragOf = (id: string): CardDrag => ({
     start: () => {
       haptic('light');
+      dragging.current = hold(id);
       geo.current = null;
       lastHit.current = '';
       measuring.current = measureAll().catch(() => {});
@@ -258,6 +268,8 @@ export default function Home() {
       await measuring.current;
       const pinsR = await measure(pinsBox.current);
       if (geo.current && pinsR) geo.current.pinsTop = pinsR.y;
+      const id = dragging.current && dragging.current.at.now(dragging.current.id);
+      if (!id) return;
       const hit = hitAt(id, at);
       const s = store.getState();
       if (hit.kind === 'space') {
@@ -309,7 +321,7 @@ export default function Home() {
     else delete cardViews.current[id];
   };
   const sweepRows = useRef<{ id: string; y: number; h: number }[]>([]);
-  const sweepFrom = useRef<{ y: number; picked: string[] } | null>(null);
+  const sweepFrom = useRef<{ y: number; picked: string[]; at: Follow } | null>(null);
   const lastSwept = useRef('');
   const sweepGesture = Gesture.Pan()
     .enabled(selecting)
@@ -318,7 +330,8 @@ export default function Home() {
     .onStart(async (e) => {
       // Nothing is selected from the last sweep's positions while this one measures.
       sweepRows.current = [];
-      sweepFrom.current = { y: e.absoluteY, picked };
+      const from = { y: e.absoluteY, picked, at: store.follow() };
+      sweepFrom.current = from;
       lastSwept.current = '';
       const ids = Object.keys(cardViews.current);
       const rects = await Promise.all(ids.map((id) => measure(cardViews.current[id])));
@@ -326,7 +339,7 @@ export default function Home() {
       haptic('light');
       const next = sweep(sweepRows.current, picked, e.absoluteY, e.absoluteY);
       lastSwept.current = next.join(',');
-      setPicked(next);
+      setMarked(next.map((id) => ({ id, at: from.at })));
     })
     .onUpdate((e) => {
       const from = sweepFrom.current;
@@ -336,7 +349,7 @@ export default function Home() {
       if (k !== lastSwept.current) {
         lastSwept.current = k;
         haptic('select');
-        setPicked(next);
+        setMarked(next.map((id) => ({ id, at: from.at })));
       }
     })
     .onEnd(() => {
@@ -399,6 +412,7 @@ export default function Home() {
     const f = store.getState().folders[id];
     const rootView = root.current;
     if (!f || selecting || !rootView) return;
+    const held = hold(id);
     // Numbered now, not when measured, so an older fan tucking in meanwhile can't clear this one's guard.
     const seq = ++fanSeq.current;
     fanUp.current = true;
@@ -411,17 +425,17 @@ export default function Home() {
       const area = { x: 0, y: safeTop, width: w, height: Math.max(0, h - safeTop - 110) };
       const { origin, spots } = noteFanSpots({ x: x - rx, y: y - ry }, area, options.length);
       haptic('light');
-      setFan({ id, seq, options, origin, spots, area });
+      setFan({ held, seq, options, origin, spots, area });
     });
   };
-  const runFan = (id: string, key: string) => {
-    const f = store.getState().folders[id];
-    if (!f) return;
+  const runFan = (held: Held, key: string) => {
+    const id = held.at.now(held.id);
+    if (!id || !store.getState().folders[id]) return;
     switch (key) {
       case 'tuck':
         // Tuck mode: this idea is marked; tap others to mark them too, then Tuck away in the bar.
         haptic('light');
-        setPicked([id]);
+        setMarked([held]);
         setTuckMode(true);
         setSelecting(true);
         AccessibilityInfo.announceForAccessibility(S.ideaFan.tuckModeHint);
@@ -701,7 +715,7 @@ export default function Home() {
               disabled={!picked.length}
               onPress={() =>
                 chooseSpace((sid) => {
-                  if (store.addToSpace(picked, sid)) {
+                  if (store.addToSpace(pickedNow(), sid)) {
                     haptic('success');
                     undoToast(store, S.addedTo(spaces[sid]?.name ?? ''));
                   }
@@ -749,10 +763,10 @@ export default function Home() {
           place={(n) => noteFanSpots(fan.origin, fan.area, n).spots}
           ringFor={(k) =>
             k === 'urgency'
-              ? { options: urgencyFanOptions(store.getState().folders[fan.id]?.gravity ?? null), announce: S.ideaFan.urgencyOptions }
+              ? { options: urgencyFanOptions(store.getState().folders[fan.held.at.now(fan.held.id) ?? '']?.gravity ?? null), announce: S.ideaFan.urgencyOptions }
               : null
           }
-          onChoose={(k) => runFan(fan.id, k)}
+          onChoose={(k) => runFan(fan.held, k)}
           onClose={() => {
             // Only the newest fan clears the guard (a fan tucking in as another opens keeps it up).
             if (fanSeq.current === fan.seq) fanUp.current = false;

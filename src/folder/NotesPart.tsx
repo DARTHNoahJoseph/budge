@@ -15,7 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, InputAccessoryView, Keyboard, TextInput, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
-import { useStore, useStoreState } from '../data/StoreProvider';
+import { useFollow, useStore, useStoreState } from '../data/StoreProvider';
 import { shallowEqual } from '../data/memo';
 import { noteFanSpots, noteMeta, notesView } from '../logic/folder/notesView';
 import { dropTarget, stepTarget } from '../logic/folder/reorder';
@@ -66,6 +66,8 @@ function fanOptions(b: Block, scheduled: boolean): FanOption[] {
 
 export function NotesPart({ folderId }: { folderId: string }) {
   const store = useStore();
+  // Ids kept past a render are read through this: a pull can give the version that's open here new ones.
+  const at = useFollow();
   const { p } = useTheme();
   const body = useTextStyle('body');
   const { showLayer, layerFrame, scrollPageTo } = useCard();
@@ -105,12 +107,13 @@ export function NotesPart({ folderId }: { folderId: string }) {
    */
   const add = (how: 'tap' | 'away') => {
     const now = Date.now();
-    const t = noteToAdd(store.getState().drafts[draftKey] ?? '', lastAdded.current, now);
+    const f = at.now(folderId);
+    const t = f && noteToAdd(store.getState().drafts[`note:${f}`] ?? '', lastAdded.current, now);
     if (!t) return;
-    const b = store.addNote(folderId, t, { subtask: subtaskRef.current });
+    const b = store.addNote(f, t, { subtask: subtaskRef.current });
     if (!b) return;
     lastAdded.current = { text: t, at: now };
-    store.clearDraft(draftKey);
+    store.clearDraft(`note:${f}`);
     haptic('light');
     if (how === 'away') undoToast(store, S.card.note.added);
     setFresh(b.id);
@@ -137,9 +140,11 @@ export function NotesPart({ folderId }: { folderId: string }) {
     setFan({ id: b.id, seq: ++seq.current, options, origin, spots });
   };
 
-  const run = (id: string, key: string) => {
-    const b = store.getState().blocks[id];
-    if (!b) return;
+  /** The state for one note, put away if it's this one's. */
+  const away = (id: string) => (was: string | null) => (was !== null && at.now(was) === id ? null : was);
+  const run = (held: string, key: string) => {
+    const id = at.now(held);
+    if (!id || !store.getState().blocks[id]) return;
     switch (key) {
       case 'pin':
       case 'unpin':
@@ -148,7 +153,7 @@ export function NotesPart({ folderId }: { folderId: string }) {
       case 'subtask':
       case 'note':
         store.setNoteKind(id, key === 'subtask' ? 'check' : 'text');
-        if (key === 'note') setScheduling((was) => (was === id ? null : was));
+        if (key === 'note') setScheduling(away(id));
         break;
       case 'schedule':
         setEditing(null);
@@ -159,8 +164,8 @@ export function NotesPart({ folderId }: { folderId: string }) {
         setEditing(id);
         break;
       case 'delete':
-        setEditing((was) => (was === id ? null : was));
-        setScheduling((was) => (was === id ? null : was));
+        setEditing(away(id));
+        setScheduling(away(id));
         if (store.deleteBlock(id)) undoToast(store, S.card.note.deleted);
         break;
     }
@@ -190,8 +195,8 @@ export function NotesPart({ folderId }: { folderId: string }) {
   const drop = (id: string, dy: number): boolean => {
     const from = pinnedIds.indexOf(id);
     if (from < 0) return false;
-    const tops = pinnedIds.map((x) => layouts.current.get(x)?.y ?? 0);
-    const heights = pinnedIds.map((x) => layouts.current.get(x)?.h ?? 0);
+    const tops = pinnedIds.map((x) => layouts.current.get(at.was(x))?.y ?? 0);
+    const heights = pinnedIds.map((x) => layouts.current.get(at.was(x))?.h ?? 0);
     const { index, before } = dropTarget(pinnedIds, tops, heights, from, dy);
     if (index === from) return false;
     return store.moveNote(id, before);
@@ -206,15 +211,16 @@ export function NotesPart({ folderId }: { folderId: string }) {
 
   const note = (b: Block, pinned: boolean) => {
     const i = pinned ? pinnedIds.indexOf(b.id) : -1;
+    const is = (held: string | null) => held !== null && at.now(held) === b.id;
     return (
       <NoteRow
-        key={b.id}
+        key={at.was(b.id)}
         block={b}
         meta={noteMeta(b)}
         scheduled={b.kind === 'check' ? (times[b.id] ?? null) : null}
-        editing={editing === b.id}
-        scheduling={scheduling === b.id}
-        fresh={fresh === b.id}
+        editing={is(editing)}
+        scheduling={is(scheduling)}
+        fresh={is(fresh)}
         draggable={pinned}
         canUp={i > 0}
         canDown={pinned && i < pinnedIds.length - 1}
@@ -226,14 +232,15 @@ export function NotesPart({ folderId }: { folderId: string }) {
         onEdit={(text) => {
           // Typing coalesces into one Undo; an emptied note keeps its last words.
           const t = text.trim();
-          if (t && t !== b.body) store.updateBlock(b.id, { body: t });
+          const id = at.now(b.id);
+          if (t && id && t !== b.body) store.updateBlock(id, { body: t });
         }}
-        onEditEnd={() => setEditing((was) => (was === b.id ? null : was))}
+        onEditEnd={() => setEditing(away(b.id))}
         onDrop={(dy) => drop(b.id, dy)}
         onStep={(dir) => step(b.id, dir)}
-        onLayout={pinned ? (y, h) => layouts.current.set(b.id, { y, h }) : () => {}}
+        onLayout={pinned ? (y, h) => layouts.current.set(at.was(b.id), { y, h }) : () => {}}
         onSchedule={(when) => store.setNoteSchedule(b.id, when)}
-        onScheduleEnd={() => setScheduling((was) => (was === b.id ? null : was))}
+        onScheduleEnd={() => setScheduling(away(b.id))}
       />
     );
   };

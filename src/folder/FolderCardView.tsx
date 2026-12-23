@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useIsPreview, useRouter } from 'expo-router';
-import { useStore, useStoreState } from '../data/StoreProvider';
+import { useFollow, useFollowed, useStore, useStoreState } from '../data/StoreProvider';
 import { shallowEqual } from '../data/memo';
 import { isBlankFolder } from '../logic/folder/blocksInput';
 import { overviewValues } from '../logic/folder/overview';
@@ -43,8 +43,17 @@ import { Chip } from '../ui';
 /** What a fresh idea arrived with (its Space, its time): not counted as something added. */
 export type Presets = { spaceIds: string[]; scheduleIds: string[] };
 
-export function FolderCardView({ id, fresh = null }: { id: string; fresh?: Presets | null }) {
+type Props = { id: string; fresh?: Presets | null };
+
+/** (It stays on the version it was opened on, whatever ids a pull gives that.) */
+export function FolderCardView({ id: opened, ...rest }: Props) {
+  const { id, key } = useFollowed(opened);
+  return <OpenCard key={key} id={id} {...rest} />;
+}
+
+function OpenCard({ id, fresh = null }: Props) {
   const store = useStore();
+  const at = useFollow();
   const router = useRouter();
   const preview = useIsPreview();
   const { p } = useTheme();
@@ -81,7 +90,8 @@ export function FolderCardView({ id, fresh = null }: { id: string; fresh?: Prese
     return () => {
       store.setKv('folder.open', '');
       const s = store.getState();
-      const f = s.folders[id];
+      // (Not one that's another copy now, or has another id: that's still open.)
+      const f = at.now(id) === id ? s.folders[id] : undefined;
       if (f) {
         const bl = Object.values(s.blocks).filter((b) => b.folderId === id);
         // A fresh idea's Space and time came with it: only what was added since counts.
@@ -94,11 +104,12 @@ export function FolderCardView({ id, fresh = null }: { id: string; fresh?: Prese
       const said = toastOnLeave.current;
       if (said) setTimeout(() => undoToast(store, said), 0);
     };
-  }, [id, store, preview]);
+  }, [id, store, preview, at]);
 
   const onClosed = () => {
-    if (leaving.current === 'delete' && store.deleteFolder(id)) toastOnLeave.current = S.deletedFolder;
-    if (leaving.current === 'done' && store.setDone(id, true)) {
+    const f = at.now(id);
+    if (f && leaving.current === 'delete' && store.deleteFolder(f)) toastOnLeave.current = S.deletedFolder;
+    if (f && leaving.current === 'done' && store.setDone(f, true)) {
       haptic('success');
       orbDone.emit();
       toastOnLeave.current = S.markedDone;
@@ -145,7 +156,10 @@ export function FolderCardView({ id, fresh = null }: { id: string; fresh?: Prese
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: SPACE.m, paddingTop: 10, paddingBottom: SPACE.m, paddingLeft: 18, paddingRight: SPACE.l }}>
       <TextInput
         value={folder.title}
-        onChangeText={(t) => store.updateFolder(id, { title: t })}
+        onChangeText={(t) => {
+          const f = at.now(id);
+          if (f) store.updateFolder(f, { title: t });
+        }}
         placeholder={fresh ? S.capturePlaceholder : S.untitled}
         onEndEditing={fresh ? understand : undefined}
         placeholderTextColor={p.inkFaint}

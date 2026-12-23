@@ -10,7 +10,8 @@
  * other was there all along, and nothing this phone has may ever go into it. It moved if:
  * - the new copy went live (`live_since`) in the very write that deleted the old one (`deleted_at`), or a chain of such
  *   moves leads to it;
- * - or it went live after that in a Space of this person's own: they kept it there;
+ * - or it went live after that in a Space of this person's own: they kept it there (unless it's another copy that was
+ *   there all along, and moved to it);
  * - or the old one went with a Space of their own, and it's live in another of their own.
  * Anything else, or anything the server can't say, isn't a move.
  *
@@ -67,8 +68,10 @@ export function copies(input: {
     else if (home === undefined) shown.set(f, { at: at(live[0]), how: 'same' });
     else {
       const end = was && moves(was, rows);
-      // (Both times come from one answer of the server's, written alike, so they compare as they are.)
-      const kept = was ? mine.find((r) => typeof r.live_since === 'string' && r.live_since >= String(was.deleted_at)) : wasOwn(home) ? mine[0] : undefined;
+      // Those that were there before the old one went (or don't say since when), wherever they've moved to since. (Both
+      // times come from one answer of the server's, written alike, so they compare as they are.)
+      const others = was ? rows.filter((r) => r !== was && String(r.live_since ?? '') <= String(was.deleted_at)).map((r) => moves(r, rows)) : [];
+      const kept = was ? mine.find((r) => !others.includes(r)) : wasOwn(home) ? mine[0] : undefined;
       const to = end && !dead(end) ? end : kept;
       shown.set(f, to ? { at: at(to), how: 'moved' } : { at: at(live[0]), how: 'other', last: end ? [at(end)] : [home, ...rows.filter((r) => dead(r) && own(r)).map(at)] });
     }
@@ -79,7 +82,7 @@ export function copies(input: {
 }
 
 /** The last copy that moves lead to from `was`, which is deleted: each went live in the write that deleted the one before. */
-function moves(was: Row, rows: readonly Row[]): Row {
+export function moves(was: Row, rows: readonly Row[]): Row {
   const been = new Set([was]);
   for (let r = was; ; been.add(r)) {
     const next = dead(r) && rows.find((x) => !been.has(x) && x.live_since === r.deleted_at);

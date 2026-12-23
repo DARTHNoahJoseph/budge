@@ -1,13 +1,13 @@
 /** A folder's Spaces, from its menu on Home: tap to file it in or out. */
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useStore, useStoreState } from '../../src/data/StoreProvider';
+import { useFollowed, useStore, useStoreState } from '../../src/data/StoreProvider';
 import { Chip, Sheet, Text } from '../../src/ui';
 import { SPACE } from '../../src/design/space';
 import { S } from '../../src/strings';
 
 export default function FolderSpaces() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id } = useFollowed(useLocalSearchParams<{ id: string }>().id);
   const store = useStore();
   const router = useRouter();
   const folder = useStoreState((s) => s.folders[id]);

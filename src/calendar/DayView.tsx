@@ -12,6 +12,8 @@ import { haptic } from '../design/haptics';
 import { RADIUS, SPACE } from '../design/space';
 import { Pressable, Text, useTheme } from '../ui';
 import type { CalBlock } from './data';
+import { useStore } from '../data/StoreProvider';
+import type { Follow } from '../logic/sync/follow';
 import { S } from '../strings';
 
 const GUTTER = 52;
@@ -24,6 +26,7 @@ export function DayView({
   onOpen: (folderId: string) => void; /** Absent on days already past: nothing new starts there. */ onCreate?: (start: number, end: number) => void;
   /** Drag a point's bottom edge to change how long it is (its own schedule). */ onResize?: (folderId: string, minutes: number, scheduleId?: string) => void;
 }) {
+  const store = useStore();
   const { p } = useTheme();
   const range = dayRange(blocks);
   const laid = layoutDay(blocks, range);
@@ -35,6 +38,8 @@ export function DayView({
   const lastRef = useRef(0);
   const [resizing, setResizing] = useState<{ id: string; minutes: number } | null>(null);
   const lastLen = useRef(0);
+  // Whose edge is held: that version of the idea, whatever ids a pull gives it meanwhile.
+  const holding = useRef<Follow | null>(null);
 
   const create = Gesture.Pan()
     .enabled(!!onCreate)
@@ -95,6 +100,7 @@ export function DayView({
               .runOnJS(true)
               .onStart(() => {
                 lastLen.current = b.endMinute - b.startMinute;
+                holding.current = store.follow();
                 haptic('light');
               })
               .onUpdate((e) => {
@@ -107,7 +113,8 @@ export function DayView({
               })
               .onEnd((_e, ok) => {
                 setResizing(null);
-                if (ok && lastLen.current !== b.endMinute - b.startMinute) onResize?.(b.folderId, lastLen.current, b.scheduleId);
+                const [f, time] = [b.folderId, b.scheduleId].map((id) => id && holding.current?.now(id));
+                if (ok && f && (time || !b.scheduleId) && lastLen.current !== b.endMinute - b.startMinute) onResize?.(f, lastLen.current, time || undefined);
               });
             return (
               <Pressable

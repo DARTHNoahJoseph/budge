@@ -297,9 +297,10 @@ export function incoming(
       continue;
     }
     // Another copy: the idea is in that Space too, but its words aren't these. (One of your own beside a shared one is
-    // about to be an idea of its own, and isn't shown where others are.)
-    if (r.space_id !== now!.at && synced.get(now!.at) && !synced.get(String(r.space_id))) continue;
-    if (r.space_id === now!.at && !isWaiting('folders', id)) {
+    // about to be an idea of its own, and isn't shown where others are. None is chosen (`now`) in a Space that has just
+    // stopped syncing here, theirs alone on another phone and sync off on this one: its last news is taken.)
+    if (now && r.space_id !== now.at && synced.get(now.at) && !synced.get(String(r.space_id))) continue;
+    if ((!now || r.space_id === now.at) && !isWaiting('folders', id)) {
       set('folders', id, keep('folders', id, { ...phoneRow('folders', r), pinned: have?.pinned ?? 0, pin_order: have?.pin_order ?? null }));
     }
     if (space !== UNSORTED) {
@@ -370,6 +371,8 @@ export function incoming(
   // in the new home in this same pull (moved along with it).
   // Nor one from another Space than this phone has it in, if where it is now isn't in this pull, or was before that; nor
   // any, of an idea taken out of every Space that syncs here ('' in `shown`): it's only on this phone.
+  // (A copy that doesn't say since when it's been live is from before the server did: it was there before. Only of two
+  // that are both this person's own can lines of the other be here, so there they go.)
   const cameAlong = new Set<string>();
   for (const table of CHILDREN) {
     for (const r of pull[table]) if (!dead(r) && liveAt.get(String(r.folder_id)) === String(r.space_id)) cameAlong.add(`${table}\u0001${r.id}`);
@@ -386,7 +389,8 @@ export function incoming(
       const folder = String(r.folder_id);
       const at = liveAt.get(folder) ?? knownHomes.get(folder);
       const from = since.get(folder);
-      const after = (knownHomes.get(folder) ?? r.space_id) !== r.space_id && (from === undefined || (from !== '' && from < String(r.deleted_at)));
+      const lived = knownHomes.get(folder) ?? String(r.space_id);
+      const after = lived !== r.space_id && (from === undefined || (from < String(r.deleted_at) && !(from === '' && synced.get(lived) && synced.get(String(r.space_id)))));
       const followed = dead(r) && !!liveAt.get(folder) && leavesFrom.has(`${folder}\u0001${r.space_id}`) && !cameAlong.has(`${table}\u0001${id}`) && !after;
       if (at !== undefined && at !== String(r.space_id) && !followed) continue;
       if (dead(r) && !followed && leavesFrom.has(`${folder}\u0001${r.space_id}`)) continue;

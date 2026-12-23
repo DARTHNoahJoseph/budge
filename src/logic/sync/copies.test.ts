@@ -61,6 +61,10 @@ test('…and one that was there all along isn’t, nor one no one can tell of', 
   }
   // A Space of their own is another matter if it went there later: they kept it.
   assert.deepEqual(look('yard', [gone('yard', 't2'), live('mine', 't3')]), { at: 'mine', how: 'moved', twice: false });
+  // …but not the copy that was somewhere else all along, and was put there: that isn't his, wherever it is now.
+  assert.equal(look('mine', [gone('mine', 't2'), gone('yard', 't4', 't1'), live('attic', 't4')]).how, 'other');
+  assert.equal(look('mine', [gone('mine', 't2'), gone('yard', 't4', 't1'), gone('club', 't5', 't4'), live('attic', 't5')]).how, 'other');
+  assert.equal(look('mine', [gone('mine', 't2'), gone('yard', 't4', 't3'), live('attic', 't4')]).how, 'moved');
   // An old tombstone of another copy says nothing.
   assert.equal(look('yard', [gone('yard', 't2'), gone('mine', 't1'), live('club', 't1')]).how, 'other');
   // Where it can have been last, for finding what another phone made of it.

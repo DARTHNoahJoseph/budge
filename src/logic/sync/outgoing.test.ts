@@ -232,6 +232,21 @@ test('an idea whose own home holds against a shared Space: edits go there; put i
   ]);
 });
 
+test('an idea deleted and had back goes where it lived, in all its Spaces: a shared one it was in too doesn’t get what’s private', () => {
+  const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')] };
+  const [there, gone] = [view(rows, { f1: ['p', 's'] }), view({}, {})];
+  const back = [{ table: 'folders' as const, key: 'f1' }, { table: 'blocks' as const, key: 'b1' }, fs('f1', 'p'), fs('f1', 's')];
+  const had = (home: string, after = there) => kinds(outgoing(back, gone, after, on, new Map([['f1', home]]), personal)).filter((k) => k.startsWith('whole folders') || k.startsWith('whole blocks'));
+  assert.deepEqual(had('p'), ['whole folders:f1@p', 'whole blocks:b1@p']);
+  assert.deepEqual(had(UNSORTED, view(rows, { f1: ['s'] })), [`whole folders:f1@${UNSORTED}`, `whole blocks:b1@${UNSORTED}`]);
+  assert.deepEqual(had('s'), ['whole folders:f1@s', 'whole blocks:b1@s']);
+  // It isn't in that Space any more: another of theirs, or none; never the shared one.
+  assert.deepEqual(had('p', view(rows, { f1: ['s'] })), [`whole folders:f1@${UNSORTED}`, `whole blocks:b1@${UNSORTED}`]);
+  // One that's only put in a shared Space goes there, as ever; and so does a new one that's made in both.
+  const made = kinds(outgoing(back, gone, there, on, new Map(), personal)).filter((k) => k.startsWith('whole folders'));
+  assert.deepEqual(made, ['whole folders:f1@s']);
+});
+
 test('moving between unsorted and a Space carries the lines (and a time), both ways', () => {
   const rows = { folders: [folder('f1')], blocks: [block('b1', 'f1')], schedules: [{ id: 's1', folder_id: 'f1', recur: 'weekly' }] };
   const into = outgoing([fs('f1', 'p')], view(rows, {}), view(rows, { f1: ['p'] }), on, new Map([['f1', UNSORTED]]), personal);

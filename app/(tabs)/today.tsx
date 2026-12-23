@@ -3,7 +3,7 @@
  * computed word on the shape of the day. Every number is Budge's (the ported engines); every line is
  * rule-written. When nothing's left: "That's the day."
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { newSince, unseenIds, withSeen } from '../../src/logic/today/newUpdates';
 import { retap } from '../../src/logic/app/retap';
@@ -21,6 +21,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useStore, useStoreState } from '../../src/data/StoreProvider';
 import { toEngine, profileFrom } from '../../src/logic/today/adapter';
+import type { Follow } from '../../src/logic/sync/follow';
 import { todayModel, why } from '../../src/logic/today/model';
 import type { PlannerBlock } from '../../src/logic/today/week';
 import { ORB_DEFAULT } from '../../src/logic/orb/geometry';
@@ -122,10 +123,14 @@ function TodayPage() {
     setAtTop(true);
   };
   const goalOf = useCallback((b: PlannerBlock) => m.view.find((v) => v.id === b.id), [m.view]);
+  const points = useRef(m.view);
+  points.current = m.view;
 
   const onPick = useCallback(
-    (b: PlannerBlock, id: string) => {
-      const sb = goalOf(b);
+    // `since`: it was chosen a while after the point was touched.
+    (b: PlannerBlock, id: string, since?: Follow) => {
+      const point = since ? since.now(b.id) : b.id;
+      const sb = points.current.find((v) => v.id === point);
       if (!sb) return;
       const at = new Date();
       let ok = false;
@@ -138,11 +143,11 @@ function TodayPage() {
         ok = store.checkIn(sb, 'missed', at);
         msg = S.notToday;
       } else if (id === 'postpone' && b.postpone) {
-        ok = store.checkIn(sb, 'postpone', at, b.postpone, m.view);
+        ok = store.checkIn(sb, 'postpone', at, b.postpone, points.current);
         msg = S.movedTo(b.postpone);
       } else if (id.startsWith('recover:')) {
         const opt = id.slice('recover:'.length);
-        ok = store.recover(sb, opt, at, m.view);
+        ok = store.recover(sb, opt, at, points.current);
         msg = opt === 'tomorrow' || opt === 'this-week' ? S.movedTo(opt) : S.letGo;
       }
       if (ok) {
@@ -150,7 +155,7 @@ function TodayPage() {
         undoToast(store, msg);
       }
     },
-    [goalOf, store, m.view],
+    [store],
   );
 
   const dateLine = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });

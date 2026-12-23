@@ -427,12 +427,15 @@ export function createSync(
     // This person's own versions of ideas that are someone else's copy now: whole, to a Space of theirs, with its links.
     pushes.push(...rehome(now, aside.made, new Map(), after, homesNow, personalOf(r.state)));
     if (byRows) for (const [f, n] of aside.became) {
+      if (!aside.made.includes(n)) continue; // (its Spaces are as the server has them)
       for (const sp of now.spacesOf(n)) if (after.has(sp)) pushes.push({ kind: 'whole', table: 'placements', id: n, spaceId: sp, row: { folder_id: n } });
       for (const sp of now.spacesOf(n)) if (after.has(sp) && !now.spacesOf(f).includes(sp)) pushes.push({ kind: 'tombstone', table: 'placements', id: f, spaceId: sp, row: null });
     }
     for (const f of homesNow.keys()) if (!now.get('folders', f) && !waiting.has(`folders\u0001${f}`)) homesNow.delete(f);
     const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(homesNow, pushes)) };
-    if (aside.twice) kv[APART_KEY] = '1';
+    // (Nothing in a Space changes when it starts or stops being theirs alone, so no pull says what's twice by that.)
+    const reflagged = Object.entries(r.state.spaces).some(([id, e]) => was.spaces[id] && !!was.spaces[id].personal !== !!e.personal);
+    if (aside.twice || reflagged) kv[APART_KEY] = '1';
     // Turned off on another phone of yours: off here too, keeping everything (incoming.ts). If your unsorted Space is
     // gone (not replaced by a new one), sweep once for anything this phone made in a race with that turn-off.
     if (r.wholeOff) Object.assign(kv, { [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]', ...(mineUnsorted ? {} : { [WHOLE_SWEEP_KEY]: '1' }) });
@@ -583,6 +586,13 @@ export function createSync(
     },
 
     async leave(spaceId) {
+      // An idea in a Space you stop sharing that's in one of yours too becomes two first: once both are yours alone,
+      // nothing says they're not one. (That reads everything, so what's below goes by what it finds.)
+      const allKept = async (going?: string[]) => {
+        if (!(await wholeSync.part(undefined, going))) throw new Error('Couldn’t keep everything first');
+      };
+      const stops = state().spaces[spaceId];
+      if (stops?.owner && !stops.personal && on()) await alone(allKept);
       const s = state().spaces[spaceId];
       if (!s) return;
       if (s.personal && on()) return; // yours alone already: nobody to leave
@@ -597,7 +607,7 @@ export function createSync(
       if (s.owner) {
         // An idea that's still shared elsewhere keeps what it says here, as one of its own.
         await alone(async () => {
-          if (!(await wholeSync.part(undefined, [s.server]))) throw new Error('Couldn’t keep everything first');
+          await allKept([s.server]);
           await remote.deleteSpace(s.server);
         });
       } else await remote.leave(s.server);

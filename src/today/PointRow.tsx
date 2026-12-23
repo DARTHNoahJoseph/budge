@@ -14,13 +14,16 @@ import { SPRINGS } from '../design/motion';
 import { haptic } from '../design/haptics';
 import { RADIUS, SPACE } from '../design/space';
 import { Pressable, Sym, Text, useTheme } from '../ui';
+import { useStore } from '../data/StoreProvider';
+import type { Follow } from '../logic/sync/follow';
 import { useFan } from './FanLayer';
 import { S } from '../strings';
 
 const DOT: Record<string, string> = { ...CHARACTER, ink: '#7C8F8A' };
 
-function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string | null; onPick: (block: PlannerBlock, id: string) => void }) {
+function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string | null; onPick: (block: PlannerBlock, id: string, at?: Follow) => void }) {
   const { p } = useTheme();
+  const store = useStore();
   const fan = useFan();
   const [showWhy, setShowWhy] = useState(false);
   const options = fanOptions(block);
@@ -34,10 +37,15 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
   const settled = block.status === 'missed' && !block.recovery.length;
 
   const pick = (id: string) => onPick(block, id);
+  // The fan stays out a while: what's chosen is for this point as it is now, whatever ids a pull gives it.
+  const open = (x: number, y: number, held: boolean) => {
+    const at = store.follow();
+    fan.open({ x, y, options, onPick: (id) => onPick(block, id, at) }, held);
+  };
   const single = Gesture.Tap()
     .runOnJS(true)
     .onEnd((e, ok) => {
-      if (ok) fan.open({ x: e.absoluteX, y: e.absoluteY, options, onPick: pick }, false);
+      if (ok) open(e.absoluteX, e.absoluteY, false);
     });
   const double = Gesture.Tap()
     .numberOfTaps(2)
@@ -49,7 +57,7 @@ function PointRowImpl({ block, why, onPick }: { block: PlannerBlock; why: string
   const hold = Gesture.Pan()
     .activateAfterLongPress(400)
     .runOnJS(true)
-    .onStart((e) => fan.open({ x: e.absoluteX, y: e.absoluteY, options, onPick: pick }, true))
+    .onStart((e) => open(e.absoluteX, e.absoluteY, true))
     .onUpdate((e) => fan.move(e.absoluteX, e.absoluteY))
     .onEnd(() => fan.release())
     .onFinalize(() => fan.release());

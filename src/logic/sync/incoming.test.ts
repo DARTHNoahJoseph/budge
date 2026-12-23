@@ -259,6 +259,16 @@ test('whole off: a pulled unsorted Space, personal Space, their folders and plac
   assert.ok(on.changes.length > 0);
 });
 
+test('whole off: a Space made personal elsewhere stays here, with what this pull says is new in it; and the sync goes on', () => {
+  for (const personal of [undefined, true] as const) { // (known as shared till now, or left over as personal)
+    const state: SyncState = { cursor: '5', spaces: { p1: { server: 'p1', owner: true, ...(personal && { personal }) }, s1: { server: 's1', owner: false } } };
+    const p = phone({ spaces: [{ id: 'p1' }, { id: 's1' }], folders: [{ id: 'f', title: 'Old' }], blocks: [{ id: 'b', folder_id: 'f', body: 'old' }] }, { f: ['p1'] });
+    const r = incoming(pulled({ spaces: [pSpace('p1'), sSpace('s1')], folders: [sFolder('f', 'p1', { title: 'New' })], blocks: [sBlock('b', 'f', 'p1')] }), p, state, ME, new Map(), 0, new Set(), false, new Map([['f', 'p1']]));
+    const at = (key: string) => r.changes.find((c) => c.key === key)?.row;
+    assert.deepEqual([at('f')!.title, at('b')!.body, at('p1')], ['New', 'b', undefined], String(personal));
+  }
+});
+
 test('whole off: leftover personal entries are left untouched', () => {
   const st = wholeState({ p1: { server: 'p1', owner: true, personal: true } });
   const off = incoming(pulled({}), phone({}), st, ME, new Map(), 0);
@@ -651,6 +661,9 @@ test('one that goes leaves the shown one alone; what an idea left long ago says 
   assert.deepEqual(shows('srvM', ['mine'], { ...moved, blocks: [sBlock('a', 'x', 'srvY', { deleted_at: 't3' })] }), ['+folder_spaces:x/mine', '+folders:x', '-folder_spaces:x/yard']);
   // …but one deleted there before it moved is deleted, for a phone that hears of both at once.
   assert.deepEqual(shows('srvY', ['yard'], { ...moved, blocks: [sBlock('a', 'x', 'srvY', { deleted_at: 't2' })] }), ['+folder_spaces:x/mine', '+folders:x', '-blocks:a', '-folder_spaces:x/yard']);
+  // Nor is one that goes with his own from Yard's, which has been there since before the server said since when.
+  const [was, late] = [sFolder('x', 'srvM', { deleted_at: 't3', live_since: 't1' }), sBlock('a', 'x', 'srvM', { deleted_at: 't3' })];
+  assert.deepEqual(shows('srvY', ['yard'], { folders: [was, sFolder('x', 'srvY')], blocks: [late] }), ['+folder_spaces:x/yard', '+folders:x', '-folder_spaces:x/mine']);
   // And it goes from Mine to Club, while this phone shows Yard's, which hasn't changed: nothing of that is about Yard's.
   const elsewhere = { folders: [sFolder('x', 'srvM', { deleted_at: 't3', live_since: 't1' }), sFolder('x', 'srvC', { live_since: 't3' })], blocks: [sBlock('a', 'x', 'srvM', { deleted_at: 't3' })] };
   assert.deepEqual(shows('srvY', ['yard'], elsewhere), ['+folder_spaces:x/club', '-folder_spaces:x/mine']);

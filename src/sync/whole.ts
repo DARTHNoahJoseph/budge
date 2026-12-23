@@ -37,7 +37,8 @@ export const WHOLE_SWEEP_KEY = 'sync.whole.sweep';
 
 /**
  * '1': an idea was found live both in a Space of this person's own and in another, and is still to become two (`part`).
- * Saved with the pull that finds it: an app killed in between does it next time.
+ * Saved with the pull that finds it: an app killed in between does it next time. Never set (an app from before this, or
+ * a new phone): there may be some no pull will ever bring again, so that's looked for once. '': done.
  */
 export const APART_KEY = 'sync.whole.apart';
 
@@ -289,8 +290,8 @@ export function createWhole(ctx: WholeContext) {
 
   /** Spaces of this person's own (server ids) deleted on this phone, whose server copy is still to go. */
   const deleted = () => Object.entries(state().spaces).filter(([id, e]) => e.personal && id !== UNSORTED && !store.getState().spaces[id]).map(([, e]) => e.server);
-  /** Whether `part` is due: an idea to make two of was found, or a Space goes, and there may be one in it. */
-  const toPart = () => store.getState().kv[APART_KEY] === '1' || deleted().length > 0;
+  /** Whether `part` is due: an idea to make two of was found (or never looked for), or a Space goes, and there may be one in it. */
+  const toPart = () => store.getState().kv[APART_KEY] !== '' || deleted().length > 0;
 
   /** Spaces deleted here (server ids) with nothing in them any more that would be lost. */
   let ready: ReadonlySet<string> = new Set();
@@ -323,9 +324,9 @@ export function createWhole(ctx: WholeContext) {
       ready = lost;
       // (One that a move here is still to make so stays noted: it can be two only once that's sent.)
       const later = queue.some((p) => p.table === 'folders' && p.kind === 'whole' && pulled.folders.some((r) => r.id === p.id && !dead(r)));
-      if (!later && store.getState().kv[APART_KEY]) store.queuePushes([], { [APART_KEY]: '' });
+      if (!later && store.getState().kv[APART_KEY] !== '') store.queuePushes([], { [APART_KEY]: '' });
     }
-    if (all.length) await pull();
+    if (all.length) await pull(going.length > 0); // (everything, for a shared Space that goes: who made the new ones is in it)
     return done;
   }
 

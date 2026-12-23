@@ -3599,3 +3599,81 @@ test('whole: work queued for a Space of my own is never sent to a shared one, ev
     assert.deepEqual([live(srv, 'x'), ed.store.pendingPushes(10)], [['yard'], []], why);
   }
 });
+
+// ── An idea that's in two places already ────────────────────────────────────────────────────────────────────────────
+
+/** Ed's phone with whole-Budge sync on, his Den, and Yard, which Olive shares; and from which cursor each of its pulls reads. */
+async function edsPhone(srv: FakeServer, sql?: Sql) {
+  oliveAndEd(srv);
+  spaceOfEds(srv, 'den', 'Den', true);
+  const r = srv.remote('u-ed');
+  const reads: string[] = [];
+  const pull = r.pull.bind(r);
+  r.pull = (cursor) => (reads.push(cursor), pull(cursor));
+  const ed = phone(srv, 'u-ed', r, { sql });
+  await ed.sync.enableWhole();
+  await ed.sync.now();
+  return { ...ed, r, reads, everything: () => reads.splice(0).filter((c) => c === '0').length };
+}
+const DEN: Row = { owner_id: 'u-ed', space_id: 'den', folder_id: 'x', deleted_at: null };
+/** The titles of the live ideas in each Space there. */
+const liveIn = (srv: FakeServer) => ['den', 'yard'].map((s) => [...srv.rows.folders.values()].filter((r) => r.space_id === s && r.deleted_at === null).map((r) => r.title));
+
+test('whole: an app from before this finds the ideas that are in two places already, at its first sync — by reading everything, once', async () => {
+  const srv = new FakeServer();
+  const sql = openNodeSql(':memory:');
+  const before = await edsPhone(srv, sql);
+  land(srv, [serverCopy('yard', 'u-olive', 'Hers', 'l')]);
+  await before.sync.now();
+  land(srv, [serverCopy('den', 'u-ed', 'His', 'd')], [DEN]);
+  // Its pulls are past both, and that app looked for nothing.
+  sql.run("delete from kv where key = 'sync.whole.apart'");
+  sql.run("update kv set value = json_set(value, '$.cursor', ?) where key = 'sync.v1'", [String(srv.txid)]);
+  const reads: string[] = [];
+  const pull = before.r.pull;
+  before.r.pull = (cursor) => (reads.push(cursor), pull(cursor));
+  const ed = phone(srv, 'u-ed', before.r, { sql });
+  assert.equal(await ed.sync.now(), true);
+  assert.deepEqual([liveIn(srv), titles(ed.store)], [[['His'], ['Hers']], ['Hers', 'His']]);
+  assert.equal(reads.filter((c) => c === '0').length, 1);
+  assert.equal(live(srv, 'x').join(), 'yard');
+  reads.length = 0;
+  for (let i = 0; i < 3; i++) await ed.sync.now();
+  assert.deepEqual(reads.filter((c) => c === '0'), []);
+});
+
+test('whole: a new phone, or one with nothing in two places, reads everything no more than once, and never again', async () => {
+  const srv = new FakeServer();
+  const ed = await edsPhone(srv);
+  land(srv, [serverCopy('yard', 'u-olive', 'Hers', 'l')]);
+  assert.ok(ed.everything() <= 2); // (the first pull ever is from the start, and the look for two may be another)
+  for (let i = 0; i < 3; i++) await ed.sync.now();
+  assert.equal(ed.everything(), 0);
+});
+
+test('whole: a Space that starts or stops being mine alone, by my other phone — an idea in it and in another is two from then on', async () => {
+  for (const becomes of ['shared', 'mine'] as const) {
+    const srv = new FakeServer();
+    const ed = await edsPhone(srv);
+    // Two copies of one kind, which this phone leaves as they are. (Yard is Ed's here.)
+    srv.spaces.set('yard', { ...srv.spaces.get('yard')!, owner_id: 'u-ed', personal: becomes === 'shared' });
+    srv.spaces.set('den', { ...srv.spaces.get('den')!, personal: becomes === 'shared' });
+    if (becomes === 'mine') srv.members.push({ space_id: 'den', user_id: 'u-pat', role: 'editor', display_name: 'Pat', joined: srv.txid++ });
+    await ed.sync.now();
+    land(srv, [serverCopy('yard', 'u-ed', 'Yard’s', 'l')]); // (the first is the one this phone shows)
+    await ed.sync.now();
+    land(srv, [serverCopy('den', 'u-ed', 'Den’s', 'd')], [DEN]);
+    await ed.sync.now();
+    assert.deepEqual(live(srv, 'x').sort(), ['den', 'yard'], becomes);
+    ed.everything();
+    // Only the Space says anything is different: neither copy is in the pull.
+    if (becomes === 'mine') srv.members = srv.members.filter((m) => m.space_id !== 'den' || m.user_id !== 'u-pat');
+    srv.spaces.set('den', { ...srv.spaces.get('den')!, personal: becomes === 'mine' });
+    assert.equal(await ed.sync.now(), true, becomes);
+    assert.equal(live(srv, 'x').length, 1, becomes);
+    assert.deepEqual([liveIn(srv), titles(ed.store)], [[['Den’s'], ['Yard’s']], ['Den’s', 'Yard’s']], becomes);
+    assert.equal(ed.everything(), 1, becomes);
+    await ed.sync.now();
+    assert.equal(ed.everything(), 0, becomes);
+  }
+});

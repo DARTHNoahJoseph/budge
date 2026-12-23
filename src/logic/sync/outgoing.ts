@@ -165,9 +165,10 @@ export function outgoing(
   const put = (p: Push) => out.set(`${p.table}\u0001${p.spaceId}\u0001${p.id}`, p);
   const none = new Set<string>();
   const homeBefore = (f: string) => homeSpace(before.spacesOf(f), shared, homes.get(f), personal, none);
-  // Spaces this action put the idea in: a shared one takes it from an own home (personal or unsorted).
+  // Spaces this action put the idea in: a shared one takes it from an own home (personal or unsorted). One that wasn't
+  // here is had back (Undo), and put nowhere: it goes where it lived.
   const homeAfter = (f: string) => {
-    const was = before.spacesOf(f);
+    const was = (before.get('folders', f) ? before : after).spacesOf(f);
     return homeSpace(after.spacesOf(f), shared, homes.get(f), personal, new Set(after.spacesOf(f).filter((s) => !was.includes(s))));
   };
 

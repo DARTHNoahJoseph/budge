@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { openExpoSql } from './sqlExpo';
 import { createStore, type State, type Store } from './store';
 import { memoSelect } from './memo';
+import type { Follow } from '../logic/sync/follow';
 import type { SharedMap } from '../logic/sync/outgoing';
 import { createSync, syncHook, type Sync } from '../sync/engine';
 import { remote, restore } from '../sync/remote';
@@ -96,6 +97,29 @@ export function useStore(): Store {
   const s = useContext(StoreContext);
   if (!s) throw new Error('useStore outside StoreProvider');
   return s.store;
+}
+
+/** For the ids of lines and times a screen holds while it's up (logic/sync/follow.ts). */
+export function useFollow(): Follow {
+  const store = useStore();
+  return useState(() => store.follow())[0];
+}
+
+/**
+ * The idea a screen was opened on, past any pull that gives this person's own version of it another id: `id` is the one
+ * that has it now, and the screen goes on as it was. If nothing has it any more, `key` changes: the screen starts again
+ * from what's there, so nothing that was written for the version that's gone can be saved into another.
+ */
+export function useFollowed(opened: string): { id: string; key: number } {
+  const store = useStore();
+  const [held, setHeld] = useState(() => ({ opened, id: opened, at: store.follow(), key: 0 }));
+  const now = useSyncExternalStore(store.subscribe, () => held.at.now(held.id));
+  const last = useRef(opened);
+  const start = (id: string) => setHeld({ opened, id, at: store.follow(), key: held.key + 1 });
+  if (held.opened !== opened) start(opened);
+  else if (now === null) start(last.current);
+  else last.current = now;
+  return { id: held.opened !== opened ? opened : (now ?? last.current), key: held.key };
 }
 
 /** Shared Spaces: share, invite, join, leave, sync now. */

@@ -113,6 +113,8 @@ export interface Phone {
   meet?: (when: 'ask' | 'answer', what: Ask, ops: BatchOp[]) => Promise<void> | void;
   /** The SQLSTATE of each batch that failed. */
   failed: string[];
+  /** From which cursor each pull read: '0' is everything there is. */
+  reads: string[];
   /** The id for the next Space it makes, for a run that must go the same every time (which copy is shown can turn on it). */
   spaceId?: () => string;
 }
@@ -127,7 +129,10 @@ function remote(p: Phone): Remote {
   };
   return {
     me: () => p.me,
-    pull: async (cursor) => JSON.parse(await ask('pull', `select public.pull_whole(${lit(cursor)})`)) as Pulled,
+    async pull(cursor) {
+      p.reads.push(cursor);
+      return JSON.parse(await ask('pull', `select public.pull_whole(${lit(cursor)})`)) as Pulled;
+    },
     async pushBatch(ops) {
       const wait = p.hold ? `; do $$ begin perform pg_advisory_xact_lock(${GATE}); end $$` : '';
       p.hold = false;
@@ -164,7 +169,7 @@ export function openApp(p: Phone): void {
   p.sync = createSync(p.store, remote(p), (s, own) => ((shared = s), (personal = own)));
 }
 export async function phone(me: string, whole = true, spaceId?: () => string): Promise<Phone> {
-  const p = { me, spaceId, db: openNodeSql(':memory:'), hold: false, failed: [] as string[] } as unknown as Phone;
+  const p = { me, spaceId, db: openNodeSql(':memory:'), hold: false, failed: [] as string[], reads: [] as string[] } as unknown as Phone;
   openApp(p);
   if (whole) {
     await p.sync.enableWhole();
@@ -198,19 +203,45 @@ export const spacesOf = (p: Phone, f: string) => (p.store.getState().folderSpace
 /** The other ideas a phone has. */
 export const others = (p: Phone, ...f: string[]) => Object.keys(p.store.getState().folders).filter((x) => !f.includes(x));
 
+/** Loses its signal once it has pulled: it knows of both copies, and nothing's been done about it. */
+export async function hears(p: Phone): Promise<void> {
+  let n = 0;
+  p.meet = (when) => {
+    if (when === 'ask' && n++) throw new Error('no signal');
+  };
+  assert.equal(await p.sync.now(), false);
+  delete p.meet;
+}
+/**
+ * These phones and Spaces (server ids) as the app and the server before this left them, with an idea live in his own and
+ * in a shared one: each phone has heard of all there is and looked for nothing, and no copy says since when it's been live.
+ */
+export async function asBefore(phones: readonly Phone[], spaces: readonly string[]): Promise<void> {
+  await sql(`set session_replication_role = replica; update public.folders set live_since = null where space_id = any (${lit(`{${spaces.join()}}`)})`);
+  const now = await sql('select pg_current_xact_id()');
+  for (const p of phones) {
+    p.db.run("delete from kv where key = 'sync.whole.apart'");
+    p.db.run("update kv set value = json_set(value, '$.cursor', ?) where key = 'sync.v1'", [now]);
+    openApp(p);
+    p.reads = [];
+  }
+}
+
+/** What `agree` compares: a copy with its check-ins one by one, by when each starts. */
+type Whole = Omit<Copy, 'checkIns'> & { checkIns: string[] };
 /** Every idea live on the server that a person can see there: by its id, then by its Space's. */
-async function seen(me: string): Promise<Record<string, Record<string, Copy>>> {
+async function seen(me: string): Promise<Record<string, Record<string, Whole>>> {
   const live = (t: string) => `(select coalesce(jsonb_agg(to_jsonb(r)), '[]') from public.${t} r where r.space_id = d.space_id and r.folder_id = d.id and r.deleted_at is null)`;
   const all = JSON.parse(await sql(`select coalesce(jsonb_agg(to_jsonb(d) || jsonb_build_object('lines', ${live('blocks')}, 'times', ${live('schedules')}, 'checkIns', ${live('occurrences')})), '[]')
     from public.folders d join public.members m on m.space_id = d.space_id and m.user_id = ${lit(me)} where d.deleted_at is null`)) as (Row & Record<'lines' | 'times' | 'checkIns', Row[]>)[];
-  const out: Record<string, Record<string, Copy>> = {};
+  const out: Record<string, Record<string, Whole>> = {};
   for (const d of all) {
     (out[String(d.id)] ??= {})[String(d.space_id)] = {
       title: String(d.title),
       urgency: d.gravity as number | null,
       lines: d.lines.sort((x, y) => Number(x.position) - Number(y.position) || (String(x.id) < String(y.id) ? -1 : 1)).map((l) => asLine(String(l.body), String(l.kind), l.pinned)),
       times: d.times.map((t) => asTime(t.start_minute, t.travel_minutes)).sort(),
-      checkIns: d.checkIns.length,
+      checkIns: d.checkIns.map((o) => String(o.start_minute)).sort(),
     };
   }
   return out;
@@ -220,25 +251,30 @@ async function seen(me: string): Promise<Record<string, Record<string, Copy>>> {
  * the copy in the Space it lives in as far as the phone knows, and in that Space; and all of one person's phones show
  * the same. (With whole-Budge sync off, it has private ideas besides.) Of an idea live in two shared Spaces, two phones
  * can show one copy each. `but`: ideas to leave out; `unheard`: also of which ideas there are. `places`: whether all
- * the phones must have an idea in the same Spaces. `extra`: lines a phone may have by itself.
+ * the phones must have an idea in the same Spaces. `extra`: lines, times (check-ins too) a phone may have by itself;
+ * `lacks`: those one may not have.
  */
-export async function agree(phones: readonly Phone[], why: string, { but = new Set<string>(), unheard = new Set<string>(), places = (_idea: string): boolean => true, extra = (_idea: string, _line: string): boolean => false } = {}): Promise<void> {
+export async function agree(phones: readonly Phone[], why: string, { but = new Set<string>(), unheard = new Set<string>(), places = (_idea: string): boolean => true, extra = (_idea: string, _what: string): boolean => false, lacks = (_p: Phone, _idea: string, _what: string): boolean => false } = {}): Promise<void> {
   const said = new Map<string, unknown>();
   for (const p of phones) {
-    const { kv, folders } = p.store.getState();
+    const { kv, folders, occurrences } = p.store.getState();
     const on = kv['sync.whole'] === 'on';
     const spaces = (JSON.parse(kv[SYNC_KEY]) as { spaces: Record<string, { server: string; personal?: true }> }).spaces;
     const homes = JSON.parse(kv[HOMES_KEY] ?? '{}') as Record<string, string>;
     const there = await seen(p.me);
     const shown = (f: string) => {
       const [is, copy] = [shows(p, f), there[f][spaces[homes[f]]?.server]];
-      return is && { ...is, lines: is.lines.filter((l) => copy?.lines.includes(l) || !extra(f, l)) };
+      const just = (of: 'lines' | 'times' | 'checkIns', all: string[]) => all.filter((x) => copy?.[of].includes(x) || !extra(f, x));
+      const checkIns = Object.values(occurrences).filter((o) => o.goalId === f).map((o) => String(o.startMinute)).sort();
+      return is && { ...is, lines: just('lines', is.lines), times: just('times', is.times), checkIns: just('checkIns', checkIns) };
     };
     assert.deepEqual([p.failed, p.store.pendingPushes(10)], [[], []], `${why}: something is still to send`);
     if (on) assert.deepEqual(...([folders, there].map((x) => Object.keys(x).filter((f) => !unheard.has(f)).sort()) as [string[], string[]]), `${why}: the ideas a phone has, and the server’s`);
     for (const [f, copies] of Object.entries(there)) {
       if (but.has(f) || unheard.has(f)) continue;
-      assert.deepEqual(shown(f), copies[spaces[homes[f]]?.server], `${why}: what a phone shows, and the copy it’s of`);
+      const [is, copy] = [shows(p, f), copies[spaces[homes[f]]?.server]];
+      const has = copy && { ...copy, lines: copy.lines.filter((x) => is?.lines.includes(x) || !lacks(p, f, x)), times: copy.times.filter((x) => is?.times.includes(x) || !lacks(p, f, x)) };
+      assert.deepEqual(shown(f), has, `${why}: what a phone shows, and the copy it’s of`);
       if (homes[f] !== '~unsorted') assert.ok((p.store.getState().folderSpaces[f] ?? []).includes(homes[f]), `${why}: an idea isn’t in the Space it lives in`);
     }
     if (!on) continue;

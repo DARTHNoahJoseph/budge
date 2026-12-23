@@ -46,6 +46,32 @@ test('undo is sent too (it is a change like any other)', () => {
   assert.deepEqual(q.filter((x) => x.table === 'blocks').map((x) => [x.id, x.row]), [[b.id, null]]);
 });
 
+test('Undo leaves no idea in a Space that isn’t there: one it takes away, or one a pull has', () => {
+  const db = openNodeSql(':memory:');
+  const s = sharedStore(new Map(), db);
+  const links = () => [Object.values(s.getState().folderSpaces).flat(), db.all<{ space_id: string }>('select space_id from folder_spaces').map((r) => r.space_id)];
+  const x = s.createFolder({ title: 'Trip' })!;
+  const made = s.createSpace('New', '#111111')!;
+  s.applyRemote([{ table: 'folder_spaces', key: `${x.id}\u0000${made.id}`, row: { folder_id: x.id, space_id: made.id } }]);
+  assert.deepEqual(links(), [[made.id], [made.id]]);
+  assert.equal(s.undo(), 'Made a space');
+  assert.deepEqual([s.getState().spaces, ...links()], [{}, [], []]);
+  // Taken out of a Space that then goes; and out of one that stays.
+  for (const goes of [true, false]) {
+    const home = s.createSpace('Home', '#222222')!;
+    s.setFolderSpaces(x.id, [home.id]);
+    s.setFolderSpaces(x.id, []);
+    if (goes) s.applyRemote([{ table: 'spaces', key: home.id, row: null }]);
+    assert.equal(s.undo(), 'Changed spaces');
+    assert.deepEqual(links(), goes ? [[], []] : [[home.id], [home.id]]);
+  }
+  // A Space deleted, and had back, has its ideas.
+  const [home] = Object.values(s.getState().spaces);
+  s.deleteSpace(home.id);
+  s.undo();
+  assert.deepEqual(links(), [[home.id], [home.id]]);
+});
+
 test('the server’s changes show at once, aren’t undoable, and aren’t sent back', () => {
   const s = sharedStore(new Map([['home', 'srv-home']]));
   const ok = s.applyRemote(
@@ -91,7 +117,7 @@ test('an idea whose id shows another copy after a pull: Undo keeps nothing of it
   const queued = fresh.pendingPushes(100);
   const drop = queued.filter((p) => p.id === swap || p.id === line).map((p) => p.seq);
   assert.ok(drop.length > 1 && drop.length < queued.length);
-  assert.ok(fresh.applyRemote([], undefined, undefined, [], { drop, swapped: new Set([swap]), became: new Map([[swap, 'mine']]) }));
+  assert.ok(fresh.applyRemote([], undefined, undefined, [], { drop, swapped: new Set([swap]), became: new Map([[swap, 'mine']]), lines: new Map() }));
   for (const st of [fresh, createStore(db, { outgoing: syncHook(() => shared) })]) {
     assert.deepEqual(st.pendingPushes(100).map((p) => p.seq), queued.map((p) => p.seq).filter((q) => !drop.includes(q)));
     assert.deepEqual(st.getState().drafts, { 'note:mine': 'half a note', [`note:${other}`]: 'and another' });
@@ -101,6 +127,31 @@ test('an idea whose id shows another copy after a pull: Undo keeps nothing of it
   const st = fresh.getState();
   assert.deepEqual([st.folders[other].title, st.blocks[his].body], ['Car', '']);
   assert.deepEqual([st.folders[swap].title, st.blocks[line], st.folderSpaces[swap].includes(attic.id), Object.values(st.schedules)[0].startMinute], ['Trip to Rome', undefined, true, 930]);
+});
+
+test('what’s held on screen when an idea’s id comes to show another copy goes on being the one it was, under its new ids', () => {
+  const db = openNodeSql(':memory:');
+  const s = createStore(db, {});
+  const trip = s.createFolder({ title: 'Trip' })!.id;
+  const [a, b] = [s.addBlock(trip, 'text')!.id, s.addBlock(trip, 'text')!.id];
+  const early = s.follow();
+  let told = 0;
+  s.subscribe(() => told++);
+  const swap = (became: [string, string][], lines: [string, string][]) => ({ drop: [], swapped: new Set([trip]), became: new Map(became), lines: new Map(lines) });
+  assert.ok(s.applyRemote([], undefined, undefined, [], swap([[trip, 'trip2']], [[a, 'a2'], [b, 'b2']])));
+  assert.deepEqual([trip, a, b].map(early.now), ['trip2', 'a2', 'b2']);
+  // With no new ids, it’s gone, and so are its lines; the screen hears of it though nothing else has changed.
+  const later = s.follow();
+  const before = told;
+  assert.ok(s.applyRemote([], undefined, undefined, [], swap([], [])));
+  assert.deepEqual([[trip, a].map(later.now), early.now(trip), told > before], [[null, null], 'trip2', true]);
+  // A pull that couldn't be saved changed nothing.
+  const kept = s.follow();
+  db.run('create trigger full before insert on kv begin select raise(abort, \'full\'); end');
+  let last = '';
+  s.subscribe(() => (last = String(kept.now(trip))));
+  assert.equal(s.applyRemote([], { x: '1' }, undefined, [], swap([], [])), false);
+  assert.deepEqual([kept.now(trip), last], [trip, trip]); // (and the screen's been told so)
 });
 
 test('done pushes leave the queue; the rest wait, in order', () => {

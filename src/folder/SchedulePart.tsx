@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, InputAccessoryView, Keyboard, TextInput, View } from 'react-native';
-import { useStore, useStoreState } from '../data/StoreProvider';
+import { useFollow, useStore, useStoreState } from '../data/StoreProvider';
 import { shallowEqual } from '../data/memo';
 import { describeSchedule, upcomingSchedules } from '../logic/board/describe';
 import { subtaskTitle } from '../logic/today/adapter';
@@ -63,6 +63,7 @@ function TravelField({ value, onSave }: { value: number | null; onSave: (n: numb
 
 export function SchedulePart({ folderId }: { folderId: string }) {
   const store = useStore();
+  const at = useFollow();
   const { p } = useTheme();
   const id = folderId;
   const allSchedules = useStoreState((s) => Object.values(s.schedules).filter((x) => x.folderId === id), shallowEqual);
@@ -97,8 +98,9 @@ export function SchedulePart({ folderId }: { folderId: string }) {
     if (!people) return;
     const opts = [S.everyone, ...people.map((x) => x.name), S.cancel];
     ActionSheetIOS.showActionSheetWithOptions({ options: opts, cancelButtonIndex: opts.length - 1, title: S.forWhomTitle, message: S.forWhomHelp }, (k) => {
-      if (k === 0) store.assignSchedule(scheduleId, null);
-      else if (k > 0 && k <= people.length) store.assignSchedule(scheduleId, people[k - 1].id);
+      const time = at.now(scheduleId);
+      if (time && k === 0) store.assignSchedule(time, null);
+      else if (time && k > 0 && k <= people.length) store.assignSchedule(time, people[k - 1].id);
     });
   }
 
@@ -147,7 +149,14 @@ export function SchedulePart({ folderId }: { folderId: string }) {
         <View style={{ marginTop: SPACE.s, gap: 2 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACE.s }}>
             <Text variant="callout" color="inkSoft">{S.travel}</Text>
-            <TravelField key={`travel:${schedule.id}`} value={schedule.travelMinutes} onSave={(n) => store.setTravel(id, n)} />
+            <TravelField
+              key={`travel:${at.was(schedule.id)}`}
+              value={schedule.travelMinutes}
+              onSave={(n) => {
+                const f = at.now(id);
+                if (f) store.setTravel(f, n);
+              }}
+            />
             <Text variant="callout" color="inkSoft">{S.travelUnit}</Text>
           </View>
           <Text variant="footnote" color="inkFaint">{S.travelHelp}</Text>

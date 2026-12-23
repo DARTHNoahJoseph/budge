@@ -24,6 +24,7 @@ import { between } from '../logic/board/order';
 import { colorForGravity, gravityForColor } from '../logic/folder/urgency';
 import { applyRecovery } from '../logic/services/brief';
 import type { ScheduleBlock } from '../logic/types';
+import { follow, type Follow, type Swapped } from '../logic/sync/follow';
 import { inOrder, type Push, type View as SyncView } from '../logic/sync/outgoing';
 import type { Sql, SqlValue } from './sql';
 import type { Plan } from '../logic/budge1/plan';
@@ -112,6 +113,8 @@ export interface Swap {
   swapped: ReadonlySet<string>;
   /** Idea → the one that has this person's own version now: a note half written goes with it. */
   became: ReadonlyMap<string, string>;
+  /** Its lines, times and check-ins → what those are there. */
+  lines: ReadonlyMap<string, string>;
 }
 
 export interface Store {
@@ -261,6 +264,11 @@ export interface Store {
    * after it.
    */
   generation(): number;
+  /**
+   * For ids held from now on, past any pull that gives this person's own version of an idea new ones
+   * (logic/sync/follow.ts): an idea that's open, a line being typed in, anything done after a wait.
+   */
+  follow(): Follow;
   /** The phone's rows right now, as sync reads them. */
   syncView(): SyncView & { foldersIn(spaceId: string): string[] };
   /** Queues writes for the server directly (a Space's whole content, when it's first shared), with sync state. */
@@ -557,6 +565,8 @@ export function createStore(
   }
 
   let generation = 0;
+  /** What pulls did to ids that may be held (logic/sync/follow.ts), since the app started. */
+  let swaps: readonly Swapped[] = [];
   /** Undo steps retired by someone else's change (this session; for the toast's explanation). */
   const retired = new Set<number>();
 
@@ -758,8 +768,17 @@ export function createStore(
       if (!top) return null;
       if (mark !== undefined && mark !== top.seq) return null;
       const kv = top.kv ?? [];
+      const back = top.snaps.map((s) => ({ table: s.table, key: s.key, row: s.before }));
+      // A pull may have put an idea in a Space this takes away, or taken one away that this puts an idea in. No link is
+      // left to a Space that isn't here: sync would take the idea to be in it, and it would go from the server with it.
+      const here = (space: string) => {
+        const c = back.find((x) => x.table === 'spaces' && x.key === space);
+        return c ? !!c.row : !!state.spaces[space];
+      };
+      const links = Object.entries(state.folderSpaces).flatMap(([f, spaces]) =>
+        spaces.filter((space) => !here(space)).map((space) => ({ table: 'folder_spaces' as const, key: `${f}\u0000${space}`, row: null })));
       const ok = apply(
-        top.snaps.map((s) => ({ table: s.table, key: s.key, row: s.before })),
+        [...back.filter((c) => c.table !== 'folder_spaces' || !c.row || here(c.key.split('\u0000')[1])), ...links],
         () => {
           for (const k of kv) writeKv(k.key, k.before);
           db.run('delete from undo where seq = ?', [top.seq]);
@@ -1251,7 +1270,13 @@ export function createStore(
       const newKv = Object.fromEntries(Object.entries(kv ?? {}).filter(([k, v]) => state.kv[k] !== v));
       const drafts = [...(swap?.became ?? [])].map(([was, now]) => [`note:${was}`, `note:${now}`]).filter(([was]) => was in state.drafts);
       const rebased = rebaseUndo(real, swap?.swapped);
-      if (!real.length && !Object.keys(newKv).length && !pushes.length && !swap?.drop.length && !drafts.length && !rebased.length) return true;
+      const had = swaps;
+      if (swap?.swapped.size) {
+        const { childrenOf } = syncView(tables);
+        const ids = [...swap.swapped].flatMap((f) => [f, ...childrenOf(f).map((c) => String(c.row.id))]);
+        swaps = [...had, { became: new Map([...swap.became, ...swap.lines]), swapped: new Set(ids) }];
+      }
+      if (swaps === had && !real.length && !Object.keys(newKv).length && !pushes.length && !swap?.drop.length && !drafts.length && !rebased.length) return true;
       const ok = apply(real, () => {
         for (const [k, v] of Object.entries(newKv)) db.run('insert or replace into kv (key, value) values (?, ?)', [k, v]);
         for (const e of rebased) {
@@ -1266,7 +1291,13 @@ export function createStore(
         kv: Object.keys(newKv).length ? { ...st.kv, ...newKv } : st.kv,
         drafts: drafts.length ? Object.fromEntries(Object.entries(st.drafts).map(([k, v]) => [drafts.find(([was]) => was === k)?.[1] ?? k, v])) : st.drafts,
       }), false);
-      if (ok === null) return false;
+      if (ok === null) {
+        if (swaps !== had) {
+          swaps = had;
+          notify();
+        }
+        return false;
+      }
       for (const e of rebased) {
         const i = undoStack.findIndex((x) => x.seq === e.seq);
         if (i < 0) continue;
@@ -1280,6 +1311,8 @@ export function createStore(
     },
 
     generation: () => generation,
+
+    follow: () => follow(() => swaps),
 
     syncView: () => syncView(tables),
 
