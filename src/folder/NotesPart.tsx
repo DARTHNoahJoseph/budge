@@ -254,7 +254,10 @@ export function NotesPart({ folderId }: { folderId: string }) {
         <SymbolView name="plus" size={16} tintColor={p.accentBright} />
         <TextInput
           value={draft}
-          onChangeText={(t) => store.setDraft(draftKey, t)}
+          onChangeText={(t) => {
+            const f = at.now(folderId);
+            if (f) store.setDraft(`note:${f}`, t);
+          }}
           onSubmitEditing={() => add('tap')}
           onBlur={() => add('away')}
           inputAccessoryViewID={BAR}

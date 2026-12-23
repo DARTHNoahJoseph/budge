@@ -27,7 +27,7 @@ test('joining: the Space arrives under the server’s id, with its folders and l
     phone({}), EMPTY_SYNC, ME, new Map(), 5,
   );
   assert.deepEqual(keys(r.changes), ['+spaces:srvA', '+folders:f1', '+folder_spaces:f1/srvA', '+blocks:b1']);
-  assert.deepEqual(r.state, { cursor: '10', spaces: { srvA: { server: 'srvA', owner: false } } });
+  assert.deepEqual(r.state, { cursor: '10', spaces: { srvA: { server: 'srvA', owner: false } }, heard: '' });
   assert.deepEqual(r.changes[0].row, { id: 'srvA', name: 'Home', color: 'teal', symbol: null, position: 5 });
   assert.deepEqual(r.changes[3].row, { id: 'b1', folder_id: 'f1', kind: 'check', body: 'b1', checked: 0, position: 1, created_at: null, edited_at: null, pinned: 0 }, 'only the phone’s columns');
   assert.deepEqual(r.members, [{ spaceId: 'srvA', userId: 'u-sam', role: 'owner', name: 'Sam' }]);
@@ -238,10 +238,63 @@ test('an owner flipping a Space personal and shared again reaches this phone', (
   assert.deepEqual(toPersonal.state.spaces.p1, { server: 'p1', owner: true, personal: true });
 });
 
+test('with the Space it was in gone, a deleted copy elsewhere is the idea’s only if it went live after all this phone had heard of', () => {
+  // It lived in Mine, which was deleted on another phone. `since`: when the copy that's deleted now had gone live.
+  const run = (since: string | null, { heard = 't3' as string | null, waiting = new Map<string, ReadonlySet<string> | 'all'>(), still = false, space = 'u1' } = {}) => {
+    const state = { ...wholeState({ mine: { server: 'm1', owner: true, personal: true }, attic: { server: 'a1', owner: true, personal: true } }), ...(heard === null ? {} : { heard }) };
+    const p = phone({ spaces: [{ id: 'mine' }, { id: 'attic' }], folders: [{ id: 'f1', title: 'Trip' }], blocks: [{ id: 'b1', folder_id: 'f1' }] }, { f1: ['mine'] });
+    const pull = pulled({ spaces: [uSpace(), pSpace('a1'), ...(still ? [pSpace('m1')] : [])], folders: [sFolder('f1', space, { live_since: since, deleted_at: 't8' })] });
+    const r = incoming(pull, p, state, ME, waiting, 5, new Set(), true, new Map([['f1', 'm1']]));
+    return { gone: keys(r.changes).includes('-folders:f1') && keys(r.changes).includes('-blocks:b1'), revive: r.revive, heard: r.state.heard };
+  };
+  // It went from Mine to no Space (or on to Attic), and was deleted there.
+  for (const space of ['u1', 'a1']) assert.equal(run('t5', { space }).gone, true, space);
+  // It was put in Mine from there, and Mine went before the other phone knew: that delete is of the move.
+  for (const since of ['t3', 't1', null]) assert.equal(run(since).gone, false, String(since));
+  // Mine is still there, and says nothing: nothing has become of the copy in it.
+  assert.equal(run('t5', { still: true }).gone, false);
+  // (Nor of one that's in no Space, and still there: another copy was in Attic for a while.)
+  const loose = phone({ spaces: [{ id: 'attic' }], folders: [{ id: 'f1', title: 'Trip' }] }, { f1: [] });
+  const atticOnly = { ...wholeState({ attic: { server: 'a1', owner: true, personal: true } }), heard: 't3' };
+  const another = pulled({ spaces: [uSpace(), pSpace('a1')], folders: [sFolder('f1', 'a1', { live_since: 't5', deleted_at: 't8' })] });
+  assert.deepEqual(incoming(another, loose, atticOnly, ME, new Map(), 5, new Set(), true, new Map([['f1', 'u1']])).changes.filter((c) => c.table === 'folders'), []);
+  // A phone that hasn't noted yet what it had heard of can't say, and keeps it.
+  assert.equal(run('t5', { heard: null }).gone, false);
+  assert.equal(run('t5', { heard: '' }).gone, true);
+  // It has an edit still to send: the idea comes back for that.
+  const edited = run('t5', { waiting: new Map([['blocks\u0001b1', new Set(['body'])]]) });
+  assert.deepEqual([edited.gone, edited.revive.map((x) => x.id)], [false, ['f1']]);
+  // What it has heard of only ever gets later.
+  assert.deepEqual([run('t5').heard, run('t1').heard, run(null, { heard: null }).heard], ['t5', 't3', '']);
+});
+
+test('an idea that’s live in two places of their own is deleted once the one it shows went with its Space and the other is deleted', () => {
+  const [u, m, a] = ['u1', 'm1', 'a1'];
+  const start = wholeState({ mine: { server: m, owner: true, personal: true }, attic: { server: a, owner: true, personal: true }, yard: { server: 'y1', owner: false } });
+  const p = phone({ spaces: [{ id: 'mine' }, { id: 'attic' }, { id: 'yard' }], folders: [{ id: 'f1', title: 'Trip' }], blocks: [{ id: 'b1', folder_id: 'f1' }] }, { f1: ['mine'] });
+  const take = (state: SyncState, folders: Row[], { without = '', home = m, whole = true } = {}) =>
+    incoming(pulled({ spaces: [uSpace(), pSpace(m), pSpace(a), sSpace('y1')].filter((s) => s.id !== without), folders }), p, state, ME, new Map(), 5, new Set(), whole, new Map([['f1', home]]));
+  const at = (space: string, over: Row = {}) => sFolder('f1', space, { updated_at: 't2', live_since: 't1', ...over });
+  const heard = { ...start, heard: 't3' };
+  const both = take(heard, [at(m, { updated_at: 't3' }), at(u)]).state;
+  assert.deepEqual(both.beside, [`f1\u0001${u}`]);
+  const gone = (state: SyncState) => keys(take(state, [at(u, { deleted_at: 't8' })], { without: m }).changes).includes('-folders:f1');
+  assert.deepEqual([gone(both), gone(heard)], [true, false]);
+  // It's remembered till that one goes, or is the one it shows; or syncing is off.
+  assert.deepEqual(take(both, []).state.beside, both.beside);
+  assert.equal(take(both, [at(u, { deleted_at: 't8' })]).state.beside, undefined);
+  assert.equal(take(both, [], { whole: false }).state.beside, undefined);
+  // The other changed last, so that's the one it shows from now on: this one is beside it, though no row of this pull says so.
+  assert.deepEqual(take(both, [at(u, { updated_at: 't4' })]).state.beside, [`f1\u0001${m}`]);
+  // One in a Space they share is no such copy: those two are two ideas soon.
+  assert.equal(take(heard, [at('y1'), at(m)], { home: 'y1' }).state.beside, undefined);
+  assert.equal(take(heard, [at('y1'), at(m)]).state.beside, undefined);
+});
+
 test('a pull without placements behaves as before', () => {
   const r = incoming(pulled({ spaces: [sSpace('srvA')], folders: [sFolder('f1', 'srvA')], blocks: [sBlock('b1', 'f1', 'srvA')] }), phone({}), EMPTY_SYNC, ME, new Map(), 5, new Set(), true);
   assert.deepEqual(keys(r.changes), ['+spaces:srvA', '+folders:f1', '+folder_spaces:f1/srvA', '+blocks:b1']);
-  assert.deepEqual(r.state, { cursor: '10', spaces: { srvA: { server: 'srvA', owner: false } } });
+  assert.deepEqual(r.state, { cursor: '10', spaces: { srvA: { server: 'srvA', owner: false } }, heard: '' });
   assert.equal(r.wholeOff, false);
 });
 

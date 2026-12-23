@@ -44,14 +44,19 @@ import { Chip } from '../ui';
 export type Presets = { spaceIds: string[]; scheduleIds: string[] };
 
 type Props = { id: string; fresh?: Presets | null };
+type Leaving = { what: 'delete' | 'done'; opened: string };
 
 /** (It stays on the version it was opened on, whatever ids a pull gives that.) */
 export function FolderCardView({ id: opened, ...rest }: Props) {
   const { id, key } = useFollowed(opened);
-  return <OpenCard key={key} id={id} {...rest} />;
+  // Delete and Done wait for the card to leave, then act and show their Undo on the screen underneath. Kept here, past the
+  // card starting again on its way out: what was tapped still happens. (To the idea it was tapped on, no other.)
+  const leaving = useRef<Leaving | null>(null);
+  if (leaving.current && leaving.current.opened !== opened) leaving.current = null;
+  return <OpenCard key={key} id={id} leave={(what) => (leaving.current = { what, opened })} leaving={leaving} {...rest} />;
 }
 
-function OpenCard({ id, fresh = null }: Props) {
+function OpenCard({ id, fresh = null, leaving, leave }: Props & { leaving: { readonly current: Leaving | null }; leave: (what: Leaving['what']) => void }) {
   const store = useStore();
   const at = useFollow();
   const router = useRouter();
@@ -65,8 +70,6 @@ function OpenCard({ id, fresh = null }: Props) {
   const mySpaces = useStoreState((s) => s.folderSpaces[id]);
   const spaces = useStoreState((s) => s.spaces);
   const [tab, setTab] = useState<FolderTab | null>('notes');
-  // Delete and Done wait for the card to leave, then act and show their Undo on the screen underneath.
-  const leaving = useRef<'delete' | 'done' | null>(null);
   const toastOnLeave = useRef<string | null>(null);
 
   const values = useMemo(
@@ -106,10 +109,19 @@ function OpenCard({ id, fresh = null }: Props) {
     };
   }, [id, store, preview, at]);
 
+  // Started again on its way out: it goes on leaving (from below the screen, where a card starts, so at once).
+  useEffect(() => {
+    if (leaving.current) card.current?.close();
+    // Only as it starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const onClosed = () => {
     const f = at.now(id);
-    if (f && leaving.current === 'delete' && store.deleteFolder(f)) toastOnLeave.current = S.deletedFolder;
-    if (f && leaving.current === 'done' && store.setDone(f, true)) {
+    const what = leaving.current?.what;
+    if (!f && what) return; // (the card that has started again in this one's place does it, and goes back)
+    if (f && what === 'delete' && store.deleteFolder(f)) toastOnLeave.current = S.deletedFolder;
+    if (f && what === 'done' && store.setDone(f, true)) {
       haptic('success');
       orbDone.emit();
       toastOnLeave.current = S.markedDone;
@@ -178,7 +190,7 @@ function OpenCard({ id, fresh = null }: Props) {
         onDone={(done) => {
           if (done) {
             // Done: the card goes, then the folder is finished, with Undo on Home.
-            leaving.current = 'done';
+            leave('done');
             card.current?.close();
           } else if (store.setDone(id, false)) undoToast(store, S.broughtBack);
         }}
@@ -211,7 +223,7 @@ function OpenCard({ id, fresh = null }: Props) {
             urgencyColor={urgencyColor}
             onOpen={setTab}
             onDelete={() => {
-              leaving.current = 'delete';
+              leave('delete');
               card.current?.close();
             }}
             extra={

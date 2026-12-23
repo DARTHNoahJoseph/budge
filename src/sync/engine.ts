@@ -27,7 +27,7 @@ import { changed, setAside } from '../logic/sync/keep';
 import { incoming, waitingFrom, type Member, type Pulled, type SyncState } from '../logic/sync/incoming';
 import { nextHomes } from '../logic/sync/homes';
 import {
-  fitName, homesKv, ME_KEY, MEMBERS_KEY, personalOf, readHomes, readMembers, readState, sharedMap, SYNC_KEY,
+  fitName, HAD_KEY, homesKv, ME_KEY, MEMBERS_KEY, personalOf, readHad, readHomes, readMembers, readState, sharedMap, SYNC_KEY,
 } from './state';
 import { APART_KEY, createWhole, wholeOn, WHOLE_KEY, WHOLE_SWEEP_KEY, WHOLE_TODO_KEY } from './whole';
 
@@ -153,7 +153,9 @@ function revived(view: View, rows: { table: SyncTable; id: string; own?: boolean
     const row = view.get(table, id);
     if (!row) continue;
     const f = String(table === 'folders' ? row.id : row.folder_id);
-    const home = homeSpace(view.spacesOf(f), shared, homes.get(f), personal, new Set());
+    // (A line goes where its idea is there, in none, say, though it's put in a Space by now: anywhere else it's refused.)
+    const at = homes.get(f);
+    const home = table !== 'folders' && at !== undefined && shared.has(at) ? at : homeSpace(view.spacesOf(f), shared, at, personal, new Set());
     if (home === null || (own && !personal.has(home))) continue;
     out.push({ kind: 'whole', table, id, spaceId: home, row: serverRow(table, row, view) });
     if (table === 'folders') for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
@@ -282,6 +284,9 @@ export function createSync(
         byTable.set(p.table, [...(byTable.get(p.table) ?? []), p]);
       }
       const server = (p: Push) => spaces[p.spaceId].server;
+      // An idea this phone itself takes out of a place wasn't deleted there: that one isn't beside any other from now on.
+      const leaves = new Set((byTable.get('folders') ?? []).filter((p) => p.kind === 'tombstone').map((p) => `${p.id}\u0001${server(p)}`));
+      if (st.beside?.some((x) => leaves.has(x))) store.applyRemote([], { [SYNC_KEY]: JSON.stringify({ ...st, beside: st.beside.filter((x) => !leaves.has(x)) }) });
       const ops: BatchOp[] = [];
       // Where each patch is in `ops`, to read its answer.
       const patched: { at: number; table: ContentTable; id: string; own: boolean }[] = [];
@@ -363,9 +368,10 @@ export function createSync(
     const pulled = wholeSync.leaveOut(sent, going);
     // First, what's unsent here for a copy that's gone: it follows if the idea moved, else it's an idea of its own.
     const drafts = store.getState().drafts;
+    const lived = readHomes(store.getState().kv);
     const aside = setAside({
       pull: pulled, full: full || before.cursor === '0', queue: store.pendingPushes(100000), view: store.syncView(), state: was, whole,
-      homes: readHomes(store.getState().kv), me, drafted: (f) => !!drafts[`note:${f}`]?.trim(), newId,
+      homes: lived, had: readHad(store.getState().kv), me, drafted: (f) => !!drafts[`note:${f}`]?.trim(), newId,
     });
     const { view, homes, shown } = aside;
     const waiting = waitingFrom(aside.queue);
@@ -380,9 +386,10 @@ export function createSync(
     const byRows = whole && !r.wholeOff;
     const homesNow = nextHomes({ homes, folders: pulled.folders, changes: r.changes, departed: r.departed, spaces: r.state.spaces, byRows });
     // Of several copies, it's where the one this phone shows is; or where this phone is taking it, by a move still to go.
+    // (That can be the first it hears of an idea made of another: `aside` has given it the home it's going to.)
     const phoneIds = new Map(Object.entries(r.state.spaces).map(([id, e]) => [e.server, id]));
     for (const [f, { at, how }] of shown) {
-      const home = waiting.get(`folders\u0001${f}`) === 'all' && how !== 'moved' ? homes.get(f) : phoneIds.get(at);
+      const home = waiting.get(`folders\u0001${f}`) === 'all' && (how !== 'moved' || (homes.has(f) && !lived.has(f))) ? homes.get(f) : phoneIds.get(at);
       if (home !== undefined) homesNow.set(f, home);
     }
     // Writes this pull calls for, saved with it: folders whose home moved because the shared Spaces changed (those
@@ -432,7 +439,7 @@ export function createSync(
       for (const sp of now.spacesOf(n)) if (after.has(sp) && !now.spacesOf(f).includes(sp)) pushes.push({ kind: 'tombstone', table: 'placements', id: f, spaceId: sp, row: null });
     }
     for (const f of homesNow.keys()) if (!now.get('folders', f) && !waiting.has(`folders\u0001${f}`)) homesNow.delete(f);
-    const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, ...homesKv(homesAfter(homesNow, pushes)) };
+    const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, [HAD_KEY]: JSON.stringify([...aside.had]), ...homesKv(homesAfter(homesNow, pushes)) };
     // (Nothing in a Space changes when it starts or stops being theirs alone, so no pull says what's twice by that.)
     const reflagged = Object.entries(r.state.spaces).some(([id, e]) => was.spaces[id] && !!was.spaces[id].personal !== !!e.personal);
     if (aside.twice || reflagged) kv[APART_KEY] = '1';
@@ -526,7 +533,8 @@ export function createSync(
         const sp = store.getState().spaces[spaceId];
         const server = await remote.createSpace({ name: fitName(sp.name), color: sp.color, symbol: sp.symbol, client_ref: ref });
         const was = state();
-        const next: SyncState = { cursor: was.cursor, spaces: { ...was.spaces, [spaceId]: { server, owner: true } } };
+        const { sharing: _made, ...rest } = was;
+        const next: SyncState = { ...rest, spaces: { ...was.spaces, [spaceId]: { server, owner: true } } };
         // Everything whose home is now this Space goes up (and leaves the Space it lived in, if it moved) — queued in
         // the same write as the link itself.
         const view = store.syncView();

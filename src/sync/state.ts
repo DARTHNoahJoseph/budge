@@ -23,6 +23,21 @@ export function readHomes(kv: Record<string, string>): Map<string, string> {
 }
 export const homesKv = (h: Homes) => ({ [HOMES_KEY]: JSON.stringify(Object.fromEntries(h)) });
 
+/**
+ * The ideas made of another when that became two (keep.ts) that this phone has had, deleted ones too: one of those is
+ * never news again. They stay for good, 31 characters for each idea that ever was in two places, as any phone can still
+ * have one back; an import or Delete everything clears it, with the rest of `sync.*`.
+ */
+export const HAD_KEY = 'sync.had';
+export function readHad(kv: Record<string, string>): Set<string> {
+  try {
+    const ids = JSON.parse(kv[HAD_KEY] ?? '[]') as unknown;
+    return new Set(Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
 /** Errors the server will give again however often it's asked (a rule or a constraint): don't retry those writes. */
 export function isPermanent(e: unknown): boolean {
   const code = (e as { code?: string } | null)?.code ?? '';

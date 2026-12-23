@@ -13,6 +13,7 @@ import {
   createSync, deleteEverything, fold, HOMES_KEY, isPermanent, readMembers, replaceEverything, syncHook, wholeOn, WHOLE_KEY,
   type BatchOp, type BatchResult, type Remote, type Sync,
 } from './engine';
+import { readHad } from './state';
 
 /**
  * An in-memory stand-in for the server: membership-checked, txid-stamped, tombstones, invites. Like PostgREST's
@@ -663,6 +664,16 @@ test('a sync asked for while one is running runs again after it (joining shows t
 // ── The second phone-side review's cases (2026-10-20) ─────────────────────────────────────────────────────────
 
 const liveRows = (srv: FakeServer, t: string, id: string) => [...srv.rows[t].values()].filter((r) => r.id === id && r.deleted_at === null);
+
+test('sharing a Space keeps what else this phone knows of its sync', async () => {
+  const olive = phone(new FakeServer(), 'u-olive');
+  const [a, b] = ['A', 'B'].map((name) => olive.store.createSpace(name, '#111111')!);
+  await olive.sync.share(a.id);
+  const known = () => JSON.parse(olive.store.getState().kv['sync.v1']) as { cursor: string; heard?: string; sharing?: unknown };
+  olive.store.setKv('sync.v1', JSON.stringify({ ...known(), heard: 't5' }));
+  await olive.sync.share(b.id);
+  assert.deepEqual([known().heard, known().sharing], ['t5', undefined]);
+});
 
 test('a share whose answer was lost: once found, its folders go up and later edits arrive', async () => {
   const srv = new FakeServer();
@@ -2284,6 +2295,26 @@ test('whole: an import that replaces everything, while on — the server holds o
   await b.sync.now();
   assert.deepEqual(titles(b.store), ['Idea', 'Seeds']);
   assert.deepEqual(Object.values(b.store.getState().spaces).map((s) => s.name), ['Garden']);
+});
+
+test('whole: which ideas made of another a phone has had stays known, past a pull, and sync off and on; not past an import', async () => {
+  const { a } = wholeSetup(new FakeServer());
+  const had = () => [...readHad(a.store.getState().kv)];
+  const n = 'made'.padEnd(28, '0');
+  await a.sync.enableWhole();
+  await a.sync.now();
+  assert.deepEqual(had(), []);
+  a.store.setKv('sync.had', JSON.stringify([n]));
+  await a.sync.now();
+  await a.sync.disableWhole();
+  await a.sync.now();
+  await a.sync.enableWhole();
+  await a.sync.now();
+  assert.deepEqual(had(), [n]);
+  assert.deepEqual([...readHad({ 'sync.had': 'not a list' }), ...readHad({ 'sync.had': '7' })], []);
+  assert.deepEqual(await replaceEverything(a.store, a.sync, () => a.store.importAll(anotherBudge().file)), { ok: true });
+  await a.sync.now();
+  assert.deepEqual(had(), []);
 });
 
 test('whole: an import while on that can’t reach the server — nothing is imported, and it stays on', async () => {
