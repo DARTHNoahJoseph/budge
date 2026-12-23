@@ -204,7 +204,9 @@ select t.is(has_function_privilege(r, f, 'execute')::int, case when r = 'authent
     ('public.ai_whats_next(integer)', 1), ('public.ai_find(text, text, text, integer)', 1), ('public.ai_get_task(text, text)', 1),
     ('public.needs_you()', 1), ('public.seen_spaces()', 0), ('public.said(text, boolean, uuid, text)', 0),
     ('public.live_copy(public.inbox, text[])', 0), ('public.task_item(public.live_tasks)', 0), ('public.follow_ideas(uuid)', 0),
-    ('public.keep_author_known()', 0), ('public.remember_words()', 0), ('public.remember_had()', 0), ('public.own_spaces(uuid)', 0),
+    ('public.keep_author_known()', 0), ('public.remember_words()', 0),
+    ('public.remember_left()', 0), ('public.ai_said(text, text, text, text, uuid)', 0), ('public.ai_made_lines(text[], text, uuid)', 0), ('public.was_in(uuid, text, timestamptz)', 0), ('public.ai_parted(uuid, text, text, bigint, text)', 0), ('public.forget_space()', 0), ('public.forget_old()', 0), ('public.forget_left()', 0), ('public.forget_made()', 0), ('public.note_shared()', 0),
+    ('public.forget_private()', 1), ('public.own_spaces(uuid)', 0),
     ('public.moved_to(uuid, text, text)', 0), ('public.parted_ids(text, text, text, text)', 0), ('public.moved_prints(text, text, text, text, text, jsonb)', 0),
     ('public.inbox_item(public.inbox, text)', 0), ('public.proposal_item(public.proposals)', 0),
     ('public.task_row(text, text)', 0), ('public.task_work(public.folders)', 0), ('public.expire_claims()', 0),
@@ -233,7 +235,9 @@ select t.is((select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, aclde
     ('public.set_good_at(uuid, text)'), ('public.ai_spaces()'), ('public.ai_who_is_here()'), ('public.ai_check_inbox()'),
     ('public.ai_whats_next(integer)'), ('public.ai_find(text, text, text, integer)'), ('public.ai_get_task(text, text)'),
     ('public.needs_you()'), ('public.seen_spaces()'), ('public.said(text, boolean, uuid, text)'), ('public.live_copy(public.inbox, text[])'),
-    ('public.follow_ideas(uuid)'), ('public.keep_author_known()'), ('public.remember_words()'), ('public.remember_had()'), ('public.own_spaces(uuid)'),
+    ('public.follow_ideas(uuid)'), ('public.keep_author_known()'), ('public.remember_words()'),
+    ('public.remember_left()'), ('public.ai_said(text, text, text, text, uuid)'), ('public.ai_made_lines(text[], text, uuid)'), ('public.was_in(uuid, text, timestamptz)'), ('public.ai_parted(uuid, text, text, bigint, text)'), ('public.forget_space()'), ('public.forget_old()'), ('public.forget_left()'), ('public.forget_made()'), ('public.note_shared()'), ('public.forget_private()'),
+    ('public.own_spaces(uuid)'),
     ('public.moved_to(uuid, text, text)'), ('public.parted_ids(text, text, text, text)'), ('public.moved_prints(text, text, text, text, text, jsonb)'),
     ('public.task_item(public.live_tasks)'), ('public.inbox_item(public.inbox, text)'),
     ('public.proposal_item(public.proposals)')) as v (f);
@@ -252,22 +256,26 @@ select t.is((select count(*) from pg_proc p where p.oid = f::regprocedure and p.
     ('public.ai_get_task(text, text)'), ('public.needs_you()')) as v (f);
 -- An AI can never hard-delete anything: no function it works through, or that they call, has the word in it but for the
 -- messages that tell a person to. Nor does what a person does about an AI's work (undo, approve, decline): what goes is a tombstone, as a
--- phone's delete is.
+-- phone's delete is. (What they do delete is in tables of the server's own, about words that are remembered: forget_old, in
+-- every call, forgets what's 30 days old, and forget_space, forget_left and forget_made what a deleted Space or account
+-- leaves. Only the person's own disable_whole deletes messages: forget_private.)
 select t.is((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = any (array['ai_claim',
     'ai_release', 'ai_hand_off', 'ai_ping', 'ai_mark_read', 'ai_mark_done', 'task_row', 'task_work', 'expire_claims',
     'drop_holds', 'can_work', 'actor_name', 'log', 'me_conn', 'ai_log_task', 'ai_add_note', 'add_note_line', 'undo_ai',
     'keep_author', 'row_print', 'last_print', 'check_pace', 'ai_propose_edit', 'approve_proposal', 'decline_proposal',
     'check_time', 'time_after', 'check_change', 'live_prints', 'out_of_date', 'idea_done', 'target_row', 'end_proposal', 'base_holds', 'still_holds',
     'apply_change', 'stale_proposals', 'send_copies', 'keep_copies', 'live_since', 'disconnect_ai', 'set_good_at', 'ai_spaces',
-    'ai_who_is_here', 'ai_check_inbox', 'ai_whats_next', 'ai_find', 'ai_get_task', 'needs_you', 'seen_spaces', 'said', 'live_copy',
+    'ai_who_is_here', 'ai_check_inbox', 'ai_whats_next', 'ai_find', 'ai_get_task', 'needs_you', 'seen_spaces', 'said', 'live_copy', 'ai_said', 'ai_made_lines', 'was_in', 'ai_parted', 'remember_left', 'note_shared',
     'follow_ideas', 'keep_author_known', 'remember_words', 'own_spaces', 'moved_to', 'parted_ids', 'moved_prints', 'task_item', 'inbox_item', 'proposal_item'])
   and regexp_replace(p.prosrc, 'delete (it|the rest) on the idea instead', '', 'g') ~* '\m(delete|truncate)\M'), 0, 'no AI function deletes');
 select t.is((has_any_column_privilege(r, tb, 'insert') or has_any_column_privilege(r, tb, 'update')
     or has_table_privilege(r, tb, 'delete') or has_table_privilege(r, tb, 'truncate'))::int, 0, tb || ': no writes for ' || r)
-  from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox'), ('public.proposals'), ('public.ai_wrote')) as v (tb),
+  from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox'), ('public.proposals'), ('public.ai_wrote'),
+    ('public.ai_made'), ('public.ai_left'), ('public.ai_gone'), ('public.ai_theirs')) as v (tb),
     (values ('anon'), ('authenticated')) as rr (r);
 select t.is(has_any_column_privilege('anon', tb, 'select')::int, 0, tb || ': anon reads nothing')
-  from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox'), ('public.proposals'), ('public.ai_wrote')) as v (tb);
+  from (values ('public.connections'), ('public.activity'), ('public.work'), ('public.inbox'), ('public.proposals'), ('public.ai_wrote'),
+    ('public.ai_made'), ('public.ai_left'), ('public.ai_gone'), ('public.ai_theirs')) as v (tb);
 -- Nor does any API role read the tasks these functions list from, but through them.
 select t.is((has_any_column_privilege(r, 'public.live_tasks', 'select') or has_any_column_privilege(r, 'public.live_tasks', 'update'))::int, 0,
   'live_tasks: nothing for ' || r) from (values ('anon'), ('authenticated')) as rr (r);
@@ -4198,7 +4206,7 @@ select t.says(t.needs(), '', '…goes with Club when he leaves');
 
 -- An id that was private and now lives only in a shared Space. Nina's own version of Trip is in Home; a copy is in Club.
 -- Claude claims hers. Then the two are parted: hers gets a new id, and the old one is Club's alone. Claude knows only the
--- old id, and its note was meant for Nina: told no Space, it's refused, and writes nothing.
+-- old id, and its note was meant for Nina: told no Space, there's no such idea, and nothing is written.
 reset role;
 select t.person(:nina);
 insert into public.members (space_id, user_id, role, display_name) values ('nxtclub0001', :pete, 'editor', 'Pete');
@@ -4215,7 +4223,7 @@ select public.ai_whats_next(); -- (so what's swept is swept, and the calls below
 reset role;
 create temp table nxt_was as select t.digest() as d, (select max(id) from public.activity) as log;
 set role authenticated;
-select t.refused(stmt, '22023', :moved, 'told no Space: ' || stmt) from (values
+select t.refused(stmt, 'P0002', 'no such idea', 'told no Space: ' || stmt) from (values
   ($$select public.ai_add_note('nxttrip0001', 'a private note')$$), ($$select public.ai_claim('nxttrip0001')$$), ($$select public.ai_hand_off('nxttrip0001', 'yours')$$),
   ($$select public.ai_ping('about it', null, 'nxttrip0001')$$), ($$select public.ai_propose_edit('nxttrip0001', '{"kind": "complete"}')$$),
   ($$select public.ai_release('nxttrip0001', 'a private note')$$), ($$select public.ai_get_task('nxttrip0001')$$)) v (stmt);
@@ -4230,9 +4238,9 @@ select public.ai_hand_off('nxttrip0001', 'yours', null, 'nxtclub0001');
 select t.says(public.ai_get_task('nxttrip0001', 'nxtclub0001')->>'space_id', 'nxtclub0001', 'told Club, each works there');
 select t.says(public.ai_get_task('nxttrip0002')->>'space_id', 'nxthome0001', '…and hers, under its new id, needs no Space');
 select t.person(:nina);
-select t.refused($$select public.ai_get_task('nxttrip0001')$$, '22023', :moved, 'Nina''s own session is told the same');
+select t.refused($$select public.ai_get_task('nxttrip0001')$$, 'P0002', 'no such idea', 'Nina''s own session is told the same');
 select t.ai(:pete, 'pete-bot');
-select t.refused($$select public.ai_get_task('nxttrip0001')$$, '22023', :moved, '…and so is Pete''s Bot, though he never had it to himself');
+select t.refused($$select public.ai_get_task('nxttrip0001')$$, '22023', :moved, 'Pete''s Bot, who never had it to himself, must name Club');
 
 -- An AI that's cut off, or was never connected, reads nothing through any of these; nor does anyone signed out.
 select t.person(:nina);
@@ -4820,7 +4828,8 @@ $$;
 grant execute on all functions in schema t to authenticated;
 set role authenticated;
 
--- Ann turns whole-Budge sync off and on: her own Spaces go, and come back as new ones, with what her phone has.
+-- Ann turns whole-Budge sync off and on: her own Spaces go, and come back as new ones, with what her phone has. Nothing of
+-- what they said is kept, only which lines an AI made: so its title comes back bare.
 select t.bot();
 select t.task('sync', 'flwannhome1');
 select t.person(:ann);
@@ -4833,11 +4842,11 @@ set role authenticated;
 select t.person(:ann);
 select t.send(t.k('sync'), 'flwannhome1');
 select t.bot();
-select t.says(t.words(t.k('sync')), t.all_by('Bot', 'sync'), 'sync off and on again: still Bot''s');
+select t.says(t.words(t.k('sync')), 'sync, Bot: sync point, Bot: sync note', 'sync off and on again: the lines are still Bot''s');
 select t.person(:ann);
 select t.move(t.k('sync'), 'flwannhome1', 'flwclub0001');
 select t.claude();
-select t.says(t.words(t.k('sync'), 'flwclub0001'), t.all_by('Bot', 'sync'), '…and then in Club, where Mia''s Claude reads it');
+select t.says(t.words(t.k('sync'), 'flwclub0001'), 'sync, Bot: sync point, Bot: sync note', '…and then in Club, where Mia''s Claude reads it');
 
 -- A Space of Ann's own, Yard, that she shares with Mia, open to AIs. Mia has two of Ann's Bot's ideas from it, and one Bot
 -- retitled. She leaves, and her phone sends them to her own; she's in Yard again, and Ann removes her; and Ann stops
@@ -5088,8 +5097,8 @@ update public.folders set title = 'cut' where id = t.k('cut') and space_id = 'fl
 select t.says(t.words(t.k('cut'), 'flwclub0001'), t.all_by('Claude', 'cut'), 'Ann types Claude''s title again: Claude''s');
 
 -- No API role reads or writes what's remembered.
-select t.refused(q, '42501', 'permission denied for table ai_wrote', 'a person: ' || q)
-  from unnest(array['select * from public.ai_wrote', 'delete from public.ai_wrote', 'update public.ai_wrote set made = true', $$insert into public.ai_wrote values ('blocks', 'x', 'x', 'x')$$]) q;
+select t.refused(format(q, tb), '42501', 'permission denied for table ' || tb, 'a person: ' || format(q, tb))
+  from unnest('{ai_wrote,ai_made,ai_left,ai_gone,ai_theirs}'::text[]) tb, unnest(array['select * from public.%I', 'delete from public.%I', 'truncate public.%I', 'insert into public.%I default values']) q;
 -- And whatever goes wrong there, nobody is kept from leaving, removing, or deleting a Space or an account.
 reset role;
 create function t.forgets() returns trigger language plpgsql as $$ begin raise exception 'broken' using errcode = 'XX000'; end $$;
@@ -5230,8 +5239,8 @@ select t.mia();
 select t.says(t.items(t.needy(), t.k(w)), 'handoff flwclub0001 Budget none "Secret ping", handoff flwclub0001 Budget none "Secret work"', 'Mia still has it, with Club''s copy: ' || w) from unnest('{d mia,r mia}'::text[]) w;
 select t.says(t.items(t.inbox(), t.k('d mia')), 'flwclub0001 Budget "Secret ping", flwclub0001 Budget "Secret work"', '…in her inbox too');
 select t.says(t.item(public.ai_whats_next(100), t.k('d mia')), 'inbox flwclub0001 Budget none "Secret work", inbox flwclub0001 Budget none "Secret ping"', '…and in what''s next, if she asks as herself');
--- She passes it on: only with the Space named.
-select t.refused(format('select public.ai_hand_off(%L, ''Yours'', %L)', t.k('d mia'), t.i('mgp')), '22023', :name, 'handing it on, she must name Club');
+-- She passes it on: only with the Space named. (Without, it's hers that's meant, and that's gone.)
+select t.refused(format('select public.ai_hand_off(%L, ''Yours'', %L)', t.k('d mia'), t.i('mgp')), 'P0002', 'no such idea', 'handing it on, she must name Club');
 reset role;
 select t.is((select count(*) from public.activity where space_id = 'flwclub0001' and folder_id like 'flwtwo%') + (select count(*) from public.work where space_id = 'flwclub0001' and folder_id like 'flwtwo%')
   + (select count(*) from public.inbox where space_id = 'flwclub0001' and folder_id like 'flwtwo%') + (select count(*) from public.proposals where space_id = 'flwclub0001' and folder_id like 'flwtwo%'), 0,
@@ -5317,7 +5326,7 @@ insert into aiw_res select 'a call of Mia''s', public.ai_spaces();
 reset role;
 select t.says((select string_agg(message || ' ' || space_id, ', ' order by message) from public.inbox where folder_id = t.k('c mias')), 'For Ann flwclub0001, For Mia flwattic001', 'Mia files it in Attic: what she was told goes along, and what Ann was told doesn''t');
 set role authenticated;
--- Members may write any deleted_at. Two copies that seem to have gone to each other hold nobody's call up.
+-- A phone may write any deleted_at. Two copies that seem to have gone to each other hold nobody's call up.
 select t.person(:ann);
 insert into public.folders (id, space_id, title, created_at, touched_at) values ('flwround001', 'flwclub0001', 'Round', 1, 1);
 insert into public.folders (id, space_id, title, created_at, touched_at) values ('flwround001', 'flwteam0001', 'Round', 1, 1), ('flwround001', 'flwannhome1', 'Round', 1, 1);
@@ -5325,7 +5334,7 @@ select t.mia();
 insert into public.folders (id, space_id, title, created_at, touched_at) values ('flwround001', 'flwhome0001', 'Round', 1, 1);
 select t.claude();
 select public.ai_ping('Round', t.i('mgp'), 'flwround001', 'flwclub0001');
-select t.person(:ann);
+select t.mia();
 update public.folders x set deleted_at = (select y.live_since from public.folders y where y.id = x.id and y.space_id = case x.space_id when 'flwclub0001' then 'flwteam0001' else 'flwclub0001' end)
   where x.id = 'flwround001' and x.space_id in ('flwclub0001', 'flwteam0001');
 select t.gpt();
@@ -5584,6 +5593,592 @@ reset role;
 select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
 delete from auth.users where id in (:mia, :tom);
 select t.is((select count(*) from public.spaces where id like 'flw%') + (select count(*) from public.inbox where user_id in (:mia, :ann, :tom)), 0, 'nothing of Mia''s, Ann''s or Tom''s is left');
+
+-- ── Turned off, or deleted: none of their words are left ───────────────────────────────────────────────────────────
+-- Vera has Home, Attic and Barn to herself, and Club with Wim; Claude, GPT and an old AI she disconnected. Everything she
+-- alone has says "Qz" and something found nowhere else.
+\set vera '\'00000000-0000-0000-0000-0000000000b5\''
+\set wim '\'00000000-0000-0000-0000-0000000000b6\''
+\set nosuch '\'no such idea\''
+reset role;
+insert into auth.users (id) values (:vera), (:wim);
+create function t.vera() returns void language sql as $$ select t.person('00000000-0000-0000-0000-0000000000b5') $$;
+create function t.wim() returns void language sql as $$ select t.person('00000000-0000-0000-0000-0000000000b6') $$;
+create function t.vcl() returns void language sql as $$ select t.ai('00000000-0000-0000-0000-0000000000b5', 'vera-claude') $$;
+create function t.vgp() returns void language sql as $$ select t.ai('00000000-0000-0000-0000-0000000000b5', 'vera-gpt') $$;
+create function t.wbot() returns void language sql as $$ select t.ai('00000000-0000-0000-0000-0000000000b6', 'wim-bot') $$;
+-- Her own Spaces, new, as a phone makes them when sync is turned on.
+create function t.turn_on() returns void language sql security definer as $$
+  select t.vera();
+  insert into public.spaces (id, name, color, personal) values ('offhome0001', 'Home', 't', true), ('offattic001', 'Attic', 't', true), ('offbarn0001', 'Barn', 't', true) on conflict do nothing;
+$$;
+-- The AI asking suggests ch for idea f, and Vera approves it. A change to a line names it by what it says ("was").
+create function t.approved(f text, ch jsonb, s text default null) returns void language plpgsql as $$
+declare
+  p uuid := (public.ai_propose_edit(f, ch - 'was' || case when ch ? 'was' then jsonb_build_object('block_id',
+    (select b.id from public.blocks b where b.folder_id = f and b.body = ch->>'was' and b.deleted_at is null and (s is null or b.space_id = s))) else '{}' end, null, s)->>'proposal_id')::uuid;
+begin
+  perform t.vera();
+  if public.approve_proposal(p) <> 'approved' then raise exception 'FAIL: not approved: %', ch; end if;
+end $$;
+-- What a phone has of idea f from Space s, whatever it kept of it before.
+create function t.kept(f text, s text) returns void language plpgsql security definer as $$
+begin
+  delete from aiw_res where k = 'phone ' || f;
+  perform t.keep(f, s);
+end $$;
+-- Every table of ours in the database, whichever there are, that has one of these texts, or its md5, anywhere in a row.
+create function t.finds(ws text[]) returns text language plpgsql security definer as $$
+declare
+  r record;
+  n bigint;
+  found_in text := '';
+begin
+  for r in select c.oid::regclass as tb, x.w from pg_class c join pg_namespace s on s.oid = c.relnamespace cross join unnest(ws) x (w)
+      where c.relkind in ('r', 'p', 'm') and s.nspname not in ('pg_catalog', 'information_schema', 't') and s.nspname !~ '^pg_t' order by 1::text, 2 loop
+    execute format('select count(*) from %s x where strpos(to_jsonb(x)::text, $1) > 0 or strpos(to_jsonb(x)::text, md5($1)) > 0', r.tb) into n using r.w;
+    if n > 0 then found_in := found_in || r.tb || ': ' || r.w || '; '; end if;
+  end loop;
+  return found_in;
+end $$;
+grant execute on all functions in schema t to authenticated;
+select t.turn_on();
+insert into public.spaces (id, name, color) values ('offclub0001', 'Club', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('offclub0001', :wim, 'editor', 'Wim');
+select t.wim();
+insert into public.spaces (id, name, color, personal) values ('offwim00001', 'Wim''s', 't', true);
+set role authenticated;
+select t.vera();
+insert into aiw_ids select 'vcl', public.connect_ai('vera-claude', 'Claude', 'claude');
+insert into aiw_ids select 'vgp', public.connect_ai('vera-gpt', 'GPT', 'chatgpt');
+insert into aiw_ids select 'vold', public.connect_ai('vera-old', 'Old', 'other');
+select public.set_ai_allowed('offclub0001', true);
+select t.wim();
+insert into aiw_ids select 'wbot', public.connect_ai('wim-bot', 'WimBot', 'other');
+
+-- Each word's own AI is named (Important 1). Claude makes a task; GPT gives one line other words, and its title too; Vera
+-- approves. She files it, moves it into Club, where Wim's AI reads it, and has it back; then sync is off and on.
+select t.vcl();
+select t.task('who', 'offhome0001');
+select t.vgp();
+select t.approved(t.k('who'), '{"kind": "block", "was": "who note", "body": "GPT''s note"}');
+select t.vgp();
+select t.approved(t.k('who'), '{"kind": "title", "title": "GPT''s title"}');
+\set who '\'GPT: GPT\'\'s title, Claude: who point, GPT: GPT\'\'s note\''
+select t.says(t.words(t.k('who')), :who, 'two AIs'' words, each its own');
+select t.move(t.k('who'), 'offhome0001', 'offattic001');
+select t.says(t.words(t.k('who')), :who, 'filed: each is still its own AI''s');
+select t.move(t.k('who'), 'offattic001', 'offclub0001');
+select t.wbot();
+select t.says(t.words(t.k('who'), 'offclub0001'), :who, '…and in Club, for Wim''s AI');
+select t.vera();
+select t.move(t.k('who'), 'offclub0001', 'offhome0001');
+select t.kept(t.k('who'), 'offhome0001');
+select public.disable_whole();
+select t.turn_on();
+select t.send(t.k('who'), 'offhome0001');
+select t.says(t.words(t.k('who')), :who, '…and sent up again once sync was off and on');
+-- Its old copy in Club was deleted; with a new title of GPT's it goes there again. Wim changes what GPT made of Claude's
+-- line, and files it all with his own. Nobody's words match that line, and he was never where Claude made it.
+select t.vgp();
+select t.approved(t.k('who'), '{"kind": "title", "title": "GPT''s second"}');
+select t.vgp();
+select t.approved(t.k('who'), '{"kind": "block", "was": "who point", "body": "GPT''s point"}');
+select t.move(t.k('who'), 'offhome0001', 'offclub0001');
+select t.wim();
+update public.blocks set body = 'Changed by Wim' where folder_id = t.k('who') and kind = 'text';
+select t.move(t.k('who'), 'offclub0001', 'offwim00001');
+select t.says(t.words(t.k('who')), 'GPT: GPT''s second, GPT: GPT''s point, An AI: Changed by Wim', '…into Club again, over the copy deleted there, and to Wim''s own');
+select t.vera();
+-- What lands on a line that's marked already is named the same way. An idea is live in Home and in Club; GPT gives Claude's
+-- line other words in Home, and Vera's phone writes that over Club's. Then she types Claude's words again.
+select t.vcl();
+select t.task('lands', 'offhome0001');
+select t.vera();
+select t.kept(t.k('lands'), 'offhome0001');
+select t.send(t.k('lands'), 'offclub0001');
+select t.vgp();
+select t.approved(t.k('lands'), '{"kind": "block", "was": "lands note", "body": "GPT lands"}', 'offhome0001');
+select t.kept(t.k('lands'), 'offhome0001');
+select t.send(t.k('lands'), 'offclub0001');
+select t.says(t.words(t.k('lands'), 'offclub0001'), 'Claude: lands, Claude: lands point, GPT: GPT lands', 'written over Claude''s line in Club: GPT''s words are GPT''s');
+update public.blocks set body = 'Hers' where folder_id = t.k('lands') and space_id = 'offhome0001' and body = 'GPT lands';
+select t.says(t.words(t.k('lands'), 'offhome0001'), 'Claude: lands, Claude: lands point, GPT: Hers', 'changed where it is: still named as it was');
+update public.blocks set body = 'lands note' where folder_id = t.k('lands') and space_id = 'offhome0001' and body = 'Hers';
+select t.says(t.words(t.k('lands'), 'offhome0001'), t.all_by('Claude', 'lands'), '…and Claude''s words, typed again, are Claude''s');
+-- The same words from two AIs: the last to write them. Claude's title, Vera's own, then GPT's, which says what Claude's did.
+select t.vcl();
+select t.task('same', 'offhome0001');
+select t.vera();
+update public.folders set title = 'hers' where id = t.k('same');
+select t.vgp();
+select t.approved(t.k('same'), '{"kind": "title", "title": "same"}');
+select t.move(t.k('same'), 'offhome0001', 'offattic001');
+select t.says(t.words(t.k('same')), 'GPT: same, Claude: same point, Claude: same note', 'the same title from two AIs: the last one''s, filed');
+-- …whoever was first.
+select t.vcl();
+select t.task('turns', 'offhome0001');
+select t.vgp();
+select t.approved(t.k('turns'), '{"kind": "title", "title": "turned"}');
+select t.vcl();
+select t.approved(t.k('turns'), '{"kind": "title", "title": "two"}');
+select t.vcl();
+select t.approved(t.k('turns'), '{"kind": "title", "title": "turned"}');
+select t.vgp();
+select t.approved(t.k('turns'), '{"kind": "title", "title": "three"}');
+select t.vgp();
+select t.approved(t.k('turns'), '{"kind": "title", "title": "turned"}');
+select t.move(t.k('turns'), 'offhome0001', 'offattic001');
+select t.says((public.ai_get_task(t.k('turns'))->'title')::text, t.by('turned', 'GPT', 'ai_title')::text, 'turned by GPT, by Claude, and by GPT again: GPT''s, filed');
+-- She edits both lines: nobody's words match, so the AI that made them is named, wherever they go.
+update public.blocks set body = 'Hers: ' || body where folder_id = t.k('same');
+select t.move(t.k('same'), 'offattic001', 'offclub0001');
+select t.says(t.words(t.k('same'), 'offclub0001'), 'GPT: same, Claude: Hers: same point, Claude: Hers: same note', 'lines she edited: Claude made them');
+reset role;
+select t.is((select count(*) from public.ai_wrote w join public.blocks b on b.id = w.row_id and md5(b.body) = w.words where b.folder_id = t.k('same')), 0,
+  '…and what she made of them isn''t remembered, only that Claude made them');
+set role authenticated;
+
+-- An AI's name is for those who were where it wrote (Minor 2). Wim writes lines of his own with the ids of lines Claude
+-- made where he never was: they're an AI's, and he isn't told whose.
+select t.vcl();
+select t.task('ids', 'offhome0001');
+insert into aiw_k select 'ids ' || b.kind, b.id from public.blocks b where b.folder_id = t.k('ids') and b.space_id = 'offhome0001';
+select t.wim();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offguess001', 'offwim00001', 'Guess', 1, 1);
+insert into public.blocks (id, space_id, folder_id, kind, body, position, created_at) values (t.k('ids check'), 'offwim00001', 'offguess001', 'text', 'ids point', 1, 1), (t.k('ids text'), 'offwim00001', 'offguess001', 'text', 'My guess', 2, 1);
+select t.says(t.words('offguess001'), 'Guess, An AI: ids point, An AI: My guess', 'Wim guesses Vera''s ids: an AI''s, not whose');
+select t.is((select count(*) from public.blocks where folder_id = 'offguess001' and author_ai and author_conn is null), 2, '…nor does the row say');
+-- From Club, where he reads Claude's name on it, he files it to his own: he's still told, also of a line that was edited.
+select t.move(t.k('same'), 'offclub0001', 'offwim00001');
+select t.says(t.words(t.k('same')), 'GPT: same, Claude: Hers: same point, Claude: Hers: same note', 'filed by Wim from Club: named as it was there');
+
+-- Being in a Space counts up to when one left it. Wim leaves Club, and Claude writes there after that; Olive never was in it.
+select t.vcl();
+select t.task('before he left', 'offclub0001');
+select t.wim();
+delete from public.members where space_id = 'offclub0001' and user_id = :wim;
+select t.vcl();
+select t.task('after he left', 'offclub0001');
+select t.wim();
+insert into public.folders (id, space_id, title, created_at, touched_at) values (t.k('before he left'), 'offwim00001', 'before he left', 1, 1), (t.k('after he left'), 'offwim00001', 'after he left', 1, 1);
+select t.is((select count(*) from public.folders where space_id = 'offwim00001' and id = t.k('before he left') and author_conn = t.i('vcl')), 1, 'he left Club: what Claude wrote before that is Claude''s');
+select t.is((select count(*) from public.folders where space_id = 'offwim00001' and id = t.k('after he left') and not author_ai), 1, '…and the same words as it wrote after that are his');
+reset role;
+select t.person(:olive);
+insert into public.spaces (id, name, color, personal) values ('offolive001', 'Olive''s', 't', true);
+set role authenticated;
+insert into public.folders (id, space_id, title, created_at, touched_at) values (t.k('before he left'), 'offolive001', 'before he left', 1, 1);
+select t.is((select count(*) from public.folders where space_id = 'offolive001' and not author_ai), 1, '…as they are Olive''s, who never was in it');
+reset role;
+delete from public.spaces where id = 'offolive001';
+insert into public.members (space_id, user_id, role, display_name) values ('offclub0001', :wim, 'editor', 'Wim');
+set role authenticated;
+
+-- What an old id gets (Minor 1). Vera deletes her private idea; Club has another with its id. GPT, handed hers, acts on it.
+select t.vera();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offgift0001', 'offhome0001', 'A gift', 1, 1), ('offgift0001', 'offclub0001', 'Club gifts', 2, 2);
+select t.vcl();
+select public.ai_hand_off('offgift0001', 'Find it', t.i('vgp'), 'offhome0001');
+select t.vera();
+update public.folders set deleted_at = now() where id = 'offgift0001' and space_id = 'offhome0001';
+select t.vgp();
+select t.refused(format(q, id), 'P0002', :nosuch, case id when 'offgift0001' then 'her private one is deleted: ' else 'one that never was: ' end || q)
+  from unnest('{offgift0001,offnever001}'::text[]) id, unnest(array['select public.ai_claim(%L)', 'select public.ai_get_task(%L)', 'select public.ai_add_note(%L, ''x'')',
+    'select public.ai_ping(''x'', null, %L)', 'select public.ai_release(%L)', 'select public.ai_hand_off(%L, ''x'')', 'select public.ai_propose_edit(%L, ''{"kind": "complete"}'')']) q;
+select t.says(public.ai_get_task('offgift0001', 'offclub0001')->>'space_id', 'offclub0001', '…while Club''s, named, is Club''s');
+
+-- Who moves a message (Minor 3). GPT has one about an idea in Club; Wim, who is in Team with Vera too, makes it look as if
+-- the idea had gone there: Team's has the same id, and he gives Club's the time that one went live as the time it was
+-- deleted. The message isn't about Team's. When Vera moves one herself, it goes along.
+reset role;
+select t.vera();
+insert into public.spaces (id, name, color) values ('offteam0001', 'Team', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('offteam0001', :wim, 'editor', 'Wim');
+set role authenticated;
+select public.set_ai_allowed('offteam0001', true);
+select t.vcl();
+select t.task('steer', 'offclub0001'), t.task('hers', 'offclub0001');
+select public.ai_hand_off(t.k(w), 'About ' || w, t.i('vgp'), 'offclub0001') from unnest('{steer,hers}'::text[]) w;
+select t.wim();
+insert into public.folders (id, space_id, title, created_at, touched_at) values (t.k('steer'), 'offteam0001', 'Do this instead', 1, 1);
+update public.folders set deleted_at = (select x.live_since from public.folders x where x.space_id = 'offteam0001' and x.id = t.k('steer')) where space_id = 'offclub0001' and id = t.k('steer');
+select t.vera();
+select t.move(t.k('hers'), 'offclub0001', 'offteam0001');
+select t.vgp();
+select t.says(t.item(t.inbox(), t.k('steer')), 'offclub0001 "About steer"', 'Wim can''t turn a message about Club''s idea to one of Team''s');
+select t.says(t.item(public.ai_whats_next(100), t.k('steer')), '', '…nor have it listed as work');
+select t.says(t.item(t.inbox(), t.k('hers')), 'offteam0001 hers "About hers"', '…but Vera''s own move takes it along');
+
+-- Nor does a message follow to a Space its person isn't in, whatever time her phone gives the one that's deleted.
+select t.vera();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offtimed001', 'offclub0001', 'Timed', 1, 1), ('offtimed001', 'offteam0001', 'Timed too', 2, 2);
+select t.vcl();
+select public.ai_ping('About timed', t.i('vgp'), 'offtimed001', 'offclub0001');
+select t.wim();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offtimed001', 'offwim00001', 'Wim''s alone', 1, 1);
+reset role;
+create temp table off_at as select live_since from public.folders where id = 'offtimed001' and space_id = 'offwim00001';
+grant select on off_at to authenticated;
+set role authenticated;
+select t.vera();
+update public.folders set deleted_at = (select live_since from off_at) where id = 'offtimed001' and space_id = 'offclub0001';
+select t.vgp();
+select t.says(t.item(t.inbox(), 'offtimed001'), 'offclub0001 "About timed"', 'timed as if it went to Wim''s own: the message didn''t');
+
+-- One that did move, from Home into Club, where AIs can't look now; Team has another with its id. It isn't said to be there.
+select t.vera();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offgift0002', 'offhome0001', 'Hers', 1, 1), ('offgift0002', 'offteam0001', 'Team''s', 2, 2);
+select t.move('offgift0002', 'offhome0001', 'offclub0001');
+select t.vgp();
+select t.refused($$select public.ai_claim('offgift0002')$$, '22023', 'this idea is in a shared Space: look it up again and name its Space', 'moved into Club: GPT must name it');
+select t.vera();
+select public.set_ai_allowed('offclub0001', false);
+select t.vgp();
+select t.refused($$select public.ai_claim('offgift0002')$$, 'P0002', :nosuch, '…but not once Club is closed to AIs, though Team has one');
+select t.vera();
+select public.set_ai_allowed('offclub0001', true);
+
+-- Now all of what's Vera's alone. In Home: a task of Claude's, one line of it edited; an idea of her own, with a line; what
+-- was suggested about it, approved, declined and waiting; a hold let go with a note; messages about it, handed on and not.
+-- About nothing: messages between her, Claude, GPT and the old AI. In Attic: a task, and one filed in Home from there.
+-- In Barn, which she shares with nobody else in it: one she deleted before that, one she filed in Home, and a line that
+-- said something else then.
+select t.vcl();
+select t.task('qz1', 'offhome0001', 'Qz logged title');
+insert into aiw_k select 'qz ' || kind, id from public.blocks where folder_id = t.k('qz1');
+select t.vera();
+update public.blocks set body = 'Qz point edited' where id = t.k('qz check');
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offqzown001', 'offhome0001', 'Qz own title', 3, 3);
+insert into public.blocks (id, space_id, folder_id, kind, body, position, created_at) values ('offqzline01', 'offhome0001', 'offqzown001', 'text', 'Qz own line', 1, 3), ('offqzline02', 'offhome0001', 'offqzown001', 'text', 'Qz own second', 2, 3);
+select t.vgp();
+select t.approved('offqzown001', '{"kind": "block", "was": "Qz own line", "body": "Qz approved line"}');
+select t.vgp();
+insert into aiw_ids select 'qz no', (public.ai_propose_edit('offqzown001', '{"kind": "title", "title": "Qz declined title"}', 'Qz reason one')->>'proposal_id')::uuid;
+insert into aiw_ids select 'qz yes', (public.ai_propose_edit('offqzown001', '{"kind": "title", "title": "Qz waiting title"}', 'Qz reason two')->>'proposal_id')::uuid;
+select public.ai_claim('offqzown001');
+select public.ai_release('offqzown001', 'Qz release note');
+select public.ai_hand_off('offqzown001', 'Qz handed over', t.i('vcl'));
+select public.ai_ping('Qz ping about it', null, 'offqzown001'), public.ai_ping('Qz to Claude alone', t.i('vcl')), public.ai_ping('Qz to Vera alone');
+select t.ai(:vera, 'vera-old');
+select public.ai_ping('Qz from the old one', t.i('vgp'));
+select t.vera();
+select public.decline_proposal(t.i('qz no'), 'Qz why not');
+select public.ai_ping('Qz from Vera', t.i('vgp'));
+select public.disconnect_ai(t.i('vold'));
+select public.set_good_at(t.i('vgp'), 'Letters');
+select t.vcl();
+select t.task('qz2', 'offattic001', 'Qz attic title'), t.task('qz3', 'offattic001', 'Qz filed title');
+select t.task('qz4', 'offbarn0001', 'Qz barn deleted'), t.task('qz5', 'offbarn0001', 'Qz barn filed'), t.task('qz6', 'offbarn0001', 'Qz barn first title');
+select t.vgp();
+select t.approved(t.k('qz6'), '{"kind": "title", "title": "Barn kept"}');
+select t.vgp();
+select t.approved(t.k('qz6'), '{"kind": "block", "was": "qz6 note", "body": "Qz barn earlier"}');
+select t.vgp();
+select t.approved(t.k('qz6'), '{"kind": "block", "was": "Qz barn earlier", "body": "Barn note now"}');
+select t.vgp();
+insert into aiw_ids select 'qz barn', (public.ai_propose_edit(t.k('qz6'), '{"kind": "title", "title": "Qz barn suggested"}', 'Qz barn reason')->>'proposal_id')::uuid;
+select public.ai_ping('Qz barn message', null, t.k('qz6'));
+select t.vera();
+select t.move(t.k('qz3'), 'offattic001', 'offhome0001'), t.move(t.k('qz5'), 'offbarn0001', 'offhome0001');
+update public.folders set deleted_at = now() where id = t.k('qz4');
+update public.blocks set deleted_at = now() where folder_id = t.k('qz4');
+select public.decline_proposal(t.i('qz barn'));
+select public.share_personal('offbarn0001');
+-- A message written about her private idea, which she then moves into Club; and two about Club's ideas, one of which she
+-- files in Home. Wim has some of his own.
+select t.vcl();
+select t.task('qz7', 'offhome0001', 'In Club now'), t.task('qz8', 'offclub0001', 'Stays there'), t.task('qz9', 'offclub0001', 'Hers now');
+select public.ai_hand_off(t.k('qz7'), 'Qz while it was hers', t.i('vgp'));
+select public.ai_hand_off(t.k('qz8'), 'Said in Club', t.i('vgp'), 'offclub0001'), public.ai_hand_off(t.k('qz9'), 'Said in Club too', null, 'offclub0001');
+select t.vera();
+select t.move(t.k('qz7'), 'offhome0001', 'offclub0001'), t.move(t.k('qz9'), 'offclub0001', 'offhome0001');
+select t.wbot();
+select public.ai_ping('Wim''s own ping');
+select t.vcl();
+select public.ai_spaces(); -- (so what goes along has gone)
+select t.says(t.item(t.inbox(), t.k('qz7')) || (select t.item(public.needs_you()->'items', t.k('qz9')) from t.vera()), 'handoff offhome0001 Hers now none "Said in Club too"', 'the message about hers went along');
+-- A suggestion about Club's idea, and one of WimBot's about Wim's own, wait.
+select t.vgp();
+insert into aiw_ids select 'qz club', (public.ai_propose_edit(t.k('qz8'), '{"kind": "complete"}', space => 'offclub0001')->>'proposal_id')::uuid;
+select t.wbot();
+insert into aiw_ids select 'qz wim', (public.ai_propose_edit('offguess001', '{"kind": "complete"}')->>'proposal_id')::uuid;
+-- She deletes Attic: what Claude wrote there goes with it, at once, and what it said about it.
+select t.vcl();
+select public.ai_ping('Qz attic message', null, t.k('qz2'));
+select t.vera();
+\set attic 'array[\'Qz attic message\', \'Qz attic title\', \'qz2 point\', \'qz2 note\']'
+select t.is((t.finds(:attic) like '%ai_wrote%')::int, 1, 'what Claude wrote in Attic is remembered');
+begin;
+delete from public.spaces where id = 'offattic001';
+select t.says(t.finds(:attic), '', 'Attic is deleted: not a word of it is anywhere, nor a hash, in the same transaction');
+commit;
+select t.is((t.finds('{Qz filed title}') like '%folders%ai_wrote%')::int + (t.finds('{Qz filed title}') like '%ai_wrote%')::int, 1 + (t.finds('{Qz filed title}') like '%folders%ai_wrote%')::int, '…but what was filed elsewhere first is remembered there');
+-- An AI can't turn sync off, nor delete a message that way.
+\set qz 'array[\'Qz \', \'Qz logged title\', \'qz1 point\', \'qz1 note\', \'Qz point edited\', \'Qz own title\', \'Qz own line\', \'Qz own second\', \'Qz approved line\', \'Qz declined title\', \'Qz waiting title\', \'Qz reason one\', \'Qz reason two\', \'Qz release note\', \'Qz handed over\', \'Qz ping about it\', \'Qz to Claude alone\', \'Qz to Vera alone\', \'Qz from the old one\', \'Qz from Vera\', \'Qz why not\', \'Qz filed title\', \'qz3 point\', \'qz3 note\', \'Qz barn deleted\', \'Qz barn first title\', \'qz4 point\', \'qz4 note\', \'Qz barn filed\', \'qz5 point\', \'qz5 note\', \'Qz barn earlier\', \'qz6 note\', \'Qz barn suggested\', \'Qz barn reason\', \'Qz barn message\', \'Qz while it was hers\']'
+reset role;
+create temp table qz_was as select t.finds(:qz) as f, (select count(*) from public.inbox where user_id = :vera) as n;
+select t.is((select count(*) from unnest('{public,folders,blocks,inbox,proposals,activity,ai_wrote}'::text[]) x, qz_was where qz_was.f ~ ('\m' || x || '\M')), 6, 'her words are in six tables, so there''s something to find');
+set role authenticated;
+select t.vgp();
+select public.disable_whole();
+select t.refused('select public.forget_private()', '42501', 'not for AI connections', 'an AI can''t have them forgotten');
+reset role;
+select t.is((select count(*) from public.inbox where user_id = :vera) - (select n from qz_was), 0, 'an AI turning sync off: every message is there');
+select t.is((select count(*) from public.spaces where id = 'offhome0001'), 1, '…and her Space');
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+set role authenticated;
+select t.refused('select public.forget_private()', '28000', 'not signed in', 'nor can anyone signed out');
+-- Vera turns it off.
+select t.vera();
+begin;
+select public.disable_whole();
+select t.says(t.finds(:qz), '', 'sync is off: no table has a private word of hers, nor the hash of one');
+commit;
+select t.says(t.finds(:qz), '', '…now or later');
+reset role;
+select t.says((select string_agg(message, ', ' order by message) from public.inbox where user_id = :vera), 'About hers, About steer, About timed, GPT suggests marking this done, Said in Club, Said in Club too', 'what was written about ideas in shared Spaces stays, also of one she filed in Home since');
+select t.is((select count(*) from public.inbox where user_id = :wim), 2, '…and Wim''s own');
+select t.says(t.status(t.i('qz club')) || ', ' || t.status(t.i('qz wim')), 'pending, pending', '…and what''s suggested about Club''s idea, and to Wim');
+select t.is((select count(*) from public.connections where user_id = :vera and (good_at = 'Letters' or revoked_at is not null)), 2, '…and her AIs, with what they''re good at, connected or not');
+select t.is((select count(*) from public.activity where user_id = :vera and space_id is null and actor_user = :vera and summary like '%Old%'), 2, '…and the log''s lines about the one she disconnected');
+select t.is((select count(*) from public.ai_wrote where space_id in ('offhome0001', 'offattic001')) + (select count(*) from public.ai_left where space_id in ('offhome0001', 'offattic001')), 0, 'nothing is remembered of her own Spaces');
+select t.is((select count(*) from public.ai_made where row_id in (t.k('qz check'), t.k('qz text')) and conn_id = t.i('vcl')), 2, '…but the ids of the lines Claude made');
+-- Barn is shared now, and what's live there is remembered: nothing it said before.
+select t.is((select count(*) from public.ai_wrote where space_id = 'offbarn0001'), 3, 'shared in place: only what AIs'' words say there now');
+select t.is((select count(*) from public.ai_made m join public.blocks b on b.id = m.row_id where b.folder_id = t.k('qz6') and m.shared), 2, '…and its lines, that others may have them from now on');
+-- On again: what she had is an AI's as far as ids tell. A title is only known by its words.
+select t.turn_on();
+insert into aiw_res values ('phone qz1', jsonb_build_object('folders', jsonb_build_array(jsonb_build_object('id', t.k('qz1'), 'title', 'Qz logged title', 'created_at', 1, 'touched_at', 1)),
+  'blocks', jsonb_build_array(jsonb_build_object('id', t.k('qz check'), 'folder_id', t.k('qz1'), 'kind', 'check', 'body', 'Qz point edited', 'position', 1, 'created_at', 1),
+    jsonb_build_object('id', t.k('qz text'), 'folder_id', t.k('qz1'), 'kind', 'text', 'body', 'qz1 note', 'position', 2, 'created_at', 1))));
+set role authenticated;
+select t.vera();
+select t.send('qz1', 'offhome0001');
+select t.says(t.words(t.k('qz1')), 'Qz logged title, Claude: Qz point edited, Claude: qz1 note', 'on again: the lines Claude made are Claude''s; its title, which nothing remembers, is bare');
+
+-- A parted idea's line has an id that others can work out: that Claude made it is known for Vera's phone alone. She edits
+-- one and it's parted; sync is turned off and on, and it's still Claude's. Wim, writing that id, gets nothing.
+select t.vcl();
+select t.task('halved', 'offhome0001');
+select t.vera();
+update public.blocks set body = 'Qz halved' where folder_id = t.k('halved') and kind = 'text';
+select t.move(t.k('halved'), 'offhome0001', 'offhome0001', ids => (select jsonb_object_agg(x.id, rpad('offh' || md5(x.id), 28, '0')) from (select t.k('halved') as id union all select b.id from public.blocks b where b.folder_id = t.k('halved')) x));
+insert into aiw_k select 'halved new', rpad('offh' || md5(t.k('halved')), 28, '0');
+insert into aiw_k select 'halved line', b.id from public.blocks b where b.folder_id = t.k('halved new') and b.kind = 'text';
+insert into aiw_k select 'halved point', b.id from public.blocks b where b.folder_id = t.k('halved new') and b.kind = 'check';
+select t.says(t.words(t.k('halved new')), 'Claude: halved, Claude: halved point, Claude: Qz halved', 'parted: the new one is Claude''s, line by line');
+-- And the id it was parted from is no idea of hers now, though Club has one with it.
+update public.folders set deleted_at = now() where id = t.k('halved') and space_id = 'offhome0001';
+insert into public.folders (id, space_id, title, created_at, touched_at) values (t.k('halved'), 'offclub0001', 'halved', 1, 1);
+select t.vcl();
+select t.refused(format('select public.ai_claim(%L)', t.k('halved')), 'P0002', :nosuch, 'parted: the old id is no idea of Vera''s, whatever Club has');
+-- Wim puts a line with one's id and words in Club, bare. She files hers, and has it back: it's Claude's all the same.
+select t.wim();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offbare0001', 'offclub0001', 'Bare', 1, 1);
+insert into public.blocks (id, space_id, folder_id, kind, body, position, created_at) values (t.k('halved point'), 'offclub0001', 'offbare0001', 'check', 'halved point', 1, 1);
+select t.vera();
+select t.move(t.k('halved new'), 'offhome0001', 'offattic001');
+select t.says(t.words(t.k('halved new')), 'Claude: halved, Claude: halved point, Claude: Qz halved', 'filed, with a bare one like it in Club: Claude''s still');
+select t.move(t.k('halved new'), 'offattic001', 'offhome0001');
+select t.vera();
+select t.kept(t.k('halved new'), 'offhome0001');
+select public.disable_whole();
+select t.says(t.finds('{Qz halved}'), '', '…off: not a word');
+select t.turn_on();
+select t.send(t.k('halved new'), 'offhome0001');
+select t.says(t.words(t.k('halved new')), 'halved, Claude: halved point, Claude: Qz halved', '…on: both lines are Claude''s still');
+select t.wim();
+insert into public.blocks (id, space_id, folder_id, kind, body, position, created_at) values (t.k('halved line'), 'offwim00001', 'offguess001', 'text', 'Wim''s own', 3, 1);
+select t.is((select count(*) from public.blocks where id = t.k('halved line') and space_id = 'offwim00001' and not author_ai), 1, 'Wim writes one with that id: his own');
+
+-- A shared Space that went is remembered for 30 days, for the phones that were in it; then until the first call by anyone.
+select t.vcl();
+select t.task('shut', 'offteam0001');
+select t.wim();
+select t.kept(t.k('shut'), 'offteam0001');
+reset role;
+update aiw_res set r = jsonb_set(r, '{blocks}', (select jsonb_agg(case when x->>'kind' = 'text' then x || '{"body": "Edited since"}' else x end) from jsonb_array_elements(r->'blocks') x)) where k = 'phone ' || t.k('shut');
+set role authenticated;
+select t.vera();
+delete from public.spaces where id = 'offteam0001';
+reset role;
+select t.is((select count(*) from public.ai_gone where space_id = 'offteam0001' and forget_at - gone_at between interval '29 days' and interval '31 days'), 1, 'Team is gone, and is to be forgotten in 30 days');
+update public.ai_gone set forget_at = now() + interval '1 minute' where space_id = 'offteam0001';
+select t.person(:olive);
+select public.needs_you();
+select t.is((select count(*) from public.ai_wrote where space_id = 'offteam0001' and row_id = t.k('shut')), 1, 'just before: it''s remembered');
+set role authenticated;
+select t.wim();
+select t.send(t.k('shut'), 'offwim00001');
+select t.says(t.words(t.k('shut')), 'Claude: shut, Claude: shut point, Claude: Edited since', '…and Wim''s phone sends it up: Claude''s, who wrote it where he was, also a line he has changed');
+reset role;
+update public.ai_gone set forget_at = now() - interval '1 minute' where space_id = 'offteam0001';
+select t.is((select count(*) from public.ai_wrote where space_id = 'offteam0001' and row_id = t.k('shut')), 1, 'past it, and nobody has called: still there');
+-- (Someone has made a Space with that id since: what's remembered of theirs isn't touched, and the old one's isn't hers.)
+select t.person(:olive);
+insert into public.spaces (id, name, color) values ('offteam0001', 'Another team', 't');
+set role authenticated;
+insert into public.folders (id, space_id, title, created_at, touched_at) values (t.k('shut'), 'offteam0001', 'shut', 1, 1);
+select t.is((select count(*) from public.folders where id = t.k('shut') and space_id = 'offteam0001' and not author_ai), 1, 'a new Space with the old one''s id: who is in it wasn''t in that one');
+reset role;
+insert into public.ai_wrote (tbl, row_id, words, space_id) values ('folders', 'offother001', 'x', 'offteam0001');
+select t.is((select count(*) from pg_proc p where p.oid = 'public.ai_spaces()'::regprocedure), 1, 'ai_spaces is there');
+set role authenticated;
+select public.ai_spaces();
+reset role;
+select t.is((select count(*) from public.ai_wrote where space_id = 'offteam0001') + (select count(*) from public.ai_left where space_id = 'offteam0001') + (select count(*) from public.ai_gone where space_id = 'offteam0001'), 1,
+  'the first call, by anyone: all of it is forgotten, but what''s of the new Space');
+select t.is((select count(*) from public.ai_wrote where row_id = t.k('shut') and space_id = 'offwim00001'), 1, '…but what Wim has of it is remembered with his');
+delete from public.spaces where id = 'offteam0001';
+
+-- Whatever goes wrong as something is noted or forgotten, everything still goes, and what couldn't be forgotten is, by the
+-- next call.
+select t.turn_on();
+set role authenticated;
+select t.vcl();
+select t.task('stuck', 'offattic001');
+reset role;
+create trigger t_broken before delete on public.ai_wrote for each statement execute function t.forgets();
+create trigger t_broken before insert on public.ai_theirs for each statement execute function t.forgets();
+create trigger t_broken before insert on public.ai_left for each statement execute function t.forgets();
+set role authenticated;
+select t.vera();
+delete from public.spaces where id = 'offattic001';
+select t.is((select count(*) from public.spaces where id = 'offattic001'), 0, 'forgetting is broken: Attic is still deleted');
+reset role;
+drop trigger t_broken on public.ai_wrote;
+select t.is((select count(*) from public.ai_wrote where space_id = 'offattic001'), 3, '…though what''s remembered of it isn''t gone');
+select t.person(:olive);
+select public.ai_spaces();
+select t.is((select count(*) from public.ai_wrote where space_id = 'offattic001'), 0, '…the next call forgets it');
+create trigger t_broken before insert or delete on public.ai_gone for each statement execute function t.forgets();
+create trigger t_broken before delete on public.ai_wrote for each statement execute function t.forgets();
+select t.turn_on();
+set role authenticated;
+select t.vera();
+delete from public.spaces where id = 'offattic001';
+select t.is((select count(*) from public.spaces where id = 'offattic001'), 0, '…also when that can''t be noted');
+reset role;
+drop trigger t_broken on public.ai_gone;
+drop trigger t_broken on public.ai_wrote;
+drop trigger t_broken on public.ai_theirs;
+drop trigger t_broken on public.ai_left;
+
+-- Whose words they were counts for each person alone. Vera has an idea of her own in Attic; Club's has the same id, and
+-- WimBot, let in by Wim, gives it her very title. She deletes Attic, and Wim files Club's: WimBot's, though not for Vera.
+select t.turn_on();
+set role authenticated;
+select t.vera();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offequal001', 'offattic001', 'Equal words', 1, 1);
+select t.wim();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offequal001', 'offclub0001', 'Other', 1, 1);
+select t.wbot();
+insert into aiw_ids select 'equal', (public.ai_propose_edit('offequal001', '{"kind": "title", "title": "Equal words"}', null, 'offclub0001')->>'proposal_id')::uuid;
+select t.wim();
+select public.approve_proposal(t.i('equal'));
+select t.vera();
+delete from public.spaces where id = 'offattic001';
+select t.wim();
+select t.move('offequal001', 'offclub0001', 'offwim00001');
+select t.says(t.words('offequal001'), 'WimBot: Equal words', 'Vera left the same words, bare: for Wim they''re still WimBot''s');
+select t.vera();
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offequal001', 'offhome0001', 'Equal words', 1, 1);
+select t.says(t.words('offequal001', 'offhome0001'), 'Equal words', '…and for her, her own');
+-- A shared Space that everyone else has left, made her own again: what it says goes with it like any other of hers.
+reset role;
+insert into public.spaces (id, name, color, ai_allowed) values ('offagain001', 'Again', 't', true);
+insert into public.members (space_id, user_id, role, display_name) values ('offagain001', :wim, 'editor', 'Wim');
+set role authenticated;
+select t.vcl();
+select t.task('again off', 'offagain001');
+select t.wim();
+delete from public.members where space_id = 'offagain001' and user_id = :wim;
+select t.vera();
+reset role;
+update public.spaces set personal = true where id = 'offagain001';
+set role authenticated;
+select t.is((select count(*) from public.spaces where id = 'offagain001' and personal), 1, 'Again is hers alone again');
+select public.disable_whole();
+select t.says(t.finds('{again off,again off point,again off note}'), '', '…and none of its words are left once sync is off');
+reset role;
+
+-- Nor does anything keep an account from being deleted. Xan has one Space to himself, and one that's gone that nobody else
+-- was in, with an AI's task in each.
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000b7');
+select t.person('00000000-0000-0000-0000-0000000000b7');
+insert into public.spaces (id, name, color, personal) values ('offxan00001', 'Xan''s', 't', true), ('offxan00002', 'Alone', 't', false);
+update public.spaces set ai_allowed = true where id = 'offxan00002';
+set role authenticated;
+select public.connect_ai('xan-ai', 'Xan''s AI', 'other');
+select t.ai('00000000-0000-0000-0000-0000000000b7', 'xan-ai');
+select t.task('xan 1', 'offxan00001'), t.task('xan 2', 'offxan00002');
+select t.person('00000000-0000-0000-0000-0000000000b7');
+delete from public.spaces where id = 'offxan00002';
+reset role;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+create trigger t_broken before delete on public.ai_wrote for each statement execute function t.forgets();
+create trigger t_broken before update or delete on public.ai_made for each row execute function t.forgets();
+delete from auth.users where id = '00000000-0000-0000-0000-0000000000b7';
+select t.is((select count(*) from auth.users where id = '00000000-0000-0000-0000-0000000000b7') + (select count(*) from public.spaces where id like 'offxan%'), 0, 'forgetting is broken: Xan''s account is still deleted');
+drop trigger t_broken on public.ai_wrote;
+drop trigger t_broken on public.ai_made;
+delete from public.ai_wrote where space_id like 'offxan%';
+delete from public.ai_gone where space_id like 'offxan%';
+
+-- Vera's account is deleted, with sync on again. Before that: a Space of hers, Den, that was shared with nobody in it but
+-- her, and that she deleted; Fair, where Wim was, that she deleted; and Club, hers too, with Wim in it; and Loft, Wim's,
+-- which she left with words of her own there. All have a task of Claude's. Then nothing that only she could see is
+-- anywhere, nor is she.
+select t.turn_on();
+insert into public.spaces (id, name, color) values ('offden00001', 'Den', 't'), ('offfair0001', 'Fair', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('offfair0001', :wim, 'editor', 'Wim');
+select t.wim();
+insert into public.spaces (id, name, color) values ('offloft0001', 'Loft', 't');
+insert into public.members (space_id, user_id, role, display_name) values ('offloft0001', :vera, 'editor', 'Vera');
+update public.spaces set ai_allowed = true where id like 'off%' and not personal;
+set role authenticated;
+select t.vcl();
+select t.task('den', 'offden00001', 'Qz den title'), t.task('fair', 'offfair0001'), t.task('club', 'offclub0001'), t.task('loft', 'offloft0001'), t.task('home', 'offhome0001', 'Qz home title');
+select public.ai_ping('Qz last ping');
+select t.wbot();
+select t.task('barrel', 'offloft0001');
+select t.vera();
+update public.blocks set body = 'Edited in Club' where folder_id = t.k('club') and kind = 'text';
+insert into public.folders (id, space_id, title, created_at, touched_at) values (t.k('barrel'), 'offclub0001', 'barrel', 1, 1);
+select t.wim();
+select t.kept(t.k('fair'), 'offfair0001'), t.kept(t.k('club'), 'offclub0001'), t.kept(t.k('loft'), 'offloft0001');
+delete from public.members where space_id = 'offloft0001' and user_id = :vera;
+select t.vera();
+delete from public.spaces where id in ('offden00001', 'offfair0001');
+reset role;
+select t.is((select count(*) from public.ai_wrote where space_id = 'offden00001'), 3, 'Den is gone, and remembered for her phone');
+select t.is((select count(*) from public.ai_left where user_id = :vera and space_id in ('offden00001', 'offfair0001', 'offloft0001')), 3, 'she''s noted as having been in three');
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+delete from auth.users where id = :vera;
+select t.is((select count(*) from auth.users where id = :vera), 0, 'her account is gone');
+select t.says(t.finds(:qz || array['Qz den title', 'den point', 'den note', 'Qz home title', 'home point', 'home note', 'Qz last ping', 'Qz halved', 'Letters', 'About hers', 'Said in Club']), '', 'nothing that only she could see is anywhere, nor its hash');
+select t.is((select count(*) from public.connections where user_id = :vera or name in ('Claude', 'GPT', 'Old') and id in (t.i('vcl'), t.i('vgp'), t.i('vold'))) + (select count(*) from public.activity where user_id = :vera or summary like '%"Old"%'), 0, 'her AIs, with what they''re good at, are gone, and her log');
+-- (Who first made a row, and who last changed it, stay on rows in others'' Spaces, as before: 20261019000001_shared_spaces.sql.)
+select t.is((select count(*) from public.ai_left where user_id = :vera) + (select count(*) from public.ai_theirs where user_id = :vera) + (select count(*) from public.ai_made where person = :vera or conn_id in (t.i('vcl'), t.i('vgp'))), 0, 'nothing remembered names her, or an AI of hers as having made a line');
+select t.is((select count(*) from public.ai_wrote where space_id in ('offden00001', 'offhome0001', 'offbarn0001')) + (select count(*) from public.ai_gone where space_id in ('offden00001', 'offhome0001', 'offbarn0001')), 0, 'what was remembered of Spaces nobody else was in is gone, also of the one that went before');
+select t.is((select count(*) from public.ai_made where row_id in (t.k('qz check'), t.k('qz text'), t.k('ids check'))), 0, '…with the ids of lines only she had');
+-- Wim's phone sends up what he had from hers, one line of it changed by him since. It's an AI's, whichever it was.
+update aiw_res set r = jsonb_set(r, '{blocks}', (select jsonb_agg(case when x->>'kind' = 'text' then x || '{"body": "Edited by Wim"}' else x end) from jsonb_array_elements(r->'blocks') x)) where k = 'phone ' || t.k('fair');
+set role authenticated;
+select t.wim();
+select t.send(t.k(w), 'offwim00001') from unnest('{fair,club,loft}'::text[]) w;
+select t.says(t.words(t.k('fair')), 'An AI: fair, An AI: fair point, An AI: Edited by Wim', 'Fair''s, from Wim''s phone: an AI''s');
+select t.says(t.words(t.k('club')), 'An AI: club, An AI: club point, An AI: Edited in Club', '…Club''s too, also the line Vera had edited');
+select t.says(t.words(t.k('loft'), 'offwim00001'), t.all_by('An AI', 'loft'), '…and Loft''s');
+-- One he had before from Claude, changed and put back: it names no AI any more, and that stops nothing.
+update public.blocks set body = 'x' where folder_id = t.k('shut') and space_id = 'offwim00001' and body = 'shut point';
+update public.blocks set body = 'shut point' where folder_id = t.k('shut') and space_id = 'offwim00001' and body = 'x';
+select t.says(t.words(t.k('shut')), 'An AI: shut, An AI: shut point, An AI: Edited since', 'put back once Claude is gone: an AI''s');
+reset role;
+select set_config('request.jwt.claim.sub', '', false), set_config('request.jwt.claims', '', false);
+delete from auth.users where id = :wim;
+select t.is((select count(*) from public.ai_wrote where space_id like 'off%' and space_id <> 'offteam0001') + (select count(*) from public.ai_left where space_id like 'off%' and space_id <> 'offteam0001') + (select count(*) from public.ai_gone where space_id like 'off%' and space_id <> 'offteam0001'), 0, 'and with Wim''s, the last of it (Olive had a Team besides)');
 
 -- ── Leave nothing behind ───────────────────────────────────────────────────────────────────────────────────────────
 -- Deleting the accounts deletes everything of theirs, connections and log included.

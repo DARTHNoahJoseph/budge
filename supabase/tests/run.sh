@@ -443,6 +443,32 @@ for change in title remove; do
   [ "$r" = "$want" ] || fail "file race: a suggestion ($change) approved as its idea was filed: '$r', want '$want'"
 done
 echo "ok file race: a suggestion on an idea filed as it's approved is approved there"
+# 5) Dora turns sync off as her other phone approves a suggestion in Home. Turning it off waits for the row being changed,
+# and what was suggested isn't remembered after it, though it was written once Home was on its way out.
+dora="select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000d7', false), set_config('request.jwt.claims', '', false);"
+psql -X >/dev/null <<SQL
+insert into auth.users (id) values ('00000000-0000-0000-0000-0000000000d7');
+$dora
+insert into public.spaces (id, name, color, personal) values ('spacedora01', 'Home', 't', true);
+insert into public.folders (id, space_id, title, created_at, touched_at) values ('offrace0001', 'spacedora01', 'Old', 1, 1);
+set role authenticated;
+select public.connect_ai('dora-ai', 'Dora''s', 'other');
+SQL
+dora="$dora set role authenticated;"
+p=$(psql -X -At -c "select set_config('request.jwt.claims', '{\"sub\": \"00000000-0000-0000-0000-0000000000d7\", \"role\": \"authenticated\", \"client_id\": \"dora-ai\"}', false); set role authenticated;" \
+  -c "select public.ai_propose_edit('offrace0001', '{\"kind\": \"title\", \"title\": \"Dora and the lawyer\"}')->>'proposal_id'" | tail -1)
+psql -X -c "$dora" -c "begin; select public.approve_proposal('$p'); select pg_sleep(2); commit;" >"$dir/file1.out" 2>&1 &
+a=$!
+sleeping
+psql -X -c "$dora" -c "select public.disable_whole()" >"$dir/file2.out" 2>&1 &
+b=$!
+locked 1
+wait $a || fail "file race: approving got: $(cat "$dir/file1.out")"
+wait $b || fail "file race: turning sync off got: $(cat "$dir/file2.out")"
+wait
+r=$(psql -X -At -c "select (select count(*) from public.spaces where id = 'spacedora01') || ' ' || (select count(*) from public.ai_wrote where row_id = 'offrace0001')")
+[ "$r" = "0 0" ] || fail "file race: sync turned off as a suggestion was approved: Spaces and words left are '$r', want '0 0'"
+echo "ok file race: sync turned off as a suggestion is approved leaves none of its words"
 
 # People's phones against this server: the app's real store and sync engine, with their pulls and batches sent to the
 # functions above. Last, and one file after the other: they count the sessions that wait on a lock. The second makes its

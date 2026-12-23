@@ -30,7 +30,10 @@
 -- the idea does. All of that only where the idea itself went: one that merely has its id isn't enough.
 --
 -- An AI's words stay the AI's. A phone sends rows again, in another Space or after the first is gone, and can't say who
--- wrote them; so what an AI wrote is remembered by its id, and marked again when it comes back.
+-- wrote them; so what an AI wrote is remembered by its id, and marked again when it comes back. Only an AI's words are
+-- remembered so, as a hash, and only while its Space is there, or for 30 days more if others were in it: turning
+-- whole-Budge sync off, or deleting the account, leaves none of what only the person could see. It clears their private
+-- messages too.
 --
 -- Adding freely. An AI logs a task and adds a note without asking. Each line, and each title, says that an AI wrote it,
 -- and which, wherever the idea goes; each addition is in the log, and the person can undo it from there.
@@ -327,7 +330,9 @@ create index work_held on public.work (space_id, folder_id) where state in ('cla
 -- Pings and handoffs, to the person (to_conn null) or to one of their AIs. Every item belongs to one person's inbox
 -- system (user_id): the person reads all of it, each of their AIs only what's addressed to it, and nobody else any of
 -- it. A message about an idea names it, and its Space. handed_off says it came with a task handed over, rather than
--- being a ping. Only the functions below write here, and nothing deletes an item but its account (or its Space) going.
+-- being a ping. about_shared says it was written about an idea in a shared Space, wherever that is now (note_shared);
+-- any other is private, and goes when its person turns whole-Budge sync off (forget_private). Only the functions below
+-- write here, and nothing else deletes an item but its account, or its Space, going.
 create table public.inbox (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -338,6 +343,7 @@ create table public.inbox (
   folder_id text,
   message text not null check (length(message) between 1 and 2000),
   handed_off boolean not null default false,
+  about_shared boolean not null default false,
   created_at timestamptz not null default now(),
   read_at timestamptz,
   done_at timestamptz
@@ -346,6 +352,15 @@ create index inbox_user on public.inbox (user_id, created_at);
 create index inbox_to on public.inbox (to_conn);
 create index inbox_from on public.inbox (from_conn);
 create index inbox_space on public.inbox (space_id);
+
+-- Settles about_shared as an item, or a suggestion, is written.
+create function public.note_shared() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  new.about_shared := exists (select 1 from public.spaces s where s.id = new.space_id and not s.personal);
+  return new;
+end $$;
+create trigger note_shared before insert on public.inbox for each row execute function public.note_shared();
 
 -- How the log names an actor: an AI by the name its person gave it; a person by the name they go by in that Space,
 -- else "Someone". (plpgsql keeps its plans, where sql would plan it again for every item of a list.) Internal.
@@ -379,13 +394,16 @@ end $$;
 -- given; if not, only in a Space of the caller's own. One that's live only in a shared Space must be named with it: an
 -- idea's id outlives its move, so an AI that knew it as its person's alone would put what's meant for them where others
 -- read it, and nothing on the server need be left to say it was ever theirs (sync turned off, or the Space deleted).
--- Every list says each idea's Space. And an id is its phone's to choose, so one can be live in two of their own Spaces (a
--- move half pulled): then the caller must say which. Internal: every function that works on a task asks this first.
+-- Every list says each idea's Space. But if the caller had one with that id that was deleted, and didn't go there
+-- (moved_to), it's no such idea: the shared one is another. And an id is its phone's to choose, so one can be live in two of
+-- their own Spaces (a move half pulled): then the caller must say which. Internal: every function that works on a task
+-- asks this first.
 create function public.task_row(folder_id text, space text default null) returns public.folders
 language plpgsql stable security definer set search_path = '' as $$
 #variable_conflict use_column
 declare
   f public.folders;
+  homes text[];
 begin
   select r.* into strict f from public.folders r join public.spaces s on s.id = r.space_id
     where r.id = task_row.folder_id and r.deleted_at is null and public.ai_can_see(r.space_id)
@@ -395,7 +413,12 @@ exception
   when no_data_found then
     if task_row.space is null and exists (select 1 from public.folders r where r.id = task_row.folder_id and r.deleted_at is null
         and public.ai_can_see(r.space_id)) then
-      raise exception 'this idea is in a shared Space: look it up again and name its Space' using errcode = '22023';
+      homes := public.own_spaces(auth.uid());
+      if not exists (select 1 from public.folders r where r.id = task_row.folder_id and r.space_id = any (homes))
+         or exists (select 1 from public.folders r cross join lateral public.moved_to(auth.uid(), r.space_id, r.id) m
+           where r.id = task_row.folder_id and r.space_id = any (homes) and m.idea = r.id and public.ai_can_see(m.space)) then
+        raise exception 'this idea is in a shared Space: look it up again and name its Space' using errcode = '22023';
+      end if;
     end if;
     raise exception 'no such idea' using errcode = 'P0002';
   when too_many_rows then raise exception 'this idea is in more than one Space, so say which' using errcode = '22023';
@@ -545,7 +568,7 @@ end $$;
 -- gone by the time anyone looks. Before that, work goes along with what the person filed (follow_ideas); after it, every
 -- hold nobody can work on any more is freed (drop_holds), and every one on an idea that's done, whose claim is left to
 -- it even if it ran out: what's done isn't open. Tasks are locked in key order, so calls running at once queue rather
--- than deadlock. Internal.
+-- than deadlock. Last, what's remembered of a Space that went 30 days ago is forgotten (forget_old). Internal.
 create function public.expire_claims() returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -563,12 +586,13 @@ begin
       jsonb_build_object('connection', w.holder_conn));
   end loop;
   perform public.drop_holds(mine);
+  perform public.forget_old();
 end $$;
 
 -- The functions an AI works through, and a person's own session too (then the actor is the person). Each one, in
 -- order: notes who's asking (me_conn, which refuses an AI that's cut off, and takes its connection's lock first),
 -- drops claims that ran out, finds the idea as the caller may see it, then locks its work row. None is stable (each
--- writes), and none deletes anything.
+-- writes), and none deletes anything of anyone's.
 
 -- Claims idea folder_id (in Space `space`, which must be said unless it's in just one of the caller's own: task_row)
 -- for the caller, for 30 minutes (a person's claim has no end), and returns its work row. Claiming what you hold renews
@@ -828,7 +852,8 @@ end $$;
 --   - its Space is deleted, by its owner or with their account: for everyone in it. That's before the delete, since
 --     what's in a Space goes with it, and then nothing says any more what was in it, or who. (Work about an idea that
 --     was filed elsewhere, while it was that person's own, goes along first: follow_ideas. If it can't, for a reason that
---     would have the phone drop its write, that's let go too.)
+--     would have the phone drop its write, that's let go too. A message about an idea there that was written while the
+--     idea was in a shared Space stays, about no idea now: it isn't private, see inbox.)
 -- security definer: whoever makes the write, the copies that stay can be in Spaces they aren't in.
 create function public.keep_copies() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -848,6 +873,7 @@ begin
       exception when data_exception or integrity_constraint_violation or syntax_error_or_access_rule_violation then
         null;
       end;
+      update public.inbox n set space_id = null, folder_id = null where n.space_id = old.id and n.about_shared;
     end if;
   end if;
   return old;
@@ -995,48 +1021,142 @@ create trigger keep_author before insert or update on public.blocks for each row
 create trigger keep_author before insert or update on public.folders for each row execute function public.keep_author();
 
 -- What AIs have written, remembered by the ids of its lines and titles, so that it's still known as theirs when it comes
--- back. A phone moves an idea by writing it anew, with the same ids, and sends what it has again when whole-Budge sync is
--- turned off and on, when its person leaves a Space or is removed, or when sharing stops; and it can't say who wrote
--- what. By then the rows it came from can be gone, with their Space. So this has no foreign keys: it outlives the Space
--- (space_id) and the connection (conn_id; one that's gone is "An AI"). There's one row for each id, what it said there
--- (`words`, a hash of it) and the Space it said it in; never one that says nothing, which could be anyone's.
---   made: an AI made the line, so its id, which the server chose, is only ever that line's;
---   had: people who were in the Space and are out of it now, or whose Space it was: their phones may send the words again;
---   theirs: people who left some Space with a copy of the same words that had no mark: they may be sending their own.
--- When an account is deleted, what's remembered of its Spaces goes with them, unless someone else was in one.
--- Internal: no API role may read or write it, or call what does.
+-- back. A phone moves an idea by writing it anew, with the same ids, and sends what it has again when its person leaves a
+-- Space or is removed, or when sharing stops; and it can't say who wrote what. By then the rows it came from can be gone,
+-- with their Space.
+-- One row for what an AI wrote (`words`, a hash of it), as the line or title it's in, the Space, and which AI; `since`
+-- when it was first there, and `last` when that AI last wrote it there. Only an AI's words are ever here, never a
+-- person's: what a person makes of an AI's line isn't, nor is one that says nothing.
+-- It goes with its Space if that was one person's own: turning whole-Budge sync off leaves none of it. A shared Space's
+-- stays for 30 days after the Space goes, since the phones that were in it may send their copies again (forget_old).
+-- (No foreign keys to those, then: it can outlive the Space, and the connection. One that's gone is "An AI".)
+-- This and the four tables below are internal: no API role may read or write them, or call what does.
 create table public.ai_wrote (
+  id bigint generated always as identity primary key,
   tbl text not null check (tbl in ('folders', 'blocks')),
   row_id text not null,
   words text not null,
   space_id text not null,
   conn_id uuid,
-  made boolean not null default false,
-  had uuid[] not null default '{}',
-  theirs uuid[] not null default '{}',
-  primary key (tbl, row_id, words, space_id)
+  since timestamptz not null default clock_timestamp(),
+  last timestamptz not null default clock_timestamp(),
+  unique nulls not distinct (tbl, row_id, words, space_id, conn_id)
 );
 create index ai_wrote_space on public.ai_wrote (space_id);
-alter table public.ai_wrote enable row level security;
-revoke all on public.ai_wrote from public, anon, authenticated;
 
--- Remembers a line or a title that's marked as an AI's, however it came to be. (One an AI made needs no second row in a
--- Space, whatever it says since.)
+-- The lines an AI made, by id alone, and which AI. The server chose the id, so it's only ever that line's, whatever a
+-- person has made of it since. But a parted idea's line has an id its phone made (src/logic/sync/keep.ts), which others
+-- can work out: that one counts only for the person whose it is (`person`; null: anyone). `shared` says it has been in a
+-- shared Space, so others may have it.
+create table public.ai_made (
+  row_id text not null,
+  person uuid references auth.users (id) on delete cascade,
+  conn_id uuid,
+  shared boolean not null default false,
+  unique nulls not distinct (row_id, person)
+);
+create index ai_made_conn on public.ai_made (conn_id);
+create index ai_made_person on public.ai_made (person) where person is not null;
+
+-- Who left a shared Space (or was in it when it went), and when. Their phones may send again what was there by then.
+create table public.ai_left (
+  space_id text not null,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  left_at timestamptz not null default clock_timestamp(),
+  primary key (space_id, user_id)
+);
+create index ai_left_user on public.ai_left (user_id);
+
+-- The shared Spaces that are gone, since when, and when to forget what's remembered of each (forget_old).
+create table public.ai_gone (
+  space_id text primary key,
+  gone_at timestamptz not null default clock_timestamp(),
+  forget_at timestamptz not null default clock_timestamp() + interval '30 days'
+);
+create index ai_gone_forget on public.ai_gone (forget_at);
+
+-- Who left some Space with a copy of the very same words that had no mark: they may be sending their own.
+create table public.ai_theirs (
+  wrote_id bigint not null references public.ai_wrote (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  primary key (wrote_id, user_id)
+);
+create index ai_theirs_user on public.ai_theirs (user_id);
+
+alter table public.ai_wrote enable row level security;
+alter table public.ai_made enable row level security;
+alter table public.ai_left enable row level security;
+alter table public.ai_gone enable row level security;
+alter table public.ai_theirs enable row level security;
+revoke all on public.ai_wrote, public.ai_made, public.ai_left, public.ai_gone, public.ai_theirs from public, anon, authenticated;
+revoke all on sequence public.ai_wrote_id_seq from public, anon, authenticated;
+
+-- Remembers that AI c wrote `says` as the line or title rid, in Space sid. Internal: for the functions an AI writes
+-- through, and remember_words.
+create function public.ai_said(kind text, rid text, says text, sid text, c uuid) returns void
+language sql security definer set search_path = '' as $$
+  insert into public.ai_wrote (tbl, row_id, words, space_id, conn_id) select kind, rid, md5(says), sid, c where says <> ''
+    on conflict (tbl, row_id, words, space_id, conn_id) do update set last = clock_timestamp()
+$$;
+
+-- Remembers that AI c made these lines, in Space sid, and what it wrote in them. Internal, as above.
+create function public.ai_made_lines(ids text[], sid text, c uuid) returns void
+language sql security definer set search_path = '' as $$
+  insert into public.ai_made (row_id, conn_id, shared) select b.id, c, not s.personal
+    from public.blocks b join public.spaces s on s.id = b.space_id where b.space_id = sid and b.id = any (ids)
+    on conflict (row_id, person) do nothing;
+  select public.ai_said('blocks', b.id, b.body, sid, c) from public.blocks b where b.space_id = sid and b.id = any (ids);
+$$;
+
+-- Whether person u was in Space sid at `at`, or later: in it now, or when they left it, or it went. (Ids are anyone's to
+-- choose, so a Space made since with the same id as one that's gone isn't that one.) Internal.
+create function public.was_in(u uuid, sid text, at timestamptz) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.members m where m.space_id = sid and m.user_id = u
+      and not exists (select 1 from public.ai_gone g where g.space_id = sid and g.gone_at >= at))
+    or exists (select 1 from public.ai_left l where l.space_id = sid and l.user_id = u and l.left_at >= at)
+$$;
+
+-- The line or title in a Space of person u's own that a parted one, rid, was, if an AI wrote it: a parted one has a new id,
+-- 28 characters long where a phone's own are not, and says the same, made in the same millisecond. Internal.
+create function public.ai_parted(u uuid, kind text, rid text, made_at bigint, says text, out was text, out conn uuid)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if kind = 'folders' then
+    select x.id, x.author_conn into was, conn from public.folders x where x.created_at = made_at and x.author_ai and x.title = says and x.id <> rid
+      and x.space_id = any (public.own_spaces(u)) limit 1;
+  else
+    select x.id, x.author_conn into was, conn from public.blocks x where x.created_at = made_at and x.author_ai and x.body = says and x.id <> rid
+      and x.space_id = any (public.own_spaces(u)) limit 1;
+  end if;
+end $$;
+
+-- Once a person has written a line or a title that's marked as an AI's (keep_author_known), remembers it where it is now.
+-- Only what the AI wrote: if the person has changed it, nothing's remembered but, for a parted line, whose it is.
 create function public.remember_words() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
   kind constant text := tg_table_name; -- (as text: compared as the name it is, the index can't be used)
   says text;
-  ai_made boolean;
+  it text := new.id;
+  m public.ai_made;
 begin
   if tg_table_name = 'folders' then says := new.title; else says := new.body; end if;
-  if says = '' then return null; end if;
-  ai_made := exists (select 1 from public.ai_wrote x where x.tbl = kind and x.row_id = new.id and x.made);
-  if ai_made and exists (select 1 from public.ai_wrote x where x.tbl = kind and x.row_id = new.id and x.space_id = new.space_id) then
-    return null;
+  if length(new.id) = 28 and not exists (select 1 from public.ai_wrote x where x.tbl = kind and x.row_id = new.id) then
+    it := coalesce((public.ai_parted(auth.uid(), kind, new.id, new.created_at, says)).was, new.id);
+    if kind = 'blocks' then
+      select * into m from public.ai_made x where x.row_id = it and (x.person is null or x.person = auth.uid()) order by x.person limit 1;
+      if found then
+        insert into public.ai_made (row_id, person, conn_id) values (new.id, auth.uid(), m.conn_id) on conflict do nothing;
+      end if;
+    end if;
   end if;
-  insert into public.ai_wrote (tbl, row_id, words, space_id, conn_id, made)
-    values (kind, new.id, md5(says), new.space_id, new.author_conn, ai_made) on conflict do nothing;
+  if exists (select 1 from public.ai_wrote x where x.tbl = kind and x.row_id = it and x.words = md5(says)) then
+    perform public.ai_said(kind, new.id, says, new.space_id, new.author_conn);
+  end if;
+  if kind = 'blocks' and exists (select 1 from public.spaces s where s.id = new.space_id and not s.personal) then
+    update public.ai_made x set shared = true where x.row_id = new.id and not x.shared;
+  end if;
   return null;
 end $$;
 create trigger remember_words after insert on public.blocks for each row
@@ -1048,18 +1168,21 @@ create trigger remember_words after insert on public.folders for each row
 create trigger remember_words_again after update on public.folders for each row
   when (new.author_ai and (not old.author_ai or new.title is distinct from old.title)) execute function public.remember_words();
 
--- Marks what a person writes, if it's known to be an AI's (ai_wrote):
---   - a line an AI made: always, whatever it says and wherever it's written;
---   - else, only if the words are the same, and only if they can't be the writer's own. Ids are anyone's to choose, and
---     everyone in a Space sees them, so another member can have an AI of theirs write someone's words under the same id
---     in a Space they share. So the words must have been somewhere the writer is, or was (had); and the writer has left
---     nowhere with a copy of them that had no mark (theirs), and can see no other copy without one that says the same,
---     or that's live. If the server can't tell, the words are left bare.
+-- Marks what a person writes, if it's known to be an AI's:
+--   - a line an AI made (ai_made): always, whatever it says and wherever it's written;
+--   - else, only if an AI wrote those very words there (ai_wrote), and only if they can't be the writer's own. Ids are
+--     anyone's to choose, and everyone in a Space sees them, so another member can have an AI of theirs write someone's
+--     words under the same id in a Space they share. So the words must have been somewhere the writer is, or was
+--     (was_in); and the writer has left nowhere with a copy of them that had no mark (ai_theirs), and can see no other
+--     copy without one that says the same, or that's live. If the server can't tell, the words are left bare.
 --     A line or a title changed where it is, and then back, is marked only by what was in that very Space, or in one of
 --     the writer's own, where nobody else can write.
--- And an idea parted from a shared copy (src/logic/sync/keep.ts) has new ids, 28 characters long where a phone's own are
--- not. Such a line or title, in a Space of the writer's own, is an AI's if one in a Space of theirs says exactly the
--- same and was made in the same millisecond.
+-- And an idea parted from a shared copy: such a line or title, in a Space of the writer's own, is an AI's if the one it
+-- was is (ai_parted).
+-- It's named after the AI that wrote those words, the last to, also if they come over a line that's marked already; if
+-- none did, since a person has changed them, after the one that made the line. But only if the AI is the writer's, or the writer is or was in a Space where it wrote that, or
+-- is in one where the line names it: else it's "An AI", or anyone who knew a line's id could learn what someone calls
+-- theirs.
 -- It never stops the write: a connection that's just being deleted isn't named. A deleted row needs no mark. security
 -- definer: it reads rows past row-level security, only as above. (Its name puts it after keep_author.)
 create function public.keep_author_known() returns trigger
@@ -1068,24 +1191,43 @@ declare
   u constant uuid := auth.uid();
   kind constant text := tg_table_name; -- (as text, as above)
   says text;
-  ai public.ai_wrote;
+  maker uuid;
+  made boolean := false;
   known boolean;
   bare boolean := false; -- a copy the writer can see, without a mark: it may be the one they're sending
   c uuid;
 begin
-  if tg_table_name = 'folders' then says := new.title; else says := new.body; end if;
+  if tg_table_name = 'folders' then
+    says := new.title;
+  else
+    says := new.body;
+    select x.conn_id into maker from public.ai_made x where x.row_id = new.id and (x.person is null or x.person = u) order by x.person limit 1;
+    made := found;
+  end if;
   -- (Nearly every row is neither known nor of a parted idea, and is done here.)
-  if length(new.id) <> 28 and not exists (select 1 from public.ai_wrote x where x.tbl = kind and x.row_id = new.id) then
+  if not made and length(new.id) <> 28 and not exists (select 1 from public.ai_wrote x where x.tbl = kind and x.row_id = new.id) then
     return new;
   end if;
-  select * into ai from public.ai_wrote x where x.tbl = kind and x.row_id = new.id
-      and (x.made or (x.words = md5(says) and case when tg_op = 'UPDATE' and old.deleted_at is null
-        then x.space_id = new.space_id or x.space_id = any (public.own_spaces(u))
-        else u <> all (x.theirs) and (u = any (x.had) or public.is_member(x.space_id)) end))
-    order by x.made desc, x.conn_id is null limit 1;
+  select x.conn_id into c from public.ai_wrote x where x.tbl = kind and x.row_id = new.id and x.words = md5(says)
+      and public.was_in(u, x.space_id, x.since)
+      and case when tg_op = 'UPDATE' and old.deleted_at is null then x.space_id = new.space_id or x.space_id = any (public.own_spaces(u))
+        else not exists (select 1 from public.ai_theirs t where t.wrote_id = x.id and t.user_id = u) end
+    order by x.last desc limit 1;
   known := found;
-  c := ai.conn_id;
-  if known and not ai.made and (tg_op = 'INSERT' or old.deleted_at is not null) then
+  if new.author_ai then
+    if known then select x.id into new.author_conn from public.connections x where x.id = c for key share skip locked; end if;
+    return new;
+  end if;
+  if made and not known then
+    known := true;
+    if exists (select 1 from public.connections x where x.id = maker and x.user_id = u)
+       or exists (select 1 from public.ai_wrote x where x.tbl = kind and x.row_id = new.id and x.conn_id = maker
+         and public.was_in(u, x.space_id, x.since))
+       or exists (select 1 from public.blocks x join public.members m on m.space_id = x.space_id and m.user_id = u
+         where x.id = new.id and x.author_conn = maker) then
+      c := maker;
+    end if;
+  elsif known and not made and (tg_op = 'INSERT' or old.deleted_at is not null) then
     if tg_table_name = 'folders' then
       bare := exists (select 1 from public.folders x join public.members m on m.space_id = x.space_id and m.user_id = u
         where x.id = new.id and not x.author_ai and (x.title = says or x.deleted_at is null));
@@ -1093,16 +1235,8 @@ begin
       bare := exists (select 1 from public.blocks x join public.members m on m.space_id = x.space_id and m.user_id = u
         where x.id = new.id and not x.author_ai and (x.body = says or x.deleted_at is null));
     end if;
-  end if;
-  if not known and length(new.id) = 28 and new.space_id = any (public.own_spaces(u)) then
-    if tg_table_name = 'folders' then
-      select x.author_conn into c from public.folders x where x.created_at = new.created_at and x.author_ai and x.title = says
-        and x.space_id = any (public.own_spaces(u)) limit 1;
-    else
-      select x.author_conn into c from public.blocks x where x.created_at = new.created_at and x.author_ai and x.body = says
-        and x.space_id = any (public.own_spaces(u)) limit 1;
-    end if;
-    known := found;
+  elsif not known and length(new.id) = 28 and new.space_id = any (public.own_spaces(u)) then
+    select x.was is not null, x.conn into known, c from public.ai_parted(u, kind, new.id, new.created_at, says) x;
   end if;
   if known and not bare then
     new.author_ai := true;
@@ -1112,8 +1246,9 @@ begin
 end $$;
 create trigger keep_author_known before insert on public.blocks for each row
   when (not new.author_ai and new.deleted_at is null) execute function public.keep_author_known();
+-- (A marked line stays so; here only its name can change.)
 create trigger keep_author_known_again before update on public.blocks for each row
-  when (not new.author_ai and new.deleted_at is null and (old.deleted_at is not null or new.body is distinct from old.body))
+  when (new.deleted_at is null and (old.deleted_at is not null or new.body is distinct from old.body))
   execute function public.keep_author_known();
 create trigger keep_author_known before insert on public.folders for each row
   when (not new.author_ai and new.deleted_at is null) execute function public.keep_author_known();
@@ -1121,10 +1256,11 @@ create trigger keep_author_known_again before update on public.folders for each 
   when (not new.author_ai and new.deleted_at is null and (old.deleted_at is not null or new.title is distinct from old.title))
   execute function public.keep_author_known();
 
--- Notes who was in a Space (ai_wrote.had, and theirs), when someone leaves it or is removed, and, before it goes, when a
--- Space is deleted (sharing stops, sync is turned off, an account is deleted). Whatever goes wrong here is let go: it
--- never stops any of those, and then words come back bare. Someone whose account is gone sends nothing any more.
-create function public.remember_had() returns trigger
+-- When someone leaves a shared Space or is removed, and before any Space is deleted (sharing stops, sync is turned off, an
+-- account is deleted): notes who was in it, if it was shared, and who had words of their own there that say the same as
+-- an AI's somewhere. Whatever goes wrong here is let go: it never stops any of those, and those words come back bare.
+-- Someone whose account is gone sends nothing any more.
+create function public.remember_left() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
   sid text;
@@ -1133,24 +1269,99 @@ begin
   if tg_table_name = 'spaces' then
     sid := old.id;
     who := (select array_agg(m.user_id) from public.members m join auth.users u on u.id = m.user_id where m.space_id = sid);
-    if who is null then delete from public.ai_wrote x where x.space_id = sid; end if;
   else
     sid := old.space_id;
-    -- (Its Space is being deleted: that was noted before.)
+    -- (If its Space is being deleted, that was noted before.)
     who := (select array[u.id] from auth.users u where u.id = old.user_id and exists (select 1 from public.spaces s where s.id = sid));
   end if;
-  if who is null then return old; end if;
-  update public.ai_wrote x set theirs = array(select distinct unnest(x.theirs || who))
-    from (select 'folders' as tbl, f.id, md5(f.title) as words from public.folders f where f.space_id = sid and not f.author_ai
-      union all select 'blocks', b.id, md5(b.body) from public.blocks b where b.space_id = sid and not b.author_ai) r
-    where x.tbl = r.tbl and x.row_id = r.id and x.words = r.words and not x.theirs @> who;
-  update public.ai_wrote x set had = array(select distinct unnest(x.had || who)) where x.space_id = sid and not x.had @> who;
+  insert into public.ai_theirs (wrote_id, user_id)
+    select x.id, p.id from (select 'folders' as tbl, f.id, md5(f.title) as words from public.folders f where f.space_id = sid and not f.author_ai
+        union all select 'blocks', b.id, md5(b.body) from public.blocks b where b.space_id = sid and not b.author_ai) r
+      join public.ai_wrote x on x.tbl = r.tbl and x.row_id = r.id and x.words = r.words
+      cross join unnest(who) p (id)
+    on conflict do nothing;
+  if tg_table_name = 'spaces' then
+    if old.personal then return old; end if;
+  end if;
+  insert into public.ai_left (space_id, user_id) select sid, p.id from unnest(who) p (id)
+    on conflict (space_id, user_id) do update set left_at = excluded.left_at;
+  if tg_table_name = 'spaces' then -- (last: whoever left it did so by then, see forget_old)
+    insert into public.ai_gone (space_id) values (sid)
+      on conflict (space_id) do update set gone_at = excluded.gone_at, forget_at = excluded.forget_at;
+  end if;
   return old;
 exception when others then
   return old;
 end $$;
-create trigger remember_had after delete on public.members for each row execute function public.remember_had();
-create trigger remember_had before delete on public.spaces for each row execute function public.remember_had();
+create trigger remember_left after delete on public.members for each row execute function public.remember_left();
+create trigger remember_left before delete on public.spaces for each row execute function public.remember_left();
+
+-- Once a Space is gone, with all that was in it: if it was one person's own, or nobody who was in it has an account, what
+-- AIs wrote there is forgotten at once. After the delete, not before, so that it also takes what a call running at the
+-- same time had just written. (Postgres runs a foreign key's cascades first, by their triggers' names.)
+-- It never stops the delete either: if this fails, the next call forgets it (forget_old).
+create function public.forget_space() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if old.personal or not exists (select 1 from public.ai_left l where l.space_id = old.id) then
+    delete from public.ai_wrote x where x.space_id = old.id;
+    delete from public.ai_gone x where x.space_id = old.id;
+  end if;
+  return null;
+exception when others then
+  begin
+    insert into public.ai_gone (space_id, forget_at) values (old.id, now())
+      on conflict (space_id) do update set gone_at = excluded.gone_at, forget_at = excluded.forget_at;
+  exception when others then
+    null;
+  end;
+  return null;
+end $$;
+create trigger forget_space after delete on public.spaces for each row execute function public.forget_space();
+
+-- Forgets what's remembered of a shared Space 30 days after it went. Nothing runs on a timer: every call does this first
+-- (expire_claims), so it happens at the first call by anyone after that. What another call is forgetting is left to it.
+-- (A Space made since with the same id keeps its own.) Internal.
+create function public.forget_old() returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  g public.ai_gone;
+begin
+  for g in select * from public.ai_gone x where x.forget_at <= now() order by x.forget_at for update skip locked loop
+    delete from public.ai_wrote x where x.space_id = g.space_id and x.since <= g.gone_at;
+    delete from public.ai_left x where x.space_id = g.space_id and x.left_at <= g.gone_at;
+    delete from public.ai_gone x where x.space_id = g.space_id;
+  end loop;
+end $$;
+
+-- When an account is deleted, its person goes from all of the above by itself (the foreign keys), and with them what's
+-- remembered of a Space that's gone, if nobody else was in it. And so do the lines their AIs made, but for those that have
+-- been in a shared Space: their ids stay, and name no AI any more. Whatever goes wrong is let go: it never stops an
+-- account being deleted.
+create function public.forget_left() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not exists (select 1 from public.spaces s where s.id = old.space_id)
+     and not exists (select 1 from public.ai_left l where l.space_id = old.space_id) then
+    delete from public.ai_wrote x where x.space_id = old.space_id;
+    delete from public.ai_gone x where x.space_id = old.space_id;
+  end if;
+  return null;
+exception when others then
+  return null;
+end $$;
+create trigger forget_left after delete on public.ai_left for each row execute function public.forget_left();
+
+create function public.forget_made() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.ai_made m where m.conn_id = old.id and not m.shared;
+  update public.ai_made m set conn_id = null where m.conn_id = old.id;
+  return null;
+exception when others then
+  return null;
+end $$;
+create trigger forget_made after delete on public.connections for each row execute function public.forget_made();
 
 -- stamp() as before (20261219000001_whole_budge.sql), plus: a row can be sent to phones again as it is. An update by one
 -- of our own functions that moves a row's txid and nothing else keeps who changed it last, and when: nobody did now, and
@@ -1311,7 +1522,9 @@ begin
   insert into public.blocks (space_id, id, folder_id, kind, body, checked, position, created_at, edited_at, pinned, author_conn, author_ai)
     values (f.space_id, encode(extensions.gen_random_bytes(12), 'hex'), f.id, 'text', add_note_line.body, 0, place, t, null, 0, c, c is not null)
     returning * into b;
-  update public.ai_wrote x set made = true where x.tbl = 'blocks' and x.row_id = b.id;
+  if c is not null then
+    perform public.ai_made_lines(array[b.id], b.space_id, c);
+  end if;
   perform public.log(auth.uid(), f.space_id, f.id, auth.uid(), c, 'add_note', 'added a note',
     jsonb_build_object('block_id', b.id, 'space_id', f.space_id, 'txid', b.txid::text, 'bytes', octet_length(b.body),
       'prints', jsonb_build_object('blocks:' || b.id, public.row_print(to_jsonb(b)))));
@@ -1461,7 +1674,10 @@ begin
       from unnest(case when n is null then pts else pts || n end) with ordinality l (v, i)
       returning id, position)
   select coalesce(array_agg(x.id order by x.position), '{}') into ids from x;
-  update public.ai_wrote x set made = true where x.tbl = 'blocks' and x.row_id = any (ids);
+  if c is not null then
+    perform public.ai_said('folders', f.id, ttl, sid, c);
+    perform public.ai_made_lines(ids, sid, c);
+  end if;
   if s is not null then
     insert into public.schedules (space_id, id, folder_id, recur, days, date, start_minute, duration_minutes, travel_minutes,
         travel_source, assigned_to, block_id)
@@ -1629,6 +1845,7 @@ create table public.proposals (
   change jsonb not null,
   base jsonb not null,
   reason text check (length(reason) <= 2000),
+  about_shared boolean not null default false, -- (as in inbox)
   status text not null default 'pending' check (status in ('pending', 'approved', 'declined', 'withdrawn', 'stale')),
   created_at timestamptz not null default now(),
   decided_at timestamptz
@@ -1636,6 +1853,7 @@ create table public.proposals (
 -- What waits on a row, asked by every write a phone makes (stale_proposals): it holds only what's waiting.
 create index proposals_pending on public.proposals (space_id, target_table, target_id) where status = 'pending';
 create index proposals_user on public.proposals (user_id, created_at);
+create trigger note_shared before insert on public.proposals for each row execute function public.note_shared();
 -- What one AI has waiting (ai_propose_edit).
 create index proposals_conn on public.proposals (conn_id, status);
 create index proposals_space on public.proposals (space_id);
@@ -1802,6 +2020,13 @@ begin
     update public.blocks x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     update public.occurrences x set deleted_at = now() where x.space_id = sid and x.folder_id = fid and x.deleted_at is null;
     return;
+  end if;
+  if what = 'title' then
+    perform public.ai_said('folders', fid, ch->>'title', sid, c) from public.folders x
+      where x.space_id = sid and x.id = fid and x.title <> ch->>'title';
+  elsif ch ? 'body' then
+    perform public.ai_said('blocks', x.id, ch->>'body', sid, c) from public.blocks x
+      where x.space_id = sid and x.id = ch->>'block_id' and x.body <> ch->>'body';
   end if;
   update public.folders x set touched_at = t, title = case when what = 'title' then ch->>'title' else x.title end,
     author_ai = case when what = 'title' and ch->>'title' <> x.title then ch->>'title' <> '' else x.author_ai end,
@@ -2081,8 +2306,9 @@ create index folders_parted on public.folders (created_at) where length(id) = 28
 -- can give an idea any id, and two copies of one idea can have become two ideas. It went
 --   - from a Space of u's own to the one other of their own where it's live, however it got there: nobody else can write
 --     in either;
---   - else where it went live in the very write that deleted it here (live_since, above), if u is in that Space; and on
---     from there, if it isn't live there either;
+--   - else where it went live in the very write that deleted it here (live_since, above), if u is in that Space and it
+--     was u who wrote that (a phone may write any deleted_at, so another member could make it look so); and on from there,
+--     if it isn't live there either;
 --   - else, from a Space of u's own, to the idea of their own that it was parted into (src/logic/sync/keep.ts): new ids,
 --     28 characters long, made in the same millisecond, with the same title.
 -- `own` says it was in no Space on the way but u's own: only then may who's on it, and what's suggested about it, go too.
@@ -2109,7 +2335,7 @@ begin
       end if;
     end if;
     select min(x.space_id), count(*) into there, n from public.folders x join public.members m on m.space_id = x.space_id and m.user_id = u
-      where x.id = fid and x.live_since = was.deleted_at and x.space_id <> all (been);
+      where x.id = fid and x.live_since = was.deleted_at and was.updated_by = u and x.space_id <> all (been);
     if n = 1 then
       own := own and there = any (homes);
       been := been || there;
@@ -2701,12 +2927,38 @@ create policy placements_no_ai_update on public.placements as restrictive for up
 create policy placements_no_ai_delete on public.placements as restrictive for delete to authenticated
   using (not (select public.is_ai()));
 
+-- ── Turning it off ──────────────────────────────────────────────────────────────────────────────────────────────
+
+-- What turning whole-Budge sync off takes besides the person's own Spaces: their messages, and their AIs', and what was
+-- suggested to them, unless it was about an idea in a shared Space when it was written. Security definer, since nobody
+-- may delete those directly, and a person's to call, since disable_whole runs as them: it's only ever their own.
+create function public.forget_private() returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.not_ai();
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  delete from public.inbox n where n.user_id = auth.uid() and not n.about_shared; -- (whoever it's to, or from)
+  delete from public.proposals p where p.user_id = auth.uid() and not p.about_shared;
+end $$;
+
+-- disable_whole() as before (20261219000001_whole_budge.sql), plus: private messages and suggestions go too. (What AIs
+-- wrote in the person's own Spaces is forgotten as those go: forget_space.) An AI still can't: it deletes nothing.
+create or replace function public.disable_whole() returns void
+language plpgsql set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'not signed in' using errcode = '28000'; end if;
+  delete from public.placements p where p.owner_id = auth.uid();
+  delete from public.spaces s where s.owner_id = auth.uid() and s.personal;
+  if not public.is_ai() then perform public.forget_private(); end if;
+end $$;
+
 -- ── Sharing and joining stay a person's ─────────────────────────────────────────────────────────────────────────
 
 -- share_personal() as before (20261221000001_whole_followups.sql), plus: an AI can't share. It's security definer, so
 -- the rules above don't reach it. And a Space shared again starts closed to AIs: one that was open to them, then became
 -- its owner's alone, would otherwise let everyone's AIs in on whoever joins now, though the owner never chose that for
--- them. The owner chooses again. What it blanks of a deleted line, or idea, now includes which AI wrote it.
+-- them. The owner chooses again. What it blanks of a deleted line, or idea, now includes which AI wrote it; and of what
+-- AIs wrote there, only what's live and still says so is remembered (ai_wrote): the rest never was in a shared Space.
 create or replace function public.share_personal(sid text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -2739,6 +2991,13 @@ begin
     or (h.tbl = 'blocks' and exists (select 1 from public.blocks r where r.space_id = sid and r.id = h.row_id and r.deleted_at is not null))
     or (h.tbl = 'schedules' and exists (select 1 from public.schedules r where r.space_id = sid and r.id = h.row_id and r.deleted_at is not null))
     or (h.tbl = 'occurrences' and exists (select 1 from public.occurrences r where r.space_id = sid and r.id = h.row_id and r.deleted_at is not null)));
+  delete from public.ai_wrote x where x.space_id = sid
+    -- (What's deleted is blank by now, and names no AI.)
+    and not exists (select 1 from public.folders r where x.tbl = 'folders' and r.space_id = sid and r.id = x.row_id
+      and r.author_ai and md5(r.title) = x.words)
+    and not exists (select 1 from public.blocks r where x.tbl = 'blocks' and r.space_id = sid and r.id = x.row_id
+      and r.author_ai and md5(r.body) = x.words);
+  update public.ai_made x set shared = true from public.blocks r where r.space_id = sid and r.author_ai and x.row_id = r.id and not x.shared;
   update public.spaces set personal = false, shared_txid = pg_current_xact_id(), ai_allowed = false where id = sid;
   perform set_config('budge.sharing_personal', '', true);
 end $$;
@@ -2789,7 +3048,9 @@ revoke execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(t
   public.ai_ping(text, uuid, text, text), public.ai_mark_read(uuid), public.ai_mark_done(uuid),
   public.ai_log_task(text, text, text[], text, jsonb), public.ai_add_note(text, text, text),
   public.add_note_line(public.folders, uuid, text), public.check_pace(uuid, bigint), public.row_print(jsonb),
-  public.last_print(uuid, text, text, text), public.keep_author(), public.keep_author_known(), public.remember_words(), public.remember_had(),
+  public.last_print(uuid, text, text, text), public.keep_author(), public.keep_author_known(), public.remember_words(),
+  public.remember_left(), public.ai_said(text, text, text, text, uuid), public.was_in(uuid, text, timestamptz),
+  public.ai_parted(uuid, text, text, bigint, text), public.ai_made_lines(text[], text, uuid), public.forget_space(), public.forget_old(), public.forget_left(), public.forget_made(), public.note_shared(), public.forget_private(),
   public.undo_ai(bigint), public.live_prints(text, text, text),
   public.check_time(jsonb), public.time_after(jsonb, jsonb), public.target_row(text, text, text),
   public.idea_done(text, text), public.check_change(jsonb), public.out_of_date(),
@@ -2808,7 +3069,8 @@ grant execute on function public.is_ai(), public.ai_conn(), public.ai_can_see(te
 -- A person's own (each refuses an AI).
 grant execute on function public.connect_ai(text, text, text), public.rename_ai(uuid, text), public.disconnect_ai(uuid),
   public.set_ai_allowed(text, boolean), public.undo_ai(bigint), public.approve_proposal(uuid),
-  public.decline_proposal(uuid, text), public.set_good_at(uuid, text), public.needs_you() to authenticated;
+  public.decline_proposal(uuid, text), public.set_good_at(uuid, text), public.needs_you(),
+  public.forget_private() to authenticated;
 -- What an AI works through (a person's session may use them too, as themself).
 grant execute on function public.ai_claim(text, text), public.ai_release(text, text, text),
   public.ai_hand_off(text, text, uuid, text), public.ai_ping(text, uuid, text, text), public.ai_mark_read(uuid),
