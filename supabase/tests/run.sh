@@ -339,6 +339,111 @@ r=$(psql -X -At -c "select title from public.folders where id = '$f'")
 [ "$r" = mine ] || fail "own race: the title is '$r', want Cleo's"
 echo "ok own race: a person's edit isn't lost to an AI fixing its own"
 
+# Filing while calls run. Cleo files ideas from Claims to Filed, both her own, as her phone does: in one batch. A call
+# takes work along with what she filed first, and only then looks for what's to free, end or claim; what she files in
+# between isn't dropped. To file just then, and not before or after, each call is stopped at a known place, waiting for a
+# lock that another session has; and once the batch has gone through, the calls must still be waiting there.
+psql -c "select set_config('request.jwt.claim.sub', '$u', false); insert into public.spaces (id, name, color, personal) values ('spacefiled1', 'Filed', 't', true)" >/dev/null
+file() {
+  psql -X -c "$person" -c "select public.push_batch('[{\"op\": \"upsert\", \"table\": \"folders\", \"rows\": [{\"id\": \"$1\", \"space_id\": \"spacefiled1\", \"title\": \"Old\", \"created_at\": 1, \"touched_at\": 1}]},
+    {\"op\": \"upsert\", \"table\": \"schedules\", \"rows\": [{\"id\": \"$1s\", \"space_id\": \"spacefiled1\", \"folder_id\": \"$1\", \"recur\": \"once\", \"days\": \"\", \"date\": \"2026-12-30\", \"start_minute\": 540}]},
+    {\"op\": \"upsert\", \"table\": \"blocks\", \"rows\": [{\"id\": \"$1b\", \"space_id\": \"spacefiled1\", \"folder_id\": \"$1\", \"kind\": \"text\", \"body\": \"old\", \"position\": 1024}]},
+    {\"op\": \"tombstone\", \"table\": \"folders\", \"space_id\": \"spaceclaims\", \"ids\": [\"$1\"]}, {\"op\": \"tombstone\", \"table\": \"schedules\", \"space_id\": \"spaceclaims\", \"ids\": [\"$1s\"]},
+    {\"op\": \"tombstone\", \"table\": \"blocks\", \"space_id\": \"spaceclaims\", \"ids\": [\"$1b\"]}]')" >/dev/null
+  live=$(psql -X -At -c "select string_agg(space_id, ' ') from public.folders where id = '$1' and deleted_at is null")
+  [ "$live" = spacefiled1 ] || fail "file race: $1 is live in '$live', want spacefiled1"
+}
+# Another session holds the work row of idea $1, until `release`.
+hold() {
+  psql -X -c "begin; select 1 from public.work where folder_id = '$1' for update; select pg_advisory_lock(77); select pg_sleep(60); commit;" >/dev/null 2>&1 &
+  sleeping
+}
+release() { psql -X -c "select pg_cancel_backend(l.pid) from pg_locks l where l.locktype = 'advisory' and l.objid = 77" >/dev/null; }
+held() { psql -X -At -c "select coalesce(string_agg(w.space_id || ' ' || w.state || ' ' || coalesce(c.name, '-'), ', ' order by w.space_id), '') from public.work w left join public.connections c on c.id = w.holder_conn where w.folder_id = '$1'"; }
+dropped() { psql -X -At -c "select count(*) from public.activity where folder_id like 'filerace%' and action = 'dropped'"; }
+# The sweep's way through is stopped at Gate: it's finished, or had back, and its work row doesn't say so yet.
+idea filegate001
+psql -X -c "$(ai race-one)" -c "select public.ai_claim('filegate001')" -c "select public.ai_release('filegate001')" >/dev/null
+gate() { psql -X -c "$person" -c "update public.folders set completed_at = $1 where id = 'filegate001'" >/dev/null; hold filegate001; }
+# 1) One holds three, and has suggested a change to each. One and Two both call, and Cleo files all three.
+for n in 1 2 3; do
+  idea "filerace00$n"
+  psql -X -c "$(ai race-one)" -c "select public.ai_claim('filerace00$n')" >/dev/null
+  suggest "filerace00$n" '{"kind": "title", "title": "New"}' >/dev/null
+done
+gate 5
+psql -X -c "$(ai race-one)" -c "select public.ai_whats_next()" >/dev/null 2>"$dir/file1.out" &
+a=$!
+psql -X -c "$(ai race-two)" -c "select public.ai_find()" >/dev/null 2>"$dir/file2.out" &
+b=$!
+locked 2
+for n in 1 2 3; do file "filerace00$n"; done
+locked 2
+release
+wait $a || fail "file race: One's call: $(cat "$dir/file1.out")"
+wait $b || fail "file race: Two's call: $(cat "$dir/file2.out")"
+wait
+psql -X -c "$(ai race-two)" -c "select public.ai_spaces()" >/dev/null
+for n in 1 2 3; do
+  r="$(held "filerace00$n"), $(psql -X -At -c "select space_id || ' ' || status from public.proposals where folder_id = 'filerace00$n'")"
+  [ "$r" = "spacefiled1 claimed One, spacefiled1 pending" ] || fail "file race: filed during two calls, One's work on filerace00$n is '$r'"
+done
+[ "$(dropped)" = 0 ] || fail "file race: the log says a hold was dropped"
+echo "ok file race: what's held and suggested goes along with ideas filed while two AIs call"
+# 2) One holds an idea, Two is claiming it, and Cleo files it before Two has looked it up: One is still on it.
+idea filerace004
+psql -X -c "$(ai race-one)" -c "select public.ai_claim('filerace004')" >/dev/null
+gate null
+psql -X -v VERBOSITY=verbose -c "$(ai race-two)" -c "select public.ai_claim('filerace004')" >"$dir/file2.out" 2>&1 &
+b=$!
+locked 1
+file filerace004
+locked 1
+release
+wait $b && fail "file race: Two claimed what One is on, as it was filed"
+wait
+case "$(cat "$dir/file2.out")" in *"P0001: One is on this"*) ;; *) fail "file race: Two's claim got: $(cat "$dir/file2.out")" ;; esac
+psql -X -c "$(ai race-one)" -c "select public.ai_spaces()" >/dev/null
+[ "$(held filerace004), $(dropped)" = "spacefiled1 claimed One, 0" ] || fail "file race: after Two's claim, filerace004 is '$(held filerace004)'"
+echo "ok file race: an idea filed as another AI claims it is still held by the first"
+# 3) Two has looked it up already, and waits for its work row, when Cleo files it: refused, with nothing changed.
+idea filerace005
+psql -X -c "$(ai race-one)" -c "select public.ai_claim('filerace005')" -c "select public.ai_release('filerace005')" >/dev/null
+hold filerace005
+psql -X -v VERBOSITY=verbose -c "$(ai race-two)" -c "select public.ai_claim('filerace005')" >"$dir/file2.out" 2>&1 &
+b=$!
+locked 1
+file filerace005
+locked 1
+release
+wait $b && fail "file race: Two claimed an idea where it isn't any more"
+wait
+case "$(cat "$dir/file2.out")" in *"P0002: this idea was just moved or deleted: look it up again"*) ;; *) fail "file race: Two's claim got: $(cat "$dir/file2.out")" ;; esac
+[ "$(held filerace005)" = "spaceclaims open -" ] || fail "file race: after a refused claim, filerace005 is '$(held filerace005)'"
+psql -X -c "$(ai race-two)" -c "select public.ai_claim('filerace005')" >/dev/null
+[ "$(held filerace005)" = "spacefiled1 claimed Two" ] || fail "file race: claimed again, filerace005 is '$(held filerace005)'"
+echo "ok file race: an idea filed as it's claimed isn't claimed where it was"
+# 4) Cleo approves a suggestion, and files its idea on another phone meanwhile: it's approved where the idea is now.
+for change in title remove; do
+  f=filerace6$change
+  idea "$f"
+  psql -X -c "$(ai race-one)" -c "select public.ai_claim('$f')" >/dev/null
+  case $change in title) p=$(suggest "$f" '{"kind": "title", "title": "New"}') ;; *) p=$(suggest "$f" '{"kind": "remove"}') ;; esac
+  hold "$f"
+  psql -X -At -c "$person" -c "select public.approve_proposal('$p')" >"$dir/file1.out" 2>&1 &
+  a=$!
+  locked 1
+  file "$f"
+  locked 1
+  release
+  wait $a || fail "file race: approving ($change) got: $(cat "$dir/file1.out")"
+  wait
+  r="$(tail -1 "$dir/file1.out") $(status "$p") $(psql -X -At -c "select title || ' ' || (deleted_at is not null) from public.folders where id = '$f' and space_id = 'spacefiled1'")"
+  case $change in title) want="approved approved New false" ;; *) want="approved approved Old true" ;; esac
+  [ "$r" = "$want" ] || fail "file race: a suggestion ($change) approved as its idea was filed: '$r', want '$want'"
+done
+echo "ok file race: a suggestion on an idea filed as it's approved is approved there"
+
 # People's phones against this server: the app's real store and sync engine, with their pulls and batches sent to the
 # functions above. Last, and one file after the other: they count the sessions that wait on a lock. The second makes its
 # phones do things at random, the same every time (phones.random.test.ts says how to do more runs, or just one).
