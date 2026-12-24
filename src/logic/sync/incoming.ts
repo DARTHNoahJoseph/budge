@@ -59,6 +59,12 @@ export interface SyncState {
    * Space's server id). With the Space of that one gone, one deleted there is really deleted: it hadn't just moved away.
    */
   beside?: string[];
+  /**
+   * The copies (`idea\u0001space`, as above) this phone has sent whole and not heard of since: written just before they're
+   * sent, as the answer can be lost; each goes with the pull that has it, or that hasn't its Space. That one went live is
+   * no news, so it says nothing of what's become of the idea.
+   */
+  sent?: string[];
 }
 export const EMPTY_SYNC: SyncState = { cursor: '0', spaces: {} };
 
@@ -124,6 +130,12 @@ function oneUrgency(row: Row): Row {
 export const phoneRow = (table: keyof typeof PHONE_COLUMNS, row: Row): Row =>
   table === 'folders' ? { ...oneUrgency(pick(row, PHONE_COLUMNS.folders)), deleted_at: null } : pick(row, PHONE_COLUMNS[table]);
 const link = (folderId: string, spaceId: string) => `${folderId}\u0000${spaceId}`;
+
+/** Whether a copy of an idea went live (or back) after all this phone had heard of, and not by its own hand. */
+export function isNews(state: SyncState): (r: Row) => boolean {
+  const sent = new Set(state.sent);
+  return (r) => state.heard !== undefined && String(r.live_since ?? '') > state.heard && !sent.has(`${r.id}\u0001${r.space_id}`);
+}
 
 /**
  * Whole-Budge sync, as this pull finds it. `replaced`: your unsorted Space has another id, so it was turned off and on
@@ -283,6 +295,7 @@ export function incoming(
     if (!kept) set('spaces', id, null);
   }
 
+  const news = isNews(state);
   const live = new Set<string>(); // folders that exist after this pull
   const homes = new Set<string>(); // links this pull's folder rows made
   // Live rows first, so a moved folder's new link is in place before its old Space's tombstone is read.
@@ -297,7 +310,7 @@ export function incoming(
     // what became of that one; but if this one went live after all that this phone had heard of, the idea came from there
     // to here, and is deleted. So is it if both were there, and now neither is.
     const at = knownHomes.get(id);
-    const later = at !== undefined && !synced.has(at) && ((state.heard !== undefined && String(r.live_since ?? '') > state.heard) || !!state.beside?.includes(`${id}\u0001${r.space_id}`));
+    const later = at !== undefined && !synced.has(at) && (news(r) || !!state.beside?.includes(`${id}\u0001${r.space_id}`));
     const elsewhere = at === undefined ? space !== UNSORTED && !phone.spacesOf(id).includes(space) : at !== r.space_id && !leavesFrom.has(`${id}\u0001${at}`) && !later;
     if (dead(r) && have && elsewhere) {
       set('folder_spaces', link(id, space), null);
@@ -439,6 +452,9 @@ export function incoming(
     else beside.delete(`${r.id}\u0001${r.space_id}`);
   }
   if (beside.size) next.beside = [...beside];
+  const [came, there] = [new Set(pull.folders.map((r) => `${r.id}\u0001${r.space_id}`)), new Set(pull.spaces.map((s) => String(s.id)))];
+  const sent = (state.sent ?? []).filter((x) => !came.has(x) && there.has(x.split('\u0001')[1]));
+  if (sent.length) next.sent = sent;
 
   const wholeOff = replaced || (!!had && !next.spaces[UNSORTED]);
   if (wholeOff) for (const [id, e] of Object.entries(next.spaces)) if (e.personal) delete next.spaces[id];

@@ -310,7 +310,7 @@ export function createWhole(ctx: WholeContext) {
     const lost = new Set(deleted());
     ready = new Set();
     const queue = store.pendingPushes(100000);
-    const all = apart({ pulled, state: state(), whole: on(), me, going: new Set([...going, ...lost]), lost, queue });
+    const all = apart({ pulled, state: state(), whole: on(), me, going: new Set([...going, ...lost]), lost, queue, view: store.syncView() });
     let done = true;
     for (let i = 0; i < all.length; i += 10) {
       const some = all.slice(i, i + 10); // (a few at a time: each can have a few hundred rows)

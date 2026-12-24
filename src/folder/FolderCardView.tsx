@@ -14,6 +14,9 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useIsPreview, useRouter } from 'expo-router';
 import { useFollow, useFollowed, useStore, useStoreState } from '../data/StoreProvider';
 import { shallowEqual } from '../data/memo';
+import { stillMeant, type Tapped } from '../logic/sync/follow';
+import { saysNow } from '../logic/sync/keep';
+import { ME_KEY } from '../sync/state';
 import { isBlankFolder } from '../logic/folder/blocksInput';
 import { overviewValues } from '../logic/folder/overview';
 import { colorForGravity } from '../logic/folder/urgency';
@@ -44,16 +47,20 @@ import { Chip } from '../ui';
 export type Presets = { spaceIds: string[]; scheduleIds: string[] };
 
 type Props = { id: string; fresh?: Presets | null };
-type Leaving = { what: 'delete' | 'done'; opened: string };
+type Leaving = Tapped & { what: 'delete' | 'done'; opened: string };
 
 /** (It stays on the version it was opened on, whatever ids a pull gives that.) */
 export function FolderCardView({ id: opened, ...rest }: Props) {
   const { id, key } = useFollowed(opened);
+  const store = useStore();
+  const now = (): Tapped => ({ key, says: saysNow(store.syncView(), id, store.getState().kv[ME_KEY] ?? '') });
   // Delete and Done wait for the card to leave, then act and show their Undo on the screen underneath. Kept here, past the
-  // card starting again on its way out: what was tapped still happens. (To the idea it was tapped on, no other.)
+  // card starting again on its way out: what was tapped still happens, if what's there now says the same. If it doesn't,
+  // it's another version: that stays as it is, and the card stays open on it.
   const leaving = useRef<Leaving | null>(null);
-  if (leaving.current && leaving.current.opened !== opened) leaving.current = null;
-  return <OpenCard key={key} id={id} leave={(what) => (leaving.current = { what, opened })} leaving={leaving} {...rest} />;
+  const tapped = leaving.current;
+  if (tapped && (tapped.opened !== opened || !stillMeant(tapped, now()))) leaving.current = null;
+  return <OpenCard key={key} id={id} leave={(what) => (leaving.current = { what, opened, ...now() })} leaving={leaving} {...rest} />;
 }
 
 function OpenCard({ id, fresh = null, leaving, leave }: Props & { leaving: { readonly current: Leaving | null }; leave: (what: Leaving['what']) => void }) {
@@ -71,6 +78,13 @@ function OpenCard({ id, fresh = null, leaving, leave }: Props & { leaving: { rea
   const spaces = useStoreState((s) => s.spaces);
   const [tab, setTab] = useState<FolderTab | null>('notes');
   const toastOnLeave = useRef<string | null>(null);
+  /** Delete or Done was tapped on this card. */
+  const tappedHere = useRef(false);
+  const go = (what: Leaving['what']) => {
+    tappedHere.current = true;
+    leave(what);
+    card.current?.close();
+  };
 
   const values = useMemo(
     () =>
@@ -119,7 +133,8 @@ function OpenCard({ id, fresh = null, leaving, leave }: Props & { leaving: { rea
   const onClosed = () => {
     const f = at.now(id);
     const what = leaving.current?.what;
-    if (!f && what) return; // (the card that has started again in this one's place does it, and goes back)
+    // (The card that has started again in this one's place does it, and goes back; or stays, if it shows another version.)
+    if (!f && (what || tappedHere.current)) return;
     if (f && what === 'delete' && store.deleteFolder(f)) toastOnLeave.current = S.deletedFolder;
     if (f && what === 'done' && store.setDone(f, true)) {
       haptic('success');
@@ -190,8 +205,7 @@ function OpenCard({ id, fresh = null, leaving, leave }: Props & { leaving: { rea
         onDone={(done) => {
           if (done) {
             // Done: the card goes, then the folder is finished, with Undo on Home.
-            leave('done');
-            card.current?.close();
+            go('done');
           } else if (store.setDone(id, false)) undoToast(store, S.broughtBack);
         }}
       />
@@ -223,8 +237,7 @@ function OpenCard({ id, fresh = null, leaving, leave }: Props & { leaving: { rea
             urgencyColor={urgencyColor}
             onOpen={setTab}
             onDelete={() => {
-              leave('delete');
-              card.current?.close();
+              go('delete');
             }}
             extra={
               folder && blocks.some((b) => b.body.trim()) ? (

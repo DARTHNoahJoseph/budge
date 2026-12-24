@@ -76,3 +76,22 @@ test('its Space is gone altogether: a copy in another of their own is where it i
   assert.deepEqual(look('mine', [live('yard')], { without: ['mine'] }), { at: 'yard', how: 'other', last: ['mine'], twice: false });
   for (const to of ['club', 'attic']) assert.equal(look('yard', [live(to)], { without: ['yard'] }).how, 'other', to);
 });
+
+test('…or where this person has put it since: into a shared Space too, with the old one gone at another time, or with its Space', () => {
+  const at = (rows: Row[], { news = () => true, put = () => true }: { news?: (r: Row) => boolean; put?: (r: Row) => boolean } = {}, full = false) => {
+    const { shown } = copies({ folders: rows, spaces: SPACES, homes: new Map([['x', 'mine']]), wasOwn: (s) => SPACES.get(s) === true, full, news, put });
+    return shown.get('x');
+  };
+  assert.deepEqual(at([live('yard', 't3')]), { at: 'mine', how: 'same' }); // (nothing's become of the old one)
+  assert.deepEqual(at([gone('mine', 't4'), live('yard', 't5')]), { at: 'yard', how: 'moved' });
+  assert.deepEqual(at([gone('mine', 't4'), gone('yard', 't6', 't5'), live('club', 't6')]), { at: 'club', how: 'moved' }); // and on
+  assert.equal(at([gone('mine', 't4'), live('yard', 't5')], { put: () => false })?.how, 'other'); // it's hers
+  assert.equal(at([gone('mine', 't4'), live('yard', 't5')], { news: () => false })?.how, 'other'); // it was known
+  assert.equal(at([gone('mine', 't4'), live('yard', 't1')])?.how, 'other'); // it was there all along
+  // With its Space gone too, no row says when: then only what's news isn't one that was there.
+  assert.deepEqual(at([live('yard', 't5')], {}, true), { at: 'yard', how: 'moved' });
+  assert.equal(at([live('yard', 't5'), live('club', 't1')], { news: (r) => r.space_id === 'yard' }, true)?.at, 'yard');
+  assert.equal(at([live('yard', 't1')], { news: () => false }, true)?.how, 'other');
+  // What was shared isn't his for having gone: one of his own that's there is another.
+  assert.equal(look('yard', [live('mine')], { full: true }).how, 'other');
+});

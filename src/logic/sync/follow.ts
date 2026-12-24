@@ -25,6 +25,20 @@ export interface Follow {
   was(id: string): string;
 }
 
+/** Something tapped that waits for its screen to go (Delete, Done): which idea that showed then. */
+export interface Tapped {
+  /** Counts up each time the screen starts again, on another version (`useFollowed`). */
+  key: number;
+  /** What the idea said (keep.ts `saysNow`), or null if it wasn't there. */
+  says: string | null;
+}
+
+/**
+ * Whether what was tapped may still be done to what the screen shows now: the version it was tapped on, or, once nothing
+ * has that and the screen has started again, one that says the very same. Any other is somebody else's words.
+ */
+export const stillMeant = (tapped: Tapped, now: Tapped): boolean => tapped.key === now.key || (tapped.says !== null && tapped.says === now.says);
+
 /** `swaps`: every one since the app started, oldest first. */
 export function follow(swaps: () => readonly Swapped[]): Follow {
   const from = swaps().length;

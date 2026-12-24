@@ -153,9 +153,9 @@ function revived(view: View, rows: { table: SyncTable; id: string; own?: boolean
     const row = view.get(table, id);
     if (!row) continue;
     const f = String(table === 'folders' ? row.id : row.folder_id);
-    // (A line goes where its idea is there, in none, say, though it's put in a Space by now: anywhere else it's refused.)
+    // (It goes where the idea is there, in none, say, though it's put in a Space by now: a line is refused anywhere else.)
     const at = homes.get(f);
-    const home = table !== 'folders' && at !== undefined && shared.has(at) ? at : homeSpace(view.spacesOf(f), shared, at, personal, new Set());
+    const home = at !== undefined && shared.has(at) ? at : homeSpace(view.spacesOf(f), shared, at, personal, new Set());
     if (home === null || (own && !personal.has(home))) continue;
     out.push({ kind: 'whole', table, id, spaceId: home, row: serverRow(table, row, view) });
     if (table === 'folders') for (const ch of view.childrenOf(f)) out.push({ kind: 'whole', table: ch.table, id: String(ch.row.id), spaceId: home, row: serverRow(ch.table, ch.row, view) });
@@ -231,10 +231,14 @@ export function createSync(
   /**
    * Sends one batch in one call. A write the server refuses for good comes back refused and is dropped (the phone keeps
    * its own copy); anything else rejects, nothing in the batch landed, and it's all sent again later. An answer that
-   * doesn't account for every write counts as a failure.
+   * doesn't account for every write counts as a failure. Where it puts an idea is noted first (incoming.ts `sent`).
    */
   async function send(ops: BatchOp[]): Promise<BatchResult[]> {
     if (!ops.length) return [];
+    const s = state();
+    const sent = new Set(s.sent);
+    for (const op of ops) if (op.op === 'upsert' && op.table === 'folders') for (const r of op.rows) sent.add(`${r.id}\u0001${r.space_id}`);
+    if (sent.size > (s.sent?.length ?? 0) && !store.queuePushes([], { [SYNC_KEY]: JSON.stringify({ ...s, sent: [...sent] }) })) throw new Error('Couldn’t save');
     const results = await remote.pushBatch(ops);
     if (!Array.isArray(results) || results.length !== ops.length) throw new Error('push_batch answered for the wrong number of writes');
     return results;
@@ -370,7 +374,7 @@ export function createSync(
     const drafts = store.getState().drafts;
     const lived = readHomes(store.getState().kv);
     const aside = setAside({
-      pull: pulled, full: full || before.cursor === '0', queue: store.pendingPushes(100000), view: store.syncView(), state: was, whole,
+      pull: pulled, sent, full: full || before.cursor === '0', queue: store.pendingPushes(100000), view: store.syncView(), state: was, whole,
       homes: lived, had: readHad(store.getState().kv), me, drafted: (f) => !!drafts[`note:${f}`]?.trim(), newId,
     });
     const { view, homes, shown } = aside;
@@ -386,10 +390,11 @@ export function createSync(
     const byRows = whole && !r.wholeOff;
     const homesNow = nextHomes({ homes, folders: pulled.folders, changes: r.changes, departed: r.departed, spaces: r.state.spaces, byRows });
     // Of several copies, it's where the one this phone shows is; or where this phone is taking it, by a move still to go.
-    // (That can be the first it hears of an idea made of another: `aside` has given it the home it's going to.)
+    // (Not to a Space this pull says is deleted, if it's live in another of their own: then it's there.)
     const phoneIds = new Map(Object.entries(r.state.spaces).map(([id, e]) => [e.server, id]));
     for (const [f, { at, how }] of shown) {
-      const home = waiting.get(`folders\u0001${f}`) === 'all' && (how !== 'moved' || (homes.has(f) && !lived.has(f))) ? homes.get(f) : phoneIds.get(at);
+      const home = waiting.get(`folders\u0001${f}`) === 'all' && how !== 'moved' ? homes.get(f) : phoneIds.get(at);
+      if (home !== undefined && !r.state.spaces[home] && r.state.spaces[homesNow.get(f)!]?.personal) continue;
       if (home !== undefined) homesNow.set(f, home);
     }
     // Writes this pull calls for, saved with it: folders whose home moved because the shared Spaces changed (those

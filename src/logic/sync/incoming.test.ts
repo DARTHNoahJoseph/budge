@@ -268,6 +268,20 @@ test('with the Space it was in gone, a deleted copy elsewhere is the idea’s on
   assert.deepEqual([run('t5').heard, run('t1').heard, run(null, { heard: null }).heard], ['t5', 't3', '']);
 });
 
+test('…and not by this phone’s own hand: what it has sent and never heard of is no news, till it hears of it', () => {
+  const start = { ...wholeState({ mine: { server: 'm1', owner: true, personal: true }, attic: { server: 'a1', owner: true, personal: true } }), heard: 't3', sent: ['f1\u0001a1', 'f2\u0001a1', 'f1\u0001m1'] };
+  const p = phone({ spaces: [{ id: 'mine' }, { id: 'attic' }], folders: [{ id: 'f1', title: 'Trip' }] }, { f1: ['mine'] });
+  const take = (state: SyncState, folders: Row[]) => incoming(pulled({ spaces: [uSpace(), pSpace('a1')], folders }), p, state, ME, new Map(), 5, new Set(), true, new Map([['f1', 'm1']]));
+  const dead = sFolder('f1', 'a1', { live_since: 't5', deleted_at: 't8' });
+  // This phone put it in Attic and back in Mine, and heard of neither. Mine has gone: that says nothing of the idea.
+  const kept = take(start, [dead]);
+  assert.equal(keys(kept.changes).includes('-folders:f1'), false);
+  assert.equal(keys(take({ ...start, sent: undefined }, [dead]).changes).includes('-folders:f1'), true);
+  // Heard of now, or gone with its Space, it's forgotten; the other one isn't.
+  assert.deepEqual(kept.state.sent, ['f2\u0001a1']);
+  assert.equal(take({ ...start, sent: ['f1\u0001a1'] }, [dead]).state.sent, undefined);
+});
+
 test('an idea that’s live in two places of their own is deleted once the one it shows went with its Space and the other is deleted', () => {
   const [u, m, a] = ['u1', 'm1', 'a1'];
   const start = wholeState({ mine: { server: m, owner: true, personal: true }, attic: { server: a, owner: true, personal: true }, yard: { server: 'y1', owner: false } });

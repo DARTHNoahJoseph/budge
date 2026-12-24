@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { follow, type Swapped } from './follow';
+import { follow, stillMeant, type Swapped } from './follow';
 
 const swap = (became: Record<string, string>, ...swapped: string[]): Swapped => ({ became: new Map(Object.entries(became)), swapped: new Set(swapped) });
 
@@ -31,4 +31,16 @@ test('…and nothing, once nothing has that version: the copy that has its id is
   const next = follow(() => swaps);
   swaps.push(swap({ trip: 'trip4' }, 'trip'), swap({}, 'trip4'));
   assert.equal(next.now('trip'), null);
+});
+
+test('what was tapped just before a pull is done to the version it was tapped on, or one that says the same, and no other', () => {
+  const tapped = { key: 0, says: 'Trip, his' };
+  // The card hasn't started again: it's that version, whatever a pull has changed in it since.
+  assert.equal(stillMeant(tapped, { key: 0, says: 'Trip, his, and a line from his other phone' }), true);
+  // It has: nothing has his version any more.
+  assert.equal(stillMeant(tapped, { key: 1, says: 'Trip, his' }), true);
+  assert.equal(stillMeant(tapped, { key: 1, says: 'Trip, hers' }), false);
+  // Gone altogether, before or since: there's nothing to compare, so nothing is done.
+  assert.equal(stillMeant(tapped, { key: 1, says: null }), false);
+  assert.equal(stillMeant({ key: 0, says: null }, { key: 1, says: null }), false);
 });

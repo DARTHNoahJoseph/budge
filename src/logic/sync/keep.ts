@@ -19,7 +19,7 @@ import type { Row } from '../../data/rows';
 import type { Pending } from '../../data/store';
 import type { BatchOp } from '../../sync/engine';
 import { copies, dead, moves, type Shown } from './copies';
-import { CHILDREN, PHONE_COLUMNS, phoneRow, pick, syncedIn, waitingFrom, type Change, type Pulled, type SyncState } from './incoming';
+import { CHILDREN, isNews, PHONE_COLUMNS, phoneRow, pick, syncedIn, waitingFrom, type Change, type Pulled, type SyncState } from './incoming';
 import { isRestamp, serverRow, UNSORTED, type Homes, type Push, type View } from './outgoing';
 
 type Synced = keyof typeof PHONE_COLUMNS;
@@ -58,6 +58,12 @@ function says({ folder, children }: Copy, me: string): string {
   return JSON.stringify([said('folders', folder), lines.map((l) => said('blocks', l)), [...times.values()].sort(), checkIns.sort()]);
 }
 
+/** What the idea says as this phone shows it, or null if it isn't here. */
+export function saysNow(view: Pick<View, 'get' | 'childrenOf'>, f: string, me: string): string | null {
+  const folder = view.get('folders', f);
+  return folder && says({ folder, children: view.childrenOf(f) as Child[] }, me);
+}
+
 // ── New ids ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** An old id → the new one. A check-in made from a time has that time's id and the day (occurrenceId), and keeps the day. */
@@ -81,6 +87,7 @@ const HALF = 14;
 export const madeOf = (id: string) => hashed(id).slice(0, HALF);
 /** Whether an idea has the id of one made like that. (Ids made any other way are shorter: data/ids.ts.) */
 const isMade = (id: string) => id.length === 2 * HALF;
+const madeOfIt = (r: Row, f: string) => isMade(String(r.id)) && String(r.id).slice(0, HALF) === madeOf(f);
 const parting = (which: string): Rename => renaming((id) => madeOf(id) + which);
 /** 28 characters from any text (cyrb128, a public-domain hash): plenty never to meet another, and not a secret. */
 function hashed(text: string): string {
@@ -146,8 +153,10 @@ export function apart(input: {
    * and one it's putting in a shared Space (back, for an edit) as there.
    */
   queue?: readonly Push[];
+  /** The phone: what it's putting in a shared Space is what it says here. */
+  view?: View;
 }): Parting[] {
-  const { pulled, state, whole, me, going = new Set(), lost = new Set(), queue = [] } = input;
+  const { pulled, state, whole, me, going = new Set(), lost = new Set(), queue = [], view } = input;
   const { on, spaces } = syncedIn(pulled, state, whole);
   const unsorted = on ? pulled.spaces.find((s) => !!s.unsorted)?.id : undefined;
   const leaving = new Set(queue.filter((p) => p.table === 'folders' && p.kind === 'tombstone' && state.spaces[p.spaceId]?.personal).map((p) => key(state.spaces[p.spaceId].server, p.id)));
@@ -168,11 +177,17 @@ export function apart(input: {
     if (!old.length) continue;
     const since = rows.find((r) => r.space_id === staying[0])?.live_since ?? null;
     const enough = new Set(staying.map((s) => says(copyIn(pulled, f, s), me)));
+    const sends = coming.has(f) && view ? saysNow(view, f, me) : null;
+    if (sends !== null) enough.add(sends);
+    // Two that are only theirs come from one: what's all in the one that stays needs no idea of its own.
+    const kept = shared.length ? [] : staying.map((s) => copyIn(pulled, f, s));
+    const inIt = (c: Copy) => kept.some((k) => String(said('folders', k.folder)) === String(said('folders', c.folder))
+      && c.children.every((x) => k.children.some((y) => y.table === x.table && y.row.id === x.row.id && String(said(x.table, y.row)) === String(said(x.table, x.row)))));
     const versions = new Map<string, string[]>(); // each one, once, and the Spaces it's in
     const same: string[] = [];
     for (const s of old) {
       const words = says(copyIn(pulled, f, s), me);
-      if (enough.has(words)) same.push(s);
+      if (enough.has(words) || inIt(copyIn(pulled, f, s))) same.push(s);
       else versions.set(words, [...(versions.get(words) ?? []), s]);
     }
     const left = [...versions.values()].flat();
@@ -180,7 +195,10 @@ export function apart(input: {
     const also = !on || !left.length || !shared.length ? [] : (pulled.placements ?? [])
       .filter((p) => !dead(p) && p.folder_id === f && spaces.get(String(p.space_id)) && !old.includes(String(p.space_id))).map((p) => String(p.space_id)).sort();
     const make: BatchOp[] = [];
-    for (const from of versions.values()) {
+    for (const [words, from] of versions) {
+      // (One in a Space of theirs that says the same is it, whatever its id: hers may have moved since, or the old copy
+      // been sent again.)
+      if (pulled.folders.some((r) => !dead(r) && madeOfIt(r, f) && spaces.get(String(r.space_id)) && says(copyIn(pulled, String(r.id), String(r.space_id)), me) === words)) continue;
       // The first id that's free, or that already is this version: made, and nothing has changed in the old copy since.
       // (Only one that's theirs: whatever else has that id isn't it.)
       let id = madeFrom(f, from[0], since);
@@ -325,6 +343,8 @@ export interface Aside {
  */
 export function setAside(input: {
   pull: Pulled;
+  /** What the server sent, with the Spaces that this phone has deleted, and whose copy there is still to go. */
+  sent?: Pulled;
   /** The pull is everything there is. */
   full: boolean;
   /** The writes still waiting to go, oldest first. */
@@ -341,7 +361,7 @@ export function setAside(input: {
   drafted: (idea: string) => boolean;
   newId: () => string;
 }): Aside {
-  const { pull, full, queue, view, state, whole, homes, me, drafted, newId } = input;
+  const { pull, sent = pull, full, queue, view, state, whole, homes, me, drafted, newId } = input;
   // (One that came with an import and is on its way up has a home here before the server has said it back.)
   const hadIt = (f: string) => input.had.has(f) || homes.has(f);
   const { on, spaces } = syncedIn(pull, state, whole);
@@ -368,11 +388,37 @@ export function setAside(input: {
     writes.set(f, [p, ...(writes.get(f) ?? [])]);
     if (p.table === 'folders' && p.kind !== 'patch') from.set(f, p.spaceId);
   }
-  const known = new Map([...from].flatMap(([f, s]) => (server(s) === undefined ? [] : [[f, server(s)!] as const])));
   const own = new Set(Object.values(state.spaces).filter((s) => s.personal).map((s) => s.server));
-  const parted = partedElsewhere({ folders: pull.folders, spaces, known, own, full, had: hadIt });
+  // Whether this person's own phones put a copy where it is, or have since: nobody else is in a Space of theirs, or can say so.
+  const placed = new Map((pull.placements ?? []).filter((p) => !dead(p)).map((p) => [key(String(p.folder_id), p.space_id), String(p.updated_at)]));
+  const put = (r: Row) => !!spaces.get(String(r.space_id)) || (typeof r.live_since === 'string' && (placed.get(key(String(r.id), r.space_id)) ?? '') >= r.live_since);
+  const part = (of: ReadonlyMap<string, string>) => partedElsewhere({ folders: pull.folders, spaces, known: of, own, full, had: hadIt });
+  const follow: Aside['follow'] = [];
+  // A move from here that got there though this phone never heard so: it's done, and that's where the idea is. (Or was, if
+  // another phone has made an idea of it since.) A copy that's live where it left came after that, and is another.
+  for (const r of pull.folders) {
+    const f = String(r.id);
+    if (!state.sent?.includes(key(f, r.space_id)) || String(r.live_since ?? '') <= (state.heard ?? '')) continue;
+    const its = writes.get(f) ?? [];
+    const went = its.filter((p) => p.table === 'folders' && p.kind === 'whole' && server(p.spaceId) === r.space_id).at(-1);
+    if (!went || from.get(f) === went.spaceId || (dead(r) ? !part(new Map([[f, String(r.space_id)]])).has(f) : !put(r))) continue;
+    const on = its.find((p) => p.table === 'folders' && p.kind !== 'patch' && p.seq > went.seq)?.seq ?? Infinity; // (his next move)
+    const over = (p: Pending) => p.table !== 'placements' && p.spaceId !== went.spaceId && p.seq < on;
+    for (const p of its) {
+      if (!over(p)) continue;
+      drop.add(p.seq);
+      // (A line they deleted here goes from there, too: else what another phone still has of it would look new.)
+      if (p.kind === 'tombstone' && view.get('folders', f) && !view.get(p.table as Synced, p.id)) follow.push({ push: { ...p, spaceId: went.spaceId } as Push, to: String(r.space_id) });
+    }
+    writes.set(f, its.filter((p) => !over(p)));
+    from.set(f, went.spaceId);
+  }
+  const known = new Map([...from].flatMap(([f, s]) => (server(s) === undefined ? [] : [[f, server(s)!] as const])));
+  const parted = part(known);
   const lived = new Map([...[...known].filter(([f]) => !parted.has(f)), ...[...parted.values()].map(({ id, at }) => [id, at] as const)]);
-  const { shown, twice } = copies({ folders: pull.folders, spaces, homes: lived, wasOwn: (s) => own.has(s), full });
+  const news = isNews(state);
+  // (Turned off, sync takes their own Spaces' copies with it: an idea in one of them hasn't moved.)
+  const { shown, twice } = copies({ folders: pull.folders, spaces, homes: lived, wasOwn: (s) => own.has(s), full, news, put: off ? undefined : put });
 
   const changes = new Map<string, Change>();
   const set = (table: Change['table'], id: string, row: Row | null) => changes.set(key(table, id), { table, key: id, row });
@@ -382,7 +428,6 @@ export function setAside(input: {
     const folder = view.get('folders', f);
     return folder && { folder, children: view.childrenOf(f) as Child[] };
   };
-  const follow: Aside['follow'] = [];
   const made: string[] = [];
   const swapped = new Set<string>();
   const became = new Map<string, string>();
@@ -403,21 +448,26 @@ export function setAside(input: {
   };
   for (const [f, { id }] of parted) if (shown.has(f) || nowAt(id)) shown.set(f, { at: shown.get(f)?.at ?? '', how: 'other' });
   for (const [f, { at: to, how, last }] of shown) {
-    const all = writes.get(f) ?? [];
-    const mine = all.filter((p) => p.table !== 'placements');
     const next = homes.get(f);
-    // (Moved there and back again here, with both still to go: if that's where it is, it's this phone's own move that got
-    // there, though it never heard so. His last word stands, as it does wherever else he moves it.)
-    const andBack = server(next) !== to && mine.some((p) => p.table === 'folders' && p.kind === 'whole' && server(p.spaceId) === to);
-    const moving = (next !== from.get(f) || andBack) && !!view.get('folders', f);
+    // (Put somewhere and taken away again here, with none of that sent: a copy that's there is someone else's, and stays.
+    // With sync off nothing says whose it is.)
+    const copyAt = (s: string | undefined) => pull.folders.find((r) => r.id === f && r.space_id === s && !dead(r));
+    const inOut = (s: string) => (writes.get(f) ?? []).filter((p) => p.table === 'folders' && p.kind !== 'patch' && p.spaceId === s);
+    const passed = new Set(off ? [] : (writes.get(f) ?? []).map((p) => p.spaceId).filter((s) => {
+      const there = copyAt(server(s));
+      return there && !put(there) && server(s) !== known.get(f) && inOut(s)[0]?.kind === 'whole' && inOut(s).at(-1)!.kind === 'tombstone';
+    }));
+    for (const p of writes.get(f) ?? []) if (passed.has(p.spaceId)) drop.add(p.seq);
+    const all = (writes.get(f) ?? []).filter((p) => !drop.has(p.seq));
+    const mine = all.filter((p) => p.table !== 'placements');
+    const moving = next !== from.get(f) && !!view.get('folders', f);
     if (moving && !parted.has(f)) {
       // On its way elsewhere, or out of every Space that syncs, by a move here that's still to go: that stands, whatever
       // became of the copy it left. (Till then it's that one, unless this pull has only the one that's where it's going.
       // If the Space it left isn't here any more, no copy is that one: what one of their own says stays out of this.)
       const at = server(next) ?? '';
       const live = (s: string) => pull.folders.some((r) => r.id === f && r.space_id === s && !dead(r));
-      if (andBack) shown.set(f, { at: to, how: 'same' }); // (so that's the one it leaves)
-      else if (how !== 'same' || !at || !known.has(f) || (live(at) && !live(to))) shown.set(f, { at, how: 'same' });
+      if (how !== 'same' || !at || !known.has(f) || (live(at) && !live(to))) shown.set(f, { at, how: 'same' });
       // (Out of them all, it takes along what was added there just before, that this phone hadn't heard of. Nothing else: what
       // he does with it from now on isn't waiting to be sent, so nothing would say that it's newer than theirs.)
       if (!at && to === known.get(f)) for (const table of CHILDREN) for (const r of pull[table]) {
@@ -462,7 +512,8 @@ export function setAside(input: {
     const words = version && says(version, me);
     const other = parted.has(f) || (shared && drafted(f)) || (!!version && words !== says(copyIn(pull, f, to), me));
     swapped.add(f); // (the same words, too: an older one, or a line deleted since, may still be in an Undo step)
-    for (const p of mine) drop.add(p.seq);
+    // (But if they put it here where that copy is, in a Space of their own, and then deleted it, that goes, as they said.)
+    for (const p of mine) if (version || parted.has(f) || !spaces.get(to) || server(p.spaceId) !== to) drop.add(p.seq);
     if (!version || !other) continue;
 
     // This person's own version, under new ids: the ones it has already, if another phone (or this one) parted the two.
@@ -473,20 +524,25 @@ export function setAside(input: {
     // (Not with sync off and work here that can't be sent: all of that version stays here, or this would be lost.)
     // (Nor if this phone has had both, and that one is in a Space they share by now, or on its way there: then this is
     // the one they kept to themselves, and it stays so. Unless this was in that very Space.)
-    const there = unsent.some(([x]) => x === f) ? undefined : ids.find((x) => {
+    // (One of their own that says the same is it: turned off and on again, sync has each phone make one of what it had.)
+    const same = pull.folders.filter((r) => !dead(r) && madeOfIt(r, f)
+      && pull.spaces.some((s) => s.id === r.space_id && (s.personal || s.unsorted)) && says(copyIn(pull, String(r.id), String(r.space_id)), me) === words)
+      .map((r) => parting(String(r.id).slice(HALF))).find((x) => !here(x(f)));
+    const there = unsent.some(([x]) => x === f) ? undefined : [...ids, ...(same ? [same] : [])].find((x) => {
       const at = nowAt(x(f));
       return at !== undefined && (!!spaces.get(at) || at === was || !hadIt(x(f)));
     });
     // (A private Space the server knows nothing of keeps showing that version, too. And one they've put it in here, with
     // that still to send, gets that version, not the other.)
     if (!(alone || emptied || mine.length || there || (shared && drafted(f)))) continue;
-    const id = there ?? (mine.length || inPull(ids[0](f)) || here(ids[0](f)) ? anew(newId) : ids[0]);
+    const id = there ?? same ?? (mine.length || inPull(ids[0](f)) || here(ids[0](f)) ? anew(newId) : ids[0]);
     const copy = another(version, me, id);
     const n = String(copy.folder.id);
     became.set(f, n);
     homesNow.delete(f);
     // If they're moving that version here, with that still to send, it's the new idea that goes there, and only that.
-    const goes = there && moving ? next : undefined;
+    // (Not to a Space that's been deleted on another phone: then it stays where it is.)
+    const goes = there && moving && (server(next) === undefined || spaces.has(server(next)!)) ? next : undefined;
     // (Beside another of their own, both are in a Space they've put it in here: that still goes for the one that stays.)
     for (const p of all) if (shared || goes || p.table !== 'placements' || server(p.spaceId) === was) drop.add(p.seq);
     for (const { table, row } of version.children) {
@@ -551,6 +607,28 @@ export function setAside(input: {
       if (p.kind === 'tombstone' && !copy.children.some((c) => c.row.id === id(p.id)) && p.table !== 'folders') set(p.table as Child['table'], id(p.id), null);
       follow.push({ push: { ...p, id: id(p.id), row: p.row && renamed(p.row, id) } as Push, to });
     }
+  }
+  // (A new idea that's on its way elsewhere here, with that still to go, hasn't moved to where another phone has put it.)
+  for (const n of became.values()) if (homesNow.has(n) && shown.has(n)) shown.set(n, { ...shown.get(n)!, how: 'same' });
+  // What another phone added to it in another place of theirs goes along to where an idea is, or is going: that place goes
+  // by what this phone has still to send (it took the idea on from there, or deleted the Space), or, between two of their
+  // own, is just where that phone put it. (Else nobody would have that; or only that phone.) Not what's been deleted since
+  // where the idea is, nor what they've just deleted here.
+  const elsewhere = new Map<string, Set<string>>();
+  for (const r of sent.folders) {
+    const [f, at] = [String(r.id), String(r.space_id)];
+    const next = homes.get(f);
+    const to = next === from.get(f) ? shown.get(f)?.at : server(next);
+    if (dead(r) || !(spaces.get(at) || own.has(at)) || to === undefined || to === at || became.has(f) || !view.get('folders', f)) continue;
+    const took = writes.get(f)?.filter((p) => p.table === 'folders' && p.kind !== 'patch' && server(p.spaceId) === at).at(-1)?.kind === 'tombstone';
+    if (took || (spaces.get(to) && news(r))) elsewhere.set(f, (elsewhere.get(f) ?? new Set([to])).add(at));
+  }
+  if (elsewhere.size) for (const table of CHILDREN) for (const r of sent[table]) {
+    const [f, id] = [String(r.folder_id), String(r.id)];
+    const [to, ...there] = elsewhere.get(f) ?? [];
+    if (!there.includes(String(r.space_id)) || dead(r) || view.get(table, id) || queue.some((p) => p.table === table && p.id === id) || pull[table].some((x) => x.id === id && x.space_id === to && (!dead(x) || String(x.deleted_at) > String(r.updated_at)))) continue;
+    set(table, id, phoneRow(table, r));
+    follow.push({ push: { kind: 'whole', table, id, spaceId: homes.get(f)!, row: phoneRow(table, r) }, to });
   }
   // Of an idea in a Space, only the last word follows (put in it and taken out again, say): one write's are queued with
   // what's taken out first (outgoing.ts `inOrder`), so of two, "in" would always win.
