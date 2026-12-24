@@ -503,12 +503,15 @@ export function setAside(input: {
   for (const [f, { at: to, how, last }] of shown) {
     const next = homes.get(f);
     // (Put somewhere and taken away again here, with none of that sent: a copy that's there is someone else's, and stays.
-    // With sync off nothing says whose it is.)
+    // With sync off nothing says whose it is. And so does one in a Space of his own that another phone of his has put there
+    // since, if this is on its way between Spaces that aren't: that phone didn't know of this one, and has his own version.)
     const copyAt = (s: string | undefined) => pull.folders.find((r) => r.id === f && r.space_id === s && !dead(r));
     const inOut = (s: string) => (writes.get(f) ?? []).filter((p) => p.table === 'folders' && p.kind !== 'patch' && p.spaceId === s);
+    const between = known.has(f) && !own.has(known.get(f)!) && !own.has(server(next) ?? '');
     const passed = new Set(off ? [] : (writes.get(f) ?? []).map((p) => p.spaceId).filter((s) => {
       const there = copyAt(server(s));
-      return there && !put(there) && server(s) !== known.get(f) && inOut(s)[0]?.kind === 'whole' && inOut(s).at(-1)!.kind === 'tombstone';
+      const his = !!there && between && !!spaces.get(String(there.space_id)) && news(there);
+      return there && (!put(there) || his) && server(s) !== known.get(f) && inOut(s)[0]?.kind === 'whole' && inOut(s).at(-1)!.kind === 'tombstone';
     }));
     for (const p of writes.get(f) ?? []) if (passed.has(p.spaceId)) drop.add(p.seq);
     const all = (writes.get(f) ?? []).filter((p) => !drop.has(p.seq));
@@ -666,7 +669,8 @@ export function setAside(input: {
   // What another phone added to it in another place of theirs goes along to where an idea is, or is going: that place goes
   // by what this phone has still to send (it took the idea on from there, or deleted the Space), or, between two of their
   // own, is just where that phone put it. (Else nobody would have that; or only that phone.) Not what's been deleted since
-  // where the idea is, nor what they've just deleted here.
+  // where the idea is, nor what they've just deleted here. (Nor, if the idea is only passing through there from one Space
+  // that isn't theirs alone to another: what's there is their own version, and stays out of it.)
   const elsewhere = new Map<string, Set<string>>();
   for (const r of sent.folders) {
     const [f, at] = [String(r.id), String(r.space_id)];
@@ -674,7 +678,7 @@ export function setAside(input: {
     const to = next === from.get(f) ? shown.get(f)?.at : server(next);
     if (dead(r) || !(spaces.get(at) || own.has(at)) || to === undefined || to === at || became.has(f) || !view.get('folders', f)) continue;
     const took = writes.get(f)?.filter((p) => p.table === 'folders' && p.kind !== 'patch' && server(p.spaceId) === at).at(-1)?.kind === 'tombstone';
-    if (took || (spaces.get(to) && news(r))) elsewhere.set(f, (elsewhere.get(f) ?? new Set([to])).add(at));
+    if (took ? spaces.get(to) || own.has(known.get(f) ?? '') : spaces.get(to) && news(r)) elsewhere.set(f, (elsewhere.get(f) ?? new Set([to])).add(at));
   }
   if (elsewhere.size) for (const table of CHILDREN) for (const r of sent[table]) {
     const [f, id] = [String(r.folder_id), String(r.id)];

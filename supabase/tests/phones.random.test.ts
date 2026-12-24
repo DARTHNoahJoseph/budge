@@ -66,6 +66,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
   const also = dice(seed + 0.5); // (for what was added later: a seed still does what it did, and this besides)
   const still = dice(seed + 0.25); // (…and after that)
   const later = dice(seed + 0.125); // (…and after that)
+  const latest = dice(seed + 0.0625); // (…and after that)
   const pick = <T>(of: readonly T[]): T => of[roll(of.length)];
   const pickAlso = <T>(of: readonly T[]): T => of[also(of.length)];
   let n = 0;
@@ -294,6 +295,8 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
   const outSaid = new Map<string, string>();
   /** Spaces he deleted, with what was in them. */
   const emptied: { who: 'a' | 'b'; ideas: string[] }[] = [];
+  /** Ideas he had just taken out of one, with that still to send, when he deleted it. */
+  const justLeft = new Set<string>();
   /** Something its person does on a phone, and what that means for the words. */
   function act(who: string, what: string, go: () => unknown): void {
     const then = n;
@@ -305,6 +308,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
     const unsent = p.store.pendingPushes(100000);
     const last = Math.max(0, ...unsent.map((x) => x.seq));
     const names = () => Object.values(p.store.getState().spaces).map((s) => s.name);
+    const named = new Map(Object.values(p.store.getState().spaces).map((s) => [s.id, s.name]));
     const [had, held] = [names(), Object.values(phones).flatMap((q) => Object.keys(q.store.getState().folders).map((f) => ({ f, in: spacesOf(q, f) })))];
     if (go() === false) return;
     // (A line he took out goes unsaid if its Space is deleted before that's sent, wherever the idea is by now: his other
@@ -313,6 +317,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
     for (const gone of had.filter((s) => !names().includes(s))) {
       for (const x of held) if (x.in.includes(gone)) spaceless.add(x.f);
       for (const [f, at] of buried) if (at === gone) buried.delete(f);
+      if (who !== 'olive') for (const x of unsent) if (x.table === 'folders' && x.kind === 'tombstone' && named.get(x.spaceId) === gone) justLeft.add(x.id);
       if (who !== 'olive') emptied.push({ who: who as 'a' | 'b', ideas: held.filter((x) => x.in.includes(gone)).map((x) => x.f) });
     }
     for (const s of had.filter((x) => !names().includes(x))) {
@@ -702,6 +707,21 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
       }
       if (gone && later(4) && has(gone)) act(who, `deletes ${gone}`, () => p.store.deleteSpace(spaceNamed(p, gone))), await alone();
     }
+    // Or he moves hers to another Space he shares by way of the one his own is in, or of none, all in one sync: in the
+    // Spaces sheet every tap is a write of its own.
+    for (const [who, other] of [['a', 'b'], ['b', 'a']] as const) {
+      const [p, q] = [phones[who], phones[other]];
+      const f = Object.keys(q.store.getState().folders).find((x) => hisHere(other, x) && inShared(p, x));
+      const g = f && Object.keys(p.store.getState().folders).find((x) => pair(f, x) && !inShared(p, x));
+      const to = f && Object.values(p.store.getState().spaces).map((x) => x.name).filter((x) => ['Yard', 'Club'].includes(x) && !spacesOf(p, f).includes(x)).sort()[0];
+      if (!f || !g || !to || !latest(2)) continue;
+      act(other, `writes in ${f}`, () => (latest(2) ? q.store.addNote(f, word()) : q.store.updateFolder(f, { title: word() })));
+      const [his] = spacesOf(p, g);
+      for (const by of [...(latest(3) ? [his] : []), ...(latest(3) ? [] : [undefined])]) act(who, `moves ${f} to ${by ?? 'no Space'}`, () => p.store.setFolderSpaces(f, by ? [spaceNamed(p, by)] : []));
+      act(who, `moves ${f} to ${to}, in the same sync`, () => p.store.setFolderSpaces(f, [spaceNamed(p, to)]));
+      await during(who, () => p.sync.now());
+      if (!p.store.pendingPushes(1).length) handled.get(who)!.clear(), aside.get(who)!.clear(), done(who);
+    }
     if (i === tidy) {
       const who = pickAlso(['a', 'b'] as const);
       const p = phones[who];
@@ -742,7 +762,8 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
   // (Not one that was in two places from the start, or in a Space somebody's out of. What a phone did to his own version
   // before it heard that has an id of its own counts for that. Nor if he put it in one he shares and deleted the Space it was
   // in, and his other phone, that hears it all at once, had something of it that isn't there: nothing says that one isn't
-  // another idea by then, so that keeps its own version, in none. A known issue.)
+  // another idea by then, so that keeps its own version, in none. A known issue. It was still in that Space on one of his
+  // phones, or he moved it out and deleted the Space in one sync, and the other phone heard of it there in between.)
   const lone = (f: string) => emptied.some(({ ideas }) => ideas.some((x) => x === f || madeOf(x) === f.slice(0, 14)));
   const movers = (f: string) => [...(where.get(f)?.by ?? []), ...(f.length === 28 ? [...where].flatMap(([g, x]) => (madeOf(g) === f.slice(0, 14) ? [...x.by].filter((y) => y !== 'olive') : [])) : [])];
   if (!turned && !over.size) for (const [f, { in: at, wrote }] of where) {
@@ -751,7 +772,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
     checked++;
     for (const p of Object.values(phones).filter((q) => q.me === phones[who as keyof typeof phones].me)) {
       const twins = f.length === 28 ? [] : Object.keys(p.store.getState().folders).filter((g) => pair(f, g));
-      const keeps = lone(f) && at?.some((s) => s === 'Yard' || s === 'Club') && twins.every((g) => !inShared(p, g) && JSON.stringify(shows(p, g)) !== JSON.stringify(shows(p, f)));
+      const keeps = (lone(f) || justLeft.has(f)) && at?.some((s) => s === 'Yard' || s === 'Club') && twins.every((g) => !inShared(p, g) && JSON.stringify(shows(p, g)) !== JSON.stringify(shows(p, f)));
       if (twins.length && !keeps) wrong.push(`${f}, which only ${who} moved, is more than one idea: ${twins}`);
       const now = p.store.getState().folders[f] ? spacesOf(p, f) : null;
       if (at && String(now) !== String(at)) wrong.push(`${f} is in ${now}, and ${who} put it in ${at}`);

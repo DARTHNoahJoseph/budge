@@ -566,6 +566,23 @@ test('an idea put in a Space of theirs here and then deleted is deleted there, w
   assert.deepEqual(drops(pulled([copy('srvM', 'Hers', { folder: { live_since: 't3' } }), madeThere()]), { deleted: true, queue: [push('tombstone', 'mine')] }), [1]);
 });
 
+test('…but hers, on its way through there from one shared Space to another, or deleted on the way, leaves alone the version of their own that another phone has put there since', () => {
+  const push = (kind: 'whole' | 'tombstone', spaceId: string) => ({ kind, table: 'folders', id: 'x', spaceId, row: kind === 'whole' ? copy('', 'Hers').folders[0] : null }) as Push;
+  const by = (...spaces: string[]) => spaces.flatMap((s, i) => [...(i ? [push('whole', s)] : []), ...(i < spaces.length - 1 ? [push('tombstone', s)] : [])]);
+  const drops = (at: string, on: { from?: string; to: string; heard?: string; over?: Partial<Pulled>; queue?: Push[] }) =>
+    aside(pulled([on.from ? went(on.from) : copy('srvY', 'Hers'), copy(at, 'His', { folder: { live_since: 't5' } })], on.over), { at: on.to, in: [on.to], state: { heard: on.heard ?? 't4' }, queue: on.queue ?? by('yard', 'mine', on.to) }).drop.sort();
+  assert.deepEqual(drops('srvM', { to: 'club' }), [2, 3]);
+  assert.deepEqual(aside(pulled([copy('srvY', 'Hers'), copy('srvM', 'His', { folder: { live_since: 't5' } })]), { deleted: true, state: { heard: 't4' }, queue: by('yard', 'mine', 'club').slice(0, 3) }).drop.sort(), [2, 3]);
+  // Not one this phone had heard of; nor if it's going to a Space of their own, or comes from one, or from one that isn't on the server yet (Den): then it's one idea.
+  assert.deepEqual(drops('srvM', { to: 'club', heard: 't5' }), []);
+  assert.deepEqual(drops('srvM', { to: 'attic' }), []);
+  assert.deepEqual(drops('srvM', { from: 'srvA', to: 'club', queue: by('attic', 'mine', 'club') }), []);
+  assert.deepEqual(drops('srvM', { from: 'srvZ', to: 'club', queue: by('den', 'mine', 'club') }), []);
+  // Nor in a shared one, where they put it on another phone: it's hers there, and it's being taken on.
+  const placed = { placements: [{ space_id: 'srvC', folder_id: 'x', owner_id: ME, updated_at: 't5', deleted_at: null }] };
+  assert.deepEqual(drops('srvC', { to: 'yard', over: placed, queue: by('yard', 'club', 'yard') }), []);
+});
+
 test('what another phone added to an idea in another place of theirs goes along to where it is, or is going, and is taken from no copy that stays theirs alone to a shared one', () => {
   const added = (space: string, over: Row = {}) => ({ blocks: [{ ...copy(space, 'Here').blocks[0], id: 'late', body: 'late', ...over }] });
   const push = (kind: 'whole' | 'tombstone', spaceId: string) => ({ kind, table: 'folders', id: 'x', spaceId, row: kind === 'whole' ? copy('', 'Here').folders[0] : null }) as Push;
@@ -604,6 +621,11 @@ test('what another phone added to an idea in another place of theirs goes along 
   const through = [push('tombstone', 'mine'), push('whole', 'attic'), push('tombstone', 'attic'), push('whole', 'club')];
   const own = copy('srvM', 'Here');
   assert.deepEqual(took(pulled([own, news, added('srvA')]), { at: 'club', queue: through }), ['whole', 'srvC']);
+  // (Not if it came from a Space they share, as well: then it's hers that passed through there, and that line is in their own.
+  // To another of their own it goes along all the same, or it would go with that copy.)
+  const hers = [push('tombstone', 'yard'), ...through.slice(1)];
+  assert.equal(took(pulled([copy('srvY', 'Hers'), news, added('srvA')]), { at: 'club', queue: hers }), null);
+  assert.deepEqual(took(pulled([copy('srvY', 'Hers'), news, added('srvA')]), { at: 'mine', state: { heard: 't5' }, queue: [...hers.slice(0, 3), push('whole', 'mine')] }), ['whole', 'srvM']);
   // (What this phone has of a line stays as it is.)
   assert.deepEqual(aside(pulled([own, news, { blocks: [{ ...copy('srvA', 'Older').blocks[0] }] }]), { at: 'club', queue: through, state: { heard: 't4' } }).changes.filter((c) => c.table === 'blocks'), []);
   // If another phone has made two of it by then, it's not for hers, either: what's on its way to Yard is the new one.

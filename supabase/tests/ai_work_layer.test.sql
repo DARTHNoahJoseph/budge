@@ -2925,9 +2925,34 @@ select t.writes('[{"op": "tombstone", "table": "folders", "space_id": "aiwpronoo
 select t.is((select count(*) from public.folders a, public.folders b, aiw_since s where a.id = 'aiwprosince' and b.id = a.id
   and a.space_id = 'aiwpronook1' and b.space_id = 'aiwproattic' and b.live_since = s.at and b.live_since < a.deleted_at and b.txid = a.txid), 1,
   'a copy that stays is as it was, though it''s sent with the one that goes');
+-- Deleted again, a copy went when it went first. (A phone that puts an idea through a Space on its way elsewhere deletes it
+-- there too, whether it was there or not.) With the time of the second, it would look as if it went where the idea went then.
+select t.writes('[{"op": "tombstone", "table": "folders", "space_id": "aiwproattic", "ids": ["aiwprosince"]},
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "aiwpronook1", "id": "aiwprosince", "title": "Since", "created_at": 1, "touched_at": 1, "deleted_at": null}]}]');
+create temp table aiw_went as select deleted_at as at, txid as tx from public.folders where space_id = 'aiwproattic' and id = 'aiwprosince';
+select t.writes('[{"op": "tombstone", "table": "folders", "space_id": "aiwproattic", "ids": ["aiwprosince"]},
+  {"op": "tombstone", "table": "folders", "space_id": "aiwpronook1", "ids": ["aiwprosince"]},
+  {"op": "upsert", "table": "folders", "rows": [{"space_id": "aiwproyard1", "id": "aiwprosince", "title": "Since", "created_at": 1, "touched_at": 1}]}]');
+select t.is((select count(*) from public.folders f, aiw_went w where f.space_id = 'aiwproattic' and f.id = 'aiwprosince' and f.deleted_at = w.at), 1,
+  'deleted again, a copy still went when it went first');
+select t.is((select count(*) from public.folders f, aiw_went w where f.space_id = 'aiwproattic' and f.id = 'aiwprosince' and f.txid > w.tx), 1,
+  '…and phones hear of it all the same');
+select t.is((select (array_agg(a.space_id::text) = '{aiwpronook1}')::int from public.folders a, public.folders b where a.id = 'aiwprosince' and b.id = a.id
+  and b.space_id = 'aiwproyard1' and a.deleted_at = b.live_since), 1, '…so of the two that are gone, what moved is the one that was there');
+-- Whatever way it's said: the row whole again, or a time of the phone's own. Back, and deleted once more, it goes then.
+select t.writes('[{"op": "upsert", "table": "folders", "rows": [{"space_id": "aiwproattic", "id": "aiwprosince", "title": "Since", "created_at": 1, "touched_at": 1, "deleted_at": "2020-01-01"}]}]');
+update public.folders set deleted_at = now() where space_id = 'aiwproattic' and id = 'aiwprosince';
+select t.is((select count(*) from public.folders f, aiw_went w where f.space_id = 'aiwproattic' and f.id = 'aiwprosince' and f.deleted_at = w.at), 1,
+  '…nor does a time that a phone gives it change when it went');
+update public.folders set deleted_at = null where space_id = 'aiwproattic' and id = 'aiwprosince';
+update public.folders set deleted_at = now() where space_id = 'aiwproattic' and id = 'aiwprosince';
+select t.is((select count(*) from public.folders f, aiw_went w where f.space_id = 'aiwproattic' and f.id = 'aiwprosince' and f.deleted_at > w.at), 1,
+  'back since, it goes when it''s deleted next');
+update public.folders set deleted_at = now() where space_id = 'aiwproyard1' and id = 'aiwprosince';
+update public.folders set deleted_at = null where space_id = 'aiwproattic' and id = 'aiwprosince';
 reset role;
 -- It says nothing of what's in an idea, so an AI's own work counts as unchanged whenever that came to be.
-select t.is((select count(*) from public.folders f where f.id = 'aiwprosince' and public.row_print(to_jsonb(f)) = public.row_print(to_jsonb(f) - 'live_since')), 2,
+select t.is((select count(*) from public.folders f where f.id = 'aiwprosince' and public.row_print(to_jsonb(f)) = public.row_print(to_jsonb(f) - 'live_since')), 3,
   'since when it''s been live isn''t in a row''s fingerprint');
 select t.person(:olive);
 
@@ -5290,6 +5315,20 @@ select t.gone(w) from unnest('{n plain,n shared,n anns}'::text[]) w;
 select t.gpt();
 select t.is((select count(*) from jsonb_array_elements(t.inbox() || public.ai_whats_next(100)) x where x->>'folder_id' in (select t.k(w || ' new') from unnest('{n plain,n shared,n anns}'::text[]) w)), 0, 'none of those is what hers became');
 select t.says(t.status(t.i(w)) || ' ' || t.held(t.k(w)), 'stale flwhome0001 open', '…and the hold and the suggestion end: ' || w) from unnest('{n plain,n shared,n anns}'::text[]) w;
+-- Parted, and before anyone asks she takes Club's to Team by way of Home, in one sync: her phone says it's gone from Home,
+-- too. What's about hers is still about hers, not Team's: Home's went when the two were parted (live_since).
+select t.two('by home', 'Budget (private)', 'Budget');
+select t.work_on('by home', t.i('mgp'));
+select t.part('by home');
+select t.move(t.k('by home'), 'flwclub0001', 'flwteam0001');
+begin;
+select t.move(t.k('by home'), 'flwteam0001', 'flwclub0001');
+select t.gone('by home');
+commit;
+select t.gpt();
+select t.says(t.items(t.inbox(), t.k('by home new')), 'flwhome0001 Budget (private) "Secret ping", flwhome0001 Budget (private) "Secret work"', 'Club''s goes through Home: what GPT was told is still about Mia''s own');
+select t.is((select count(*) from jsonb_array_elements(t.inbox()) x where x->>'folder_id' = t.k('by home')), 0, '…and nothing about Club''s');
+select t.mia();
 -- Hers was parted, and she has deleted that one too: what Claude handed her is listed with Club's, as for any she deletes.
 select t.two('z', 'Budget (private)', 'Budget');
 select t.work_on('z', t.i('mcl'));

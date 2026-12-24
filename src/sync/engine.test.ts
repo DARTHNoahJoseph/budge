@@ -1531,18 +1531,57 @@ test('whole: turned off and on again elsewhere — this phone keeps its own Spac
   assert.equal(srv.own('u-a').length, aServer, 'A’s new server copy is left alone');
 });
 
+test('an idea just sent whole is read back in the same sync; an edit, or nothing, isn’t; and if that read fails, the sync still got through', async () => {
+  const srv = new FakeServer();
+  const r = srv.remote('u-a');
+  const pull = r.pull;
+  let reads = 0;
+  let cut = false;
+  r.pull = async (c) => {
+    if (reads++ && cut) throw new Error('offline');
+    return pull(c);
+  };
+  const { store, sync } = phone(srv, 'u-a', r);
+  await sync.enableWhole();
+  await sync.now();
+  const syncs = async () => ((reads = 0), [await sync.now(), reads]);
+  const heard = () => (JSON.parse(store.getState().kv['sync.v1']) as { sent?: string[] }).sent ?? [];
+  const trip = store.createSpace('Trip', '#333333')!;
+  assert.deepEqual(await syncs(), [true, 1], 'a new Space');
+  const f = store.createFolderWith({ title: 'Passport', lines: [{ kind: 'text', body: 'renew' }], spaceIds: [] }, 'Made')!;
+  assert.deepEqual([await syncs(), heard()], [[true, 2], []], 'a new idea');
+  store.updateFolder(f.id, { title: 'Passports' });
+  assert.deepEqual(await syncs(), [true, 1], 'a title');
+  store.setFolderSpaces(f.id, [trip.id]);
+  cut = true;
+  assert.deepEqual([await syncs(), heard().length, store.pendingPushes(1)], [[true, 2], 1, []], 'moved, and not read back');
+  cut = false;
+  assert.deepEqual([await syncs(), heard()], [[true, 1], []], 'the next sync reads it');
+  // (What couldn't be sent isn't read back, either.)
+  const push = r.pushBatch;
+  r.pushBatch = async () => Promise.reject(new Error('offline'));
+  store.setFolderSpaces(f.id, []);
+  assert.deepEqual(await syncs(), [false, 1], 'not sent');
+  r.pushBatch = push;
+  assert.deepEqual([await syncs(), heard()], [[true, 2], []], 'sent, and read back');
+});
+
 test('whole: a stray Space made in a race with turning off is swept; a failed sweep is retried until it’s on again', async () => {
-  for (const sweepFails of [false, true]) {
+  // (Swept by the sync that made it, which reads back what it sent; or, if that read fails, by the next.)
+  for (const [sweepFails, readFails] of [[false, false], [true, false], [false, true], [true, true]]) {
     const srv = new FakeServer();
     const w = wholeSetup(srv);
     await w.a.sync.enableWhole();
     const r = srv.remote('u-a');
     const pull = r.pull;
     let race = false;
+    let cut = false;
     r.pull = async (c) => {
+      if (cut) throw new Error('offline');
       const p = await pull(c);
       if (race) {
         race = false;
+        cut = readFails;
         await w.a.sync.disableWhole(); // A's turn-off commits just after B's pull
       }
       return p;
@@ -1560,9 +1599,13 @@ test('whole: a stray Space made in a race with turning off is swept; a failed sw
     const trip = b.store.createSpace('Trip', '#333333')!;
     b.store.createFolderWith({ title: 'Passport', lines: [{ kind: 'text', body: 'renew' }], spaceIds: [trip.id] }, 'Made');
     race = true;
-    await b.sync.now(); // B makes Trip and sends Passport after A's turn-off
-    assert.ok(srv.own('u-a').some((s) => s.name === 'Trip'), 'the stray is there');
-    await b.sync.now(); // B sees unsorted gone
+    assert.equal(await b.sync.now(), true, 'all it had to send went'); // B makes Trip and sends Passport after A's turn-off
+    if (readFails) {
+      assert.deepEqual([wholeOn(b.store.getState().kv), sweeps], [true, 0], 'it hasn’t heard');
+      assert.ok(srv.own('u-a').some((s) => s.name === 'Trip'), 'the stray is there');
+      cut = false;
+      await b.sync.now(); // B sees unsorted gone
+    }
     assert.equal(wholeOn(b.store.getState().kv), false);
     assert.equal(sweeps, 1);
     if (sweepFails) {

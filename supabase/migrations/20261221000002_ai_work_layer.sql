@@ -888,14 +888,19 @@ create trigger keep_copies before delete on public.spaces for each row execute f
 -- there all along, or came back by itself, has another. That's how a phone tells the two apart, and it matters: what it
 -- hasn't sent yet follows a move, and never goes into someone's other copy. Phones pull it with the idea, and one that
 -- doesn't know it yet ignores it. Null on a copy from before this: such a phone takes it for one that was there all
--- along. A deleted copy keeps its own.
+-- along. A deleted copy keeps its own; and it keeps its deleted_at if it's deleted again, or it would look as if it went
+-- wherever the idea went then.
 alter table public.folders add column live_since timestamptz;
 
--- Keeps live_since true, whatever a write says. (Triggers run in name order, so it's settled before stamp() looks at
--- what changed.)
+-- Keeps live_since true, whatever a write says, and the deleted_at of a copy that's deleted already. That happens: a phone
+-- that takes an idea through a Space on its way elsewhere deletes it there too, though it went from there long ago
+-- (push_batch's tombstone looks at nothing but the id). The row is stamped all the same, so phones hear of it again.
+-- Back since, and deleted once more, it has the new time. (Triggers run in name order, so all this is settled before
+-- stamp() looks at what changed.)
 create function public.live_since() returns trigger
 language plpgsql set search_path = '' as $$
 begin
+  if old.deleted_at is not null and new.deleted_at is not null then new.deleted_at := old.deleted_at; end if;
   new.live_since := case when tg_op = 'INSERT' or (old.deleted_at is not null and new.deleted_at is null) then now()
     else old.live_since end;
   return new;

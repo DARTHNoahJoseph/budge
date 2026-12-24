@@ -207,6 +207,8 @@ export function createSync(
   const leaving = new Set<string>();
   /** Turning off: nothing new is made on the server meanwhile. */
   let stopping = false;
+  /** An idea has been sent whole, and no read has begun since. */
+  let unread = false;
   const state = () => readState(store.getState().kv);
   const on = () => wholeOn(store.getState().kv);
   /** The Spaces that sync now (personal ones only while whole-Budge sync is on). */
@@ -237,7 +239,7 @@ export function createSync(
     if (!ops.length) return [];
     const s = state();
     const sent = new Set(s.sent);
-    for (const op of ops) if (op.op === 'upsert' && op.table === 'folders') for (const r of op.rows) sent.add(`${r.id}\u0001${r.space_id}`);
+    for (const op of ops) if (op.op === 'upsert' && op.table === 'folders') for (const r of op.rows) sent.add(`${r.id}\u0001${r.space_id}`), (unread = true);
     if (sent.size > (s.sent?.length ?? 0) && !store.queuePushes([], { [SYNC_KEY]: JSON.stringify({ ...s, sent: [...sent] }) })) throw new Error('Couldn’t save');
     const results = await remote.pushBatch(ops);
     if (!Array.isArray(results) || results.length !== ops.length) throw new Error('push_batch answered for the wrong number of writes');
@@ -360,6 +362,7 @@ export function createSync(
     const gen = store.generation();
     const before = state();
     const whole = on();
+    unread = false;
     const sent = await remote.pull(full ? '0' : before.cursor);
     // Turned on or off (or started over) while this was on its way: the next pull is the one that counts.
     if (on() !== whole || state().cursor !== before.cursor) return null;
@@ -493,6 +496,10 @@ export function createSync(
         ok = false;
       }
     }
+    // What was just put somewhere is read back at once: until then this phone can't know that it's the very copy that
+    // another phone moves next, and what's written here meanwhile would become an idea of its own (keep.ts `kept`). If it
+    // can't be read, all that was to send has gone all the same, and the next sync reads it.
+    if (ok && unread) await pull().catch(() => null);
     return ok;
   }
 
