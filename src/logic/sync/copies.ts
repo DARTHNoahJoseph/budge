@@ -15,6 +15,7 @@
  * - or the old one went with a Space of their own, and it's live in another of their own;
  * - or the old one was in a Space of their own, and after all this phone had heard of they've put it in a shared one, where
  *   it's live, or moved on from (unless that copy was there all along).
+ * But not from a Space of their own to a shared one if this phone's version may be another idea by then (`kept`).
  * Anything else, or anything the server can't say, isn't a move.
  *
  * Pure.
@@ -47,13 +48,18 @@ export function copies(input: {
   news?: (r: Row) => boolean;
   /** …and whether this person put it there. */
   put?: (r: Row) => boolean;
+  /**
+   * Whether what this phone has of an idea in a Space of their own must stay out of this copy, a shared one that the idea
+   * seems to have moved to: from `was`, or, if that's missing, by `put`.
+   */
+  kept?: (to: Row, was?: Row) => boolean;
 }): {
   /** Every idea with a live copy in the pull. */
   shown: Map<string, Shown>;
   /** The ones live in a Space of this person's own and in a shared one as well. */
   twice: Set<string>;
 } {
-  const { folders, spaces, homes, wasOwn, full, news = () => false, put = () => false } = input;
+  const { folders, spaces, homes, wasOwn, full, news = () => false, put = () => false, kept = () => false } = input;
   const at = (r: Row) => String(r.space_id);
   const own = (r: Row) => spaces.get(at(r))!;
   const byIdea = new Map<string, Row[]>();
@@ -79,8 +85,9 @@ export function copies(input: {
       // (With its Space gone, no row says when: then it's those this phone has heard of, but for another of their own.)
       const others = rows.filter((r) => r !== was && (was ? String(r.live_since ?? '') <= String(was.deleted_at) : !(wasOwn(home) && own(r)) && !news(r))).map((r) => moves(r, rows));
       const since = (rs: Row[]) => rs.find((r) => !dead(r) && !others.includes(r));
-      const kept = wasOwn(home) ? since(mine) ?? since(rows.filter((r) => news(r) && put(r)).map((r) => moves(r, rows))) : was && since(mine);
-      const to = end && !dead(end) ? end : kept;
+      const later = wasOwn(home) ? since(mine) ?? since(rows.filter((r) => news(r) && put(r)).map((r) => moves(r, rows))) : was && since(mine);
+      const went = end && !dead(end) ? end : later;
+      const to = went && wasOwn(home) && !own(went) && kept(went, went === end ? was : undefined) ? undefined : went;
       shown.set(f, to ? { at: at(to), how: 'moved' } : { at: at(live[0]), how: 'other', last: end ? [at(end)] : [home, ...rows.filter((r) => dead(r) && own(r)).map(at)] });
     }
     const whose = new Set([...live.map(own), ...(there ? [spaces.get(home)] : [])]);

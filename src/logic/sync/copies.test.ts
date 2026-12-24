@@ -95,3 +95,19 @@ test('…or where this person has put it since: into a shared Space too, with th
   // What was shared isn't his for having gone: one of his own that's there is another.
   assert.equal(look('yard', [live('mine')], { full: true }).how, 'other');
 });
+
+test('…but not into a shared Space if what’s here may be another idea by then: asked of the copy it left, if that’s where it went from', () => {
+  const at = (rows: Row[], kept: (to: Row, was?: Row) => boolean, home = 'mine') =>
+    copies({ folders: rows, spaces: SPACES, homes: new Map([['x', home]]), wasOwn: (s) => SPACES.get(s) === true, full: true, news: () => true, put: () => true, kept }).shown.get('x');
+  const asked: unknown[] = [];
+  const keep = (to: Row, was?: Row) => (asked.push([to.space_id, was?.space_id]), true);
+  assert.deepEqual(at([gone('mine', 't4'), live('yard', 't4')], keep), { at: 'yard', how: 'other', last: ['yard'] });
+  assert.equal(at([gone('mine', 't4'), live('yard', 't5')], keep)?.how, 'other');
+  assert.equal(at([live('yard', 't5')], keep)?.how, 'other');
+  assert.deepEqual(asked, [['yard', 'mine'], ['yard', undefined], ['yard', undefined]]);
+  // One of their own, or one that was shared already, isn't asked about.
+  assert.equal(at([gone('mine', 't4'), live('attic', 't4')], keep)?.how, 'moved');
+  assert.equal(at([live('attic', 't4')], keep)?.how, 'moved');
+  assert.equal(at([gone('yard', 't4'), live('club', 't4')], keep, 'yard')?.how, 'moved');
+  assert.equal(asked.length, 3);
+});

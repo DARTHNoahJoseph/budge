@@ -239,6 +239,49 @@ export function apart(input: {
 // ── On this phone ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
+ * What was pulled, where an idea is halfway to being two: hers is there, and the new one made of theirs, and the old copy
+ * only waits to be deleted (`apart` was cut off). A phone that showed both of those would show two alike, and what they
+ * wrote in the one could go with the other. So one that says the same as the new one is taken for deleted already; and in a
+ * pull that doesn't have it, the new one waits till the next. (The caller sees to it that all is read then.)
+ */
+export function halfway(input: { pull: Pulled; full: boolean; queue: readonly Push[]; view: View; state: SyncState; whole: boolean; homes: Homes; had: ReadonlySet<string>; me: string }): Pulled {
+  const { pull, full, queue, view, state, whole, homes, had, me } = input;
+  const { spaces } = syncedIn(pull, state, whole);
+  const live = pull.folders.filter((r) => !dead(r) && spaces.has(String(r.space_id)));
+  const made = live.filter((r) => isMade(String(r.id)) && spaces.get(String(r.space_id)));
+  if (!made.length) return pull;
+  const shared = new Set(live.filter((r) => !spaces.get(String(r.space_id))).map((r) => String(r.id)));
+  const gone = new Map<string, unknown>(); // the old copy → since when the new one is there: it went no earlier
+  for (const r of live) {
+    const [f, space] = [String(r.id), String(r.space_id)];
+    const its = spaces.get(space) && shared.has(f) ? made.filter((n) => madeOfIt(n, f)) : [];
+    const words = its.length && says(copyIn(pull, f, space), me);
+    const n = its.find((x) => says(copyIn(pull, String(x.id), String(x.space_id)), me) === words);
+    if (n) gone.set(key(f, space), n.live_since ?? n.updated_at);
+  }
+  const waits = new Set<string>();
+  if (!full) {
+    const early = made.filter((n) => !had.has(String(n.id)) && !view.get('folders', String(n.id)));
+    // (Where the server has the idea: a move from here may still be to go.)
+    const at = new Map(early.length ? homes : []);
+    for (const p of [...queue].reverse()) if (at.has(p.id) && p.table === 'folders') at.set(p.id, p.spaceId);
+    for (const [f, s] of at) {
+      if (!spaces.get(state.spaces[s]?.server ?? '') || !view.get('folders', f) || pull.folders.some((r) => r.id === f && spaces.get(String(r.space_id)))) continue;
+      for (const n of early) if (madeOfIt(n, f)) waits.add(String(n.id));
+    }
+  }
+  if (!gone.size && !waits.size) return pull;
+  const without = (rows: Row[], idea: string) => rows.filter((r) => !waits.has(String(r[idea]))).map((r) => {
+    const at = dead(r) ? undefined : gone.get(key(String(r[idea]), r.space_id));
+    return at === undefined ? r : { ...r, deleted_at: at } as Row;
+  });
+  return {
+    ...pull, folders: without(pull.folders, 'id'), blocks: without(pull.blocks, 'folder_id'), schedules: without(pull.schedules, 'folder_id'),
+    occurrences: without(pull.occurrences, 'folder_id'), ...(pull.placements ? { placements: without(pull.placements, 'folder_id') } : {}),
+  };
+}
+
+/**
  * The ideas that another phone of theirs has made (`apart`) of versions this one shows, and that this one hears of just
  * now: idea → the new one, and the Space (server id) it's in, or was in last. The ids say what it was made of; but anyone
  * who shares the idea can make one with such an id, so it has to have been in a Space of this person's own, where nobody
@@ -417,8 +460,18 @@ export function setAside(input: {
   const parted = part(known);
   const lived = new Map([...[...known].filter(([f]) => !parted.has(f)), ...[...parted.values()].map(({ id, at }) => [id, at] as const)]);
   const news = isNews(state);
+  // An idea can have been two for a while, and the one with this phone's version deleted since: then what went to a shared
+  // Space is the other. It's sure to be this one only if the copy this phone had heard of went straight there. If not, what's
+  // only here (not sent, or a note half written) stays private; and with no such copy left to go by, a row that never was in
+  // the new one counts, too. (That it was opened says nothing. And one this phone sent itself can have gone and be back.)
+  const kept = (to: Row, was?: Row) => {
+    const f = String(to.id);
+    if (was && (state.heard === undefined ? !was.live_since : String(was.live_since ?? '') <= state.heard)) return false;
+    return drafted(f) || !!writes.get(f)?.some((p) => p.table !== 'placements' && !(p.kind === 'patch' && Object.keys(p.row).every((c) => c === 'touched_at')))
+      || (!was && view.childrenOf(f).some(({ table, row }) => !pull[table as Child['table']].some((x) => x.id === row.id && x.space_id === to.space_id)));
+  };
   // (Turned off, sync takes their own Spaces' copies with it: an idea in one of them hasn't moved.)
-  const { shown, twice } = copies({ folders: pull.folders, spaces, homes: lived, wasOwn: (s) => own.has(s), full, news, put: off ? undefined : put });
+  const { shown, twice } = copies({ folders: pull.folders, spaces, homes: lived, wasOwn: (s) => own.has(s), full, news, put: off ? undefined : put, kept });
 
   const changes = new Map<string, Change>();
   const set = (table: Change['table'], id: string, row: Row | null) => changes.set(key(table, id), { table, key: id, row });

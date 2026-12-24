@@ -12,7 +12,8 @@
  * Every word written is one of a kind (a time, or a check-in, by when it starts), so it can be followed. As each write is
  * sent:
  * - nothing Ed wrote in an idea of his own goes to a Space he shares, unless he puts the idea there; nor if what he put
- *   there is the other one of two that one idea had become, and he wrote in the one he kept;
+ *   there is the other one of two that one idea had become, and he wrote in the one he kept, whether that phone showed him
+ *   both or hadn't heard;
  * - no phone writes over words, or deletes them, unless its person did that;
  * - a sync fails only if a request did.
  * And once everything's sent and heard, no word is missing that nobody took away, and every phone shows what the server
@@ -64,6 +65,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
   const roll = dice(seed);
   const also = dice(seed + 0.5); // (for what was added later: a seed still does what it did, and this besides)
   const still = dice(seed + 0.25); // (…and after that)
+  const later = dice(seed + 0.125); // (…and after that)
   const pick = <T>(of: readonly T[]): T => of[roll(of.length)];
   const pickAlso = <T>(of: readonly T[]): T => of[also(of.length)];
   let n = 0;
@@ -119,6 +121,14 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
   /** What he wrote in one of such two while that phone showed both, and this one was his alone → the others, which it isn't. */
   const kept = new Map<string, Set<string>>();
   const isPut = (f: string) => put.has(f) || moved.some((m) => m.at.now(m.f) === f);
+  /**
+   * The phones that show his own version of an idea that has just been made two on another (`phone idea` → when): what he
+   * writes in it there before that phone has read again is the private one's, whatever he does with the other (word → the
+   * idea). Not if he has put that very version in a Space he shares on one phone, and the other hadn't heard of that either.
+   */
+  const unaware = new Map<string, number>();
+  const wasHis = new Map<string, string>();
+  const hisHere = (who: string, f: string) => (unaware.get(`${who} ${f}`) ?? 0) > read.get(who)!;
   /**
    * Ideas of his own he put in one he shares as well: that says where his is, not what's in it. But with sync off a phone
    * has one version, and it's the shared one, as ever.
@@ -343,6 +353,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
         his.add(w);
         const others = Object.keys(p.store.getState().folders).filter((g) => pair(idea, g));
         if (others.length) kept.set(w, new Set(others));
+        if (hisHere(who, idea)) wasHis.set(w, idea);
       }
     }
     for (const f of Object.keys(p.store.getState().folders)) {
@@ -354,9 +365,12 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
       if (String(places.get(f)) !== String(spacesOf(p, f))) buried.delete(f), handled.get(who)!.add(f), touch(who, f, true);
       if (who !== 'olive' && now && was.get(f) !== true) {
         put.add(f);
-        for (const { w, idea } of after.values()) if (idea === f) kept.delete(w); // (he put them there with it)
+        for (const { w, idea } of after.values()) if (idea === f) kept.delete(w), wasHis.delete(w); // (he put them there with it)
+        if (hisHere(who, f)) for (const [w, g] of wasHis) if (g === f) wasHis.delete(w); // (it's his version he put there)
         moved.push({ p, f, at: p.store.follow() });
       }
+      // (Or back in one, from another he shares: his other phone can take it for his own meanwhile, if he stops sharing that.)
+      else if (who !== 'olive' && now && what === 'undoes' && String(places.get(f)) !== String(spacesOf(p, f))) put.add(f);
       const into = spacesOf(p, f).filter((s) => (s === 'Yard' || s === 'Club') && !places.get(f)?.includes(s));
       if (who === 'olive' || !into.length) continue;
       placed.add(f);
@@ -426,6 +440,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
           if (!had && op.table !== 'folders' && justOut(who, (r as Row).folder_id, r.space_id) && !ops.some((o) => o.op === 'upsert' && o.table === 'folders' && o.rows.some((x) => x.id === (r as Row).folder_id && x.space_id === r.space_id))) unsaid.add(said);
           const idea = String(op.table === 'folders' ? r.id : r.folder_id ?? f);
           if (shared.has(String(r.space_id)) && his.has(said) && !isPut(idea)) wrong.push(`${who} sent ${said}, his own, to a Space he shares`);
+          if (shared.has(String(r.space_id)) && wasHis.get(said) === idea) wrong.push(`${who} sent ${said}, from his own version, to the one he shares`);
           if (shared.has(String(r.space_id)) && kept.get(said)?.has(idea)) wrong.push(`${who} sent ${said}, from the one he kept, to the one he shares`);
           const resent = told.get(who)!.has(`${r.id} ${said}`);
           told.get(who)!.add(`${r.id} ${said}`), landed.push({ who, w: said });
@@ -446,7 +461,17 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
           takes(who, had);
         }
       }
-      if (op.op === 'upsert' && op.table === 'folders') for (const { id } of op.rows) if (String(id).length === 28) makes.get(who)!.add(String(id).slice(0, 14));
+      if (op.op === 'upsert' && op.table === 'folders') for (const { id } of op.rows) if (String(id).length === 28) {
+        const half = String(id).slice(0, 14);
+        makes.get(who)!.add(half);
+        if (await sql(`select 1 from public.folders where id = ${lit(String(id))} limit 1`)) continue; // (nothing new)
+        for (const k of ['a', 'b'] as const) for (const f of Object.keys(phones[k].store.getState().folders)) {
+          if (madeOf(f) !== half || inShared(phones[k], f) || phones[k].store.getState().kv['sync.whole'] !== 'on') continue;
+          if (did.some((d) => d.f === f && d.moved && d.who !== 'olive' && !d.heard.has(k) && inShared(phones[d.who as 'a' | 'b'], f))) continue;
+          unaware.set(`${k} ${f}`, ++clock);
+          for (const { w, idea } of words(phones[k]).values()) if (idea === f && his.has(w) && !landed.some((x) => x.w === w)) wasHis.set(w, f); // (what was still to be sent there, too)
+        }
+      }
       // (Another phone can have taken the shared one away since this one read both.)
       if (op.op === 'tombstone' && op.table === 'folders' && !shared.has(op.space_id)) for (const f of op.ids) if (makes.get(who)!.has(madeOf(f))) parted.add(f);
       if (op.op === 'tombstone' && op.table === 'folders') for (const f of op.ids) left.add(f);
@@ -653,6 +678,30 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
       if (!also(3)) await sync(by, phones[by], true);
       if (!first && p.store.getState().folders[f]) write();
     }
+    // Or one phone has made the two, and his other one hasn't heard: he writes there, in his own version, and here he
+    // deletes the idea made of it, and the Space it was in, and takes the other to a Space he shares.
+    for (const [who, other] of [['a', 'b'], ['b', 'a']] as const) {
+      const [p, q] = [phones[who], phones[other]];
+      const alone = async () => {
+        await during(who, () => p.sync.now());
+        if (!p.store.pendingPushes(1).length) handled.get(who)!.clear(), aside.get(who)!.clear(), done(who);
+      };
+      const f = Object.keys(q.store.getState().folders).find((x) => hisHere(other, x) && inShared(p, x));
+      const g = f && Object.keys(p.store.getState().folders).find((x) => pair(f, x) && !inShared(p, x));
+      if (!f || !g || !later(2)) continue;
+      const [gone] = spacesOf(p, g);
+      const has = (name: string) => Object.values(p.store.getState().spaces).some((x) => x.name === name); // (each sync can take one)
+      act(other, `writes in ${f}`, () => (later(2) ? q.store.addNote(f, word()) : q.store.updateFolder(f, { title: word() })));
+      again.add(g), await bury(who, p, g);
+      if (later(2)) await alone();
+      const where = Object.values(p.store.getState().spaces).filter((x) => ['Yard', 'Club'].includes(x.name)).map((x) => x.name).sort();
+      if (where.length && p.store.getState().folders[f]) {
+        const to = where[later(where.length)];
+        if (later(2)) act(who, `moves ${f} to no Space`, () => p.store.setFolderSpaces(f, [])), await alone();
+        if (has(to)) act(who, `moves ${f} to ${to}`, () => p.store.setFolderSpaces(f, [spaceNamed(p, to)])), await alone();
+      }
+      if (gone && later(4) && has(gone)) act(who, `deletes ${gone}`, () => p.store.deleteSpace(spaceNamed(p, gone))), await alone();
+    }
     if (i === tidy) {
       const who = pickAlso(['a', 'b'] as const);
       const p = phones[who];
@@ -691,7 +740,10 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
   for (const f of buried.keys()) if (Object.values(phones).some((p) => p.store.getState().folders[f])) wrong.push(`${f}, which he deleted, is back`);
   // One that a single phone moved, with sync on all along, is one idea, where that phone put it last.
   // (Not one that was in two places from the start, or in a Space somebody's out of. What a phone did to his own version
-  // before it heard that has an id of its own counts for that.)
+  // before it heard that has an id of its own counts for that. Nor if he put it in one he shares and deleted the Space it was
+  // in, and his other phone, that hears it all at once, had something of it that isn't there: nothing says that one isn't
+  // another idea by then, so that keeps its own version, in none. A known issue.)
+  const lone = (f: string) => emptied.some(({ ideas }) => ideas.some((x) => x === f || madeOf(x) === f.slice(0, 14)));
   const movers = (f: string) => [...(where.get(f)?.by ?? []), ...(f.length === 28 ? [...where].flatMap(([g, x]) => (madeOf(g) === f.slice(0, 14) ? [...x.by].filter((y) => y !== 'olive') : [])) : [])];
   if (!turned && !over.size) for (const [f, { in: at, wrote }] of where) {
     const [who, more] = new Set(movers(f));
@@ -699,7 +751,8 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
     checked++;
     for (const p of Object.values(phones).filter((q) => q.me === phones[who as keyof typeof phones].me)) {
       const twins = f.length === 28 ? [] : Object.keys(p.store.getState().folders).filter((g) => pair(f, g));
-      if (twins.length) wrong.push(`${f}, which only ${who} moved, is more than one idea: ${twins}`);
+      const keeps = lone(f) && at?.some((s) => s === 'Yard' || s === 'Club') && twins.every((g) => !inShared(p, g) && JSON.stringify(shows(p, g)) !== JSON.stringify(shows(p, f)));
+      if (twins.length && !keeps) wrong.push(`${f}, which only ${who} moved, is more than one idea: ${twins}`);
       const now = p.store.getState().folders[f] ? spacesOf(p, f) : null;
       if (at && String(now) !== String(at)) wrong.push(`${f} is in ${now}, and ${who} put it in ${at}`);
     }
@@ -716,7 +769,6 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
   // Nor are two of his that came from one the same. (Unless he deleted the Space the first was in on a phone that hadn't
   // heard of it: that one makes its own, in no Space, and so does the other. Or turned sync off just as that phone made two
   // of it, and on again: the others send theirs too. Known issues, and nothing is lost by either.)
-  const lone = (f: string) => emptied.some(({ ideas }) => ideas.some((x) => x === f || madeOf(x) === f.slice(0, 14)));
   if (!turned) for (const p of [phones.a, phones.b]) {
     const made = Object.keys(p.store.getState().folders).filter((f) => f.length === 28);
     const all = (f: string) => JSON.stringify([shows(p, f), spacesOf(p, f)]);

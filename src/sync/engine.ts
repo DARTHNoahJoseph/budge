@@ -23,7 +23,7 @@ import {
   type Homes, type Push, type PushTable, type SharedMap, type SyncTable, type View,
 } from '../logic/sync/outgoing';
 import { dead } from '../logic/sync/copies';
-import { changed, setAside } from '../logic/sync/keep';
+import { changed, halfway, setAside } from '../logic/sync/keep';
 import { incoming, waitingFrom, type Member, type Pulled, type SyncState } from '../logic/sync/incoming';
 import { nextHomes } from '../logic/sync/homes';
 import {
@@ -369,14 +369,15 @@ export function createSync(
     const going = whole ? wholeSync.going(sent, was) : [];
     // Whether an unsorted Space of yours is on the server (said before anything is left out).
     const mineUnsorted = sent.spaces.some((sp) => !!sp.unsorted && sp.owner_id === me);
-    const pulled = wholeSync.leaveOut(sent, going);
+    const read = wholeSync.leaveOut(sent, going);
+    const phone = {
+      full: full || before.cursor === '0', view: store.syncView(), state: was, whole, homes: readHomes(store.getState().kv), had: readHad(store.getState().kv), me,
+      queue: store.pendingPushes(100000),
+    };
+    const pulled = halfway({ ...phone, pull: read });
     // First, what's unsent here for a copy that's gone: it follows if the idea moved, else it's an idea of its own.
     const drafts = store.getState().drafts;
-    const lived = readHomes(store.getState().kv);
-    const aside = setAside({
-      pull: pulled, sent, full: full || before.cursor === '0', queue: store.pendingPushes(100000), view: store.syncView(), state: was, whole,
-      homes: lived, had: readHad(store.getState().kv), me, drafted: (f) => !!drafts[`note:${f}`]?.trim(), newId,
-    });
+    const aside = setAside({ ...phone, pull: pulled, sent, drafted: (f) => !!drafts[`note:${f}`]?.trim(), newId });
     const { view, homes, shown } = aside;
     const waiting = waitingFrom(aside.queue);
     // Where this phone knows each idea lives on the server (lines are taken only from there).
@@ -447,7 +448,7 @@ export function createSync(
     const kv: Record<string, string> = { [SYNC_KEY]: JSON.stringify(r.state), [MEMBERS_KEY]: JSON.stringify(r.members), [ME_KEY]: me, [HAD_KEY]: JSON.stringify([...aside.had]), ...homesKv(homesAfter(homesNow, pushes)) };
     // (Nothing in a Space changes when it starts or stops being theirs alone, so no pull says what's twice by that.)
     const reflagged = Object.entries(r.state.spaces).some(([id, e]) => was.spaces[id] && !!was.spaces[id].personal !== !!e.personal);
-    if (aside.twice || reflagged) kv[APART_KEY] = '1';
+    if (aside.twice || pulled !== read || reflagged) kv[APART_KEY] = '1';
     // Turned off on another phone of yours: off here too, keeping everything (incoming.ts). If your unsorted Space is
     // gone (not replaced by a new one), sweep once for anything this phone made in a race with that turn-off.
     if (r.wholeOff) Object.assign(kv, { [WHOLE_KEY]: 'off', [WHOLE_TODO_KEY]: '[]', ...(mineUnsorted ? {} : { [WHOLE_SWEEP_KEY]: '1' }) });
