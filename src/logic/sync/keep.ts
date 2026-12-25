@@ -466,7 +466,21 @@ export function setAside(input: {
     from.set(f, went.spaceId);
   }
   const known = new Map([...from].flatMap(([f, s]) => (server(s) === undefined ? [] : [[f, server(s)!] as const])));
+  // (Turned off and on again, sync knows no home of an idea in a Space of their own. One that's another by now was where its
+  // old copy went from.)
+  const old = new Map<string, string>();
+  for (const r of pull.folders) if (spaces.get(String(r.space_id)) && !from.has(String(r.id)) && view.get('folders', String(r.id))) old.set(String(r.id), String(r.space_id));
+  for (const r of pull.folders) if (!dead(r) && spaces.get(String(r.space_id))) old.delete(String(r.id));
+  for (const s of old.values()) own.add(s);
+  for (const f of part(old).keys()) known.set(f, old.get(f)!);
   const parted = part(known);
+  // What was written with sync off never waited to be sent: so what no copy of their own ever had is unsent, too.
+  for (const f of parted.keys()) {
+    const [its, was] = [writes.get(f) ?? [], known.get(f)];
+    if (!pull.folders.some((r) => r.id === f && r.space_id === was)) continue; // (nothing says what it had)
+    const never = view.childrenOf(f).filter(({ table, row }) => !pull[table as Child['table']].some((r) => r.id === row.id && spaces.get(String(r.space_id))) && !its.some((p) => p.id === row.id));
+    writes.set(f, [...its, ...never.map(({ table, row }) => ({ kind: 'whole', table, id: String(row.id), spaceId: homes.get(f) ?? '', row, seq: -1 }) as Pending)]);
+  }
   const lived = new Map([...[...known].filter(([f]) => !parted.has(f)), ...[...parted.values()].map(({ id, at }) => [id, at] as const)]);
   const news = isNews(state);
   // What hasn't synced stays private: a shared copy that another phone of theirs made of an idea in a Space of their own is

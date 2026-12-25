@@ -3091,6 +3091,42 @@ test('…and he puts hers in Club, or a Space he shares next, too, and Yard goes
   });
 });
 
+test('what he writes in his own version with sync off isn’t lost when he turns it on again, in any order, though another phone had made that version an idea of its own and hers is gone', async () => {
+  const WRITES: typeof EDITS = {
+    'nothing': () => {}, 'a new line': EDITS['a new line'], 'a check-in': EDITS['a check-in'],
+    'a line with a time': (p, f) => assert.ok(p.store.setNoteSchedule(p.store.addNote(f, 'UNSENT', { subtask: true })!.id, { date: '2026-12-14', startMinute: 700 })),
+    'another time': (p, f) => void p.store.setSchedule(f, { recur: 'weekly', days: [2], date: null, startMinute: 700, durationMinutes: 60 }),
+  };
+  const ORDERS = ['abc', 'acb', 'bac', 'bca', 'cab', 'cba'];
+  await each(['Mine', 'no Space'].flatMap((his) => ['he leaves Yard', 'she stops sharing it', 'she deletes it'].flatMap((goes) => ORDERS.flatMap((order) => Object.keys(WRITES).map((what) => ({ his, goes, order, what }))))), async ({ his, goes, order, what }) => {
+    if (his === 'no Space' && goes === 'she deletes it') return; // (turned off, sync takes that for his on B and C, too; A has it)
+    const why = `his in ${his}; ${goes}; on again in the order ${order}; ${what} on C`;
+    const w = await twoCopies({ into: his === 'Mine' ? ['Mine'] : [] });
+    await syncs(w.a);
+    if (goes === 'he leaves Yard') await w.a.sync.leave(spaceNamed(w.a, 'Yard'));
+    else if (goes === 'she stops sharing it') await w.olive.sync.leave(spaceNamed(w.olive, 'Yard'));
+    else w.olive.store.deleteFolder(w.f);
+    await syncs(w.olive, w.a);
+    await w.a.sync.disableWhole();
+    await syncs(w.b, w.c);
+    assert.deepEqual([w.a, w.b, w.c].map((p) => [p.store.getState().kv['sync.whole'], ...Object.keys(p.store.getState().folders).map((x) => shows(p, x))]), [0, 0, 0].map(() => ['off', HIS]), `${why}: all off`);
+    WRITES[what](w.c, w.f);
+    const is = shows(w.c, w.f)!;
+    for (const p of order) await w[p as 'a' | 'b' | 'c'].sync.enableWhole();
+    await syncs(w.a, w.b, w.c, w.olive, w.a, w.b, w.c, w.olive);
+    for (const p of [w.a, w.b, w.c]) {
+      const all = Object.keys(p.store.getState().folders).map((x) => [shows(p, x), spacesOf(p, x)]);
+      // (The time it had is back beside another one: that it was deleted here with sync off, nothing says.)
+      const said = all.map(([x, at]) => [what === 'another time' ? { ...(x as Copy), times: (x as Copy).times.filter((t) => t !== '600') } : x, at]);
+      assert.ok(said.some((x) => isDeepStrictEqual(x, [is, his === 'Mine' ? ['Mine'] : []])), `${why}: ${JSON.stringify(all)}`);
+      // (If C is on before B, and A is too or comes last, that's an idea of its own; else it's in the one A made.)
+      assert.equal(all.length, what === 'nothing' || order.indexOf('b') < order.indexOf('c') ? 1 : 2, why);
+    }
+    for (const x of Object.keys(w.olive.store.getState().folders)) assert.deepEqual(shows(w.olive, x), HERS, `${why}: what she sees`);
+    await agree([w.olive, w.a, w.b, w.c], why, { extra: (_, x) => what === 'another time' && x === '600' }); // (nor to B)
+  });
+});
+
 test('he puts the shared idea in Mine and writes in it, after his other phone has put it in Den and deleted Mine: his words are on both phones, not on that one alone', async () => {
   await each(['writes in hers', 'deletes a line of hers'].flatMap((olives) => ['Olive', 'A', 'B'].map((first) => ({ olives, first }))), async ({ olives, first }) => {
     const why = `Olive ${olives}; ${first} syncs first`;
