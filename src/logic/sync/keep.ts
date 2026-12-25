@@ -559,7 +559,10 @@ export function setAside(input: {
     const all = (writes.get(f) ?? []).filter((p) => !drop.has(p.seq));
     const mine = all.filter((p) => p.table !== 'placements');
     const moving = next !== from.get(f) && !!view.get('folders', f);
-    if (moving && !parted.has(f)) {
+    // (A Space of their own that another phone has deleted is no place to be on its way to. With another copy under this id by
+    // now, what's here is set aside as ever: once sync is off, nothing would say any more that it's not that copy.)
+    const nowhere = how === 'other' && own.has(server(next) ?? '') && !spaces.has(server(next)!);
+    if (moving && !parted.has(f) && !nowhere) {
       // On its way elsewhere, or out of every Space that syncs, by a move here that's still to go: that stands, whatever
       // became of the copy it left. (Till then it's that one, unless this pull has only the one that's where it's going.
       // If the Space it left isn't here any more, no copy is that one: what one of their own says stays out of this.)

@@ -1201,6 +1201,27 @@ test('…a move of this phone’s own that’s still to go stands, whatever beca
   assert.deepEqual([shown(copy('srvY', 'Here')), shown(copy('srvY', 'Here'), copy('srvC', 'Here')), shown(copy('srvC', 'Here'))], ['srvY', 'srvY', 'srvC']);
 });
 
+test('…but not one to a Space of their own that another phone has deleted, which has shared the idea: what’s here is one of its own then, and the other is as it is there', () => {
+  const to = (space: string, title = 'Here'): Push[] => [
+    { kind: 'tombstone', table: 'folders', id: 'x', spaceId: 'mine', row: null }, { kind: 'whole', table: 'folders', id: 'x', spaceId: space, row: { id: 'x' } },
+    ...(title === 'Here' ? [] : [{ kind: 'patch', table: 'folders', id: 'x', spaceId: space, row: { title } } as Push])];
+  const without = (server: string) => ({ spaces: pulled([]).spaces.filter((s) => s.id !== server) });
+  const run = (title: string, space = 'attic', gone = 'srvA', there = copy('srvY', 'Here', { folder: { live_since: 't2' } })) => {
+    const [shows, queue] = [copy('', 'Here', { folder: { title } }), to(space, title)];
+    return { queue, r: aside(pulled([went('srvM'), there], without(gone)), { shows, at: space, queue }) };
+  };
+  const { queue, r } = run('Changed here');
+  assert.deepEqual([r.made.length, r.view.get('folders', r.made[0])?.title, r.view.childrenOf(r.made[0]).length, r.view.spacesOf(r.made[0])], [1, 'Changed here', 4, ['attic']]); // (the pull takes Attic away after this)
+  assert.deepEqual([r.shown.get('x')?.at, r.drop.length, r.follow], ['srvY', queue.length, []]);
+  // Nothing changed here: there's nothing to keep, and it's no other idea.
+  assert.deepEqual(run('Here').r.made, []);
+  // It stands if that Space is still there, or was one they share, or the idea is only in another of their own by now.
+  for (const [space, gone, there] of [['attic', 'none'], ['club', 'srvC'], ['attic', 'srvA', copy('srvU', 'Here', { folder: { live_since: 't2' } })]] as const) {
+    const stands = run('Changed here', space, gone, there).r;
+    assert.deepEqual([stands.made, stands.drop, stands.shown.get('x')?.how], [[], [], 'same'], `${space}, without ${gone}`);
+  }
+});
+
 test('what can’t be sent any more, with sync off elsewhere, still counts as this phone’s: a pull puts nothing over it, unless the id shows another copy', () => {
   const off = { spaces: pulled([]).spaces.filter((s) => !s.unsorted) };
   const queue = [line('mine')];

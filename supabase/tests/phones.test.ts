@@ -3310,6 +3310,40 @@ test('he deletes a Space that another phone, as it lost its signal, had just put
   });
 });
 
+test('he moves an idea to a Space he has just made and loses the answer, and his other phone shares the idea and deletes that Space: what he changes meanwhile is still there, his alone, when he turns sync off, and on again', async () => {
+  await each(['a title', 'a changed line', 'a new line', ''].flatMap((what) => ['Yard', 'Club'].flatMap((to) => [false, true].map((writes) => ({ what, to, writes })))), async ({ what, to, writes }) => {
+    const why = `${what || 'nothing'}; A puts it in ${to}${writes ? '; he writes in both with sync off' : ''}`;
+    const { olive, a, b, f } = await alone();
+    await a.sync.join(await olive.sync.share(olive.store.createSpace('Yard', '#111111')!.id), 'Ed');
+    await syncs(a, b);
+    b.store.createSpace('Own', '#444444');
+    moves(b, f, 'Own');
+    await fails(b, 'answer', 'push');
+    await syncs(a);
+    const was = shows(a, f)!;
+    assert.deepEqual(spacesOf(a, f), ['Own'], why);
+    if (what) EDITS[what](b, f);
+    const is = shows(b, f)!;
+    moves(a, f, to);
+    await syncs(a);
+    deletes(a, 'Own');
+    await syncs(a);
+    await b.sync.disableWhole();
+    // What's under Yard is what she reads, so his own words aren't.
+    assert.deepEqual([shows(b, f), spacesOf(b, f), others(b, f).map((x) => shows(b, x))], [was, [to], what ? [is] : []], `${why}: with sync off`);
+    const [n] = others(b, f);
+    if (writes) for (const x of [f, ...(n ? [n] : [])]) b.store.addNote(x, x === f ? 'for both' : 'for me');
+    const [ours, his] = [shows(b, f), what ? shows(b, n) : null];
+    await b.sync.enableWhole();
+    await syncs(b, a); // (it was turned off for this one, too)
+    await a.sync.enableWhole();
+    await syncs(a, olive, b, a);
+    for (const p of [a, b]) assert.deepEqual([shows(p, f), spacesOf(p, f), others(p, f).map((x) => [shows(p, x), spacesOf(p, x)])], [ours, [to], his ? [[his, []]] : []], why);
+    assert.deepEqual([shows(olive, f), others(olive, f)], [ours, []], `${why}: what she sees`);
+    await agree([olive, a, b], why);
+  });
+});
+
 test('a line written on one phone, as the other moves the idea elsewhere or deletes its Space, is on both', async () => {
   const PLACES = ['Attic', 'Den', 'no Space'];
   await each(PLACES.flatMap((to) => [...PLACES, ''].filter((x) => x !== to).map((other) => ({ to, other }))), async ({ to, other }) => {
