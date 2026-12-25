@@ -497,8 +497,8 @@ export function createSync(
       }
     }
     // What was just put somewhere is read back at once: until then this phone can't know that it's the very copy that
-    // another phone moves next, and what's written here meanwhile would become an idea of its own (keep.ts `kept`). If it
-    // can't be read, all that was to send has gone all the same, and the next sync reads it.
+    // another phone moves next, and what's deleted here meanwhile would stay there (keep.ts `kept`). If it can't be read,
+    // all that was to send has gone all the same, and the next sync reads it.
     if (ok && unread) await pull().catch(() => null);
     return ok;
   }

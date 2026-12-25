@@ -15,7 +15,8 @@
  * - or the old one went with a Space of their own, and it's live in another of their own;
  * - or the old one was in a Space of their own, and after all this phone had heard of they've put it in a shared one, where
  *   it's live, or moved on from (unless that copy was there all along).
- * But not from a Space of their own to a shared one if this phone's version may be another idea by then (`kept`).
+ * But not from a Space of their own to a shared one if this phone has anything of it that hasn't synced: that stays theirs
+ * alone (`kept`).
  * Anything else, or anything the server can't say, isn't a move.
  *
  * Pure.
