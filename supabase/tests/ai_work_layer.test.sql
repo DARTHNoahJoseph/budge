@@ -696,6 +696,15 @@ select t.is((select count(*) from public.activity where space_id = 'aiwshared01'
 create function t.log_upto(n bigint) returns text language sql security definer as $$
   select md5(coalesce(string_agg(to_jsonb(a)::text, ',' order by a.id), '')) from public.activity a where a.id <= n
 $$;
+-- How many rows of the log aren't as they were (aiw_log_was), but for what sharing these Spaces takes out of theirs: the
+-- fingerprints, and what a note said as a task was let go.
+create function t.log_differs(shared text[]) returns bigint language plpgsql security definer as $$
+begin
+  return (select count(*) from aiw_log_was w full join public.activity a on a.id = w.id
+    left join lateral (select min(nullif(strpos(w.summary, m), 0) + length(m) - 3) as n from unnest(array['let this go: ', ' off this: ']) m) cut on w.action = 'release'
+    where to_jsonb(a) is distinct from to_jsonb(w) || case when w.space_id = any (shared)
+      then jsonb_build_object('ref', w.ref - 'prints', 'summary', left(w.summary, coalesce(cut.n, 500))) else '{}' end);
+end $$;
 create temp table aiw_log (k text primary key, upto bigint, d text);
 insert into aiw_log select 'start', max(id), t.log_upto(max(id)) from public.activity;
 set role authenticated;
@@ -3568,6 +3577,10 @@ select public.undo_ai((select v::bigint from aiw_k where k = 'notes note log'));
 reset role;
 select t.is((select count(*) from public.blocks b, aiw_k k where k.k = 'notes note' and b.id = k.v and b.deleted_at is not null), 1,
   '…and Olive undoes it, cl disconnected');
+-- The log only grew: every row from before these calls, and every row they wrote, is as it was.
+select t.is((select count(*) from aiw_log where t.log_upto(upto) = d), 2, 'not one row of the log changed, through any of it');
+select t.is(((select max(id) from public.activity) > (select upto from aiw_log where k = 'held'))::int, 1, '…while it grew');
+create temp table aiw_log_was as select * from public.activity;
 -- Sharing Home blanks its deleted lines, as it blanks the rest of what was deleted there: who wrote them too.
 select t.is((select count(*) from public.blocks where space_id = 'aiwaddhome1' and deleted_at is not null
   and author_conn is not null), 6, 'Home has six deleted lines an AI wrote');
@@ -3577,10 +3590,10 @@ select public.share_personal('aiwaddhome1');
 reset role;
 select t.is((select count(*) from public.blocks where space_id = 'aiwaddhome1' and deleted_at is not null
   and author_conn is not null), 0, '…and sharing it blanks who wrote them');
-
--- The log only grew: every row from before these calls, and every row they wrote, is as it was.
-select t.is((select count(*) from aiw_log where t.log_upto(upto) = d), 2, 'not one row of the log changed, through any of it');
-select t.is(((select max(id) from public.activity) > (select upto from aiw_log where k = 'held'))::int, 1, '…while it grew');
+-- …and takes the fingerprints out of the log's rows of Home, and what a note said as a task was let go. Nothing else of the
+-- log changed: no other row, and nothing else in those.
+select t.is((exists (select 1 from aiw_log_was where space_id = 'aiwaddhome1' and ref ? 'prints'))::int, 1, 'the log has fingerprints of what AIs wrote in Home');
+select t.is(t.log_differs('{aiwaddhome1}'), 0, '…which are gone once it''s shared, and nothing else changed');
 
 -- Zed, back in R, claims K2; then his account is deleted. His hold goes with the next call, logged in R in its owner's
 -- log (his own is gone), and Olive can take K2.
@@ -5666,20 +5679,33 @@ begin
   delete from aiw_res where k = 'phone ' || f;
   perform t.keep(f, s);
 end $$;
--- Every table of ours in the database, whichever there are, that has one of these texts, or its md5, anywhere in a row.
+-- Every table of ours in the database, whichever there are, that has one of these texts anywhere in a row: as JSON writes it
+-- (a quotation mark or a line break isn't itself there), its bytes in hex (as a bytea shows), or its md5, sha256 or sha512.
 create function t.finds(ws text[]) returns text language plpgsql security definer as $$
 declare
   r record;
-  n bigint;
+  hits text;
   found_in text := '';
 begin
-  for r in select c.oid::regclass as tb, x.w from pg_class c join pg_namespace s on s.oid = c.relnamespace cross join unnest(ws) x (w)
-      where c.relkind in ('r', 'p', 'm') and s.nspname not in ('pg_catalog', 'information_schema', 't') and s.nspname !~ '^pg_t' order by 1::text, 2 loop
-    execute format('select count(*) from %s x where strpos(to_jsonb(x)::text, $1) > 0 or strpos(to_jsonb(x)::text, md5($1)) > 0', r.tb) into n using r.w;
-    if n > 0 then found_in := found_in || r.tb || ': ' || r.w || '; '; end if;
+  for r in select c.oid::regclass as tb from pg_class c join pg_namespace s on s.oid = c.relnamespace
+      where c.relkind in ('r', 'p', 'm') and s.nspname not in ('pg_catalog', 'information_schema', 't') and s.nspname !~ '^pg_t' order by 1::text loop
+    execute format('with a as materialized (select string_agg(to_jsonb(x)::text, chr(10)) as t from %s x)
+      select string_agg(%L || w, ''; '' order by w) from unnest($1) w, a, lateral (select convert_to(w, ''UTF8'') as b) b where exists (select 1
+        from unnest(array[trim(both ''"'' from to_jsonb(w)::text), encode(b, ''hex''), md5(w), encode(sha256(b), ''hex''), encode(sha512(b), ''hex'')]) f where strpos(a.t, f) > 0)',
+      r.tb, r.tb || ': ') into hits using ws;
+    if hits is not null then found_in := found_in || hits || '; '; end if;
   end loop;
   return found_in;
 end $$;
+-- The fingerprints of all there is in these Spaces, deleted or not, as it is now and as the log has it from before.
+create function t.prints(spaces text[]) returns text[] language sql security definer as $$
+  select array_agg(distinct p) from (select public.row_print(to_jsonb(r)) as p from public.folders r where r.space_id = any (spaces)
+    union all select public.row_print(to_jsonb(r)) from public.blocks r where r.space_id = any (spaces)
+    union all select public.row_print(to_jsonb(r)) from public.schedules r where r.space_id = any (spaces)
+    union all select public.row_print(to_jsonb(r)) from public.occurrences r where r.space_id = any (spaces)
+    union all select public.row_print(to_jsonb(r)) from public.placements r where r.space_id = any (spaces)
+    union all select x.value from public.activity a, jsonb_each_text(a.ref->'prints') x where a.space_id = any (spaces)) r
+$$;
 grant execute on all functions in schema t to authenticated;
 select t.turn_on();
 insert into public.spaces (id, name, color) values ('offclub0001', 'Club', 't');
@@ -5889,7 +5915,8 @@ insert into aiw_k select 'qz ' || kind, id from public.blocks where folder_id = 
 select t.vera();
 update public.blocks set body = 'Qz point edited' where id = t.k('qz check');
 insert into public.folders (id, space_id, title, created_at, touched_at) values ('offqzown001', 'offhome0001', 'Qz own title', 3, 3);
-insert into public.blocks (id, space_id, folder_id, kind, body, position, created_at) values ('offqzline01', 'offhome0001', 'offqzown001', 'text', 'Qz own line', 1, 3), ('offqzline02', 'offhome0001', 'offqzown001', 'text', 'Qz own second', 2, 3);
+insert into public.blocks (id, space_id, folder_id, kind, body, position, created_at) values ('offqzline01', 'offhome0001', 'offqzown001', 'text', 'Qz own line', 1, 3), ('offqzline02', 'offhome0001', 'offqzown001', 'text', 'Qz own second', 2, 3),
+  ('offqzline03', 'offhome0001', 'offqzown001', 'text', 'Qz said "own"' || chr(10) || 'and left', 3, 3);
 select t.vgp();
 select t.approved('offqzown001', '{"kind": "block", "was": "Qz own line", "body": "Qz approved line"}');
 select t.vgp();
@@ -5923,7 +5950,104 @@ select t.move(t.k('qz3'), 'offattic001', 'offhome0001'), t.move(t.k('qz5'), 'off
 update public.folders set deleted_at = now() where id = t.k('qz4');
 update public.blocks set deleted_at = now() where folder_id = t.k('qz4');
 select public.decline_proposal(t.i('qz barn'));
+reset role;
+create temp table qz_prints as select unnest(t.prints('{offbarn0001}')) as p;
+set role authenticated;
 select public.share_personal('offbarn0001');
+
+-- The log as a Space is shared in place, which stays when she turns sync off. In Shed, Claude lets a task go with a note, and
+-- Vera takes GPT off it with another; then she deletes it. Another task stays.
+reset role;
+insert into public.spaces (id, name, color, personal) values ('offshed0001', 'Shed', 't', true);
+set role authenticated;
+select t.vcl();
+select t.task('shed 1', 'offshed0001', 'Qz shed deleted'), t.task('shed 2', 'offshed0001', 'Shed kept');
+insert into aiw_k select 'shed task', id from public.activity where action = 'log_task' and folder_id = t.k('shed 2');
+select public.ai_add_note(t.k('shed 2'), 'Shed note');
+insert into aiw_k select 'shed note', id from public.activity where action = 'add_note' and folder_id = t.k('shed 2');
+select public.ai_claim(t.k('shed 1'));
+select public.ai_release(t.k('shed 1'), 'Qz let go "for now"' || chr(10) || 'as Vera let this go: off this: and on');
+select t.vgp();
+select public.ai_claim(t.k('shed 1'));
+select t.vera();
+select public.ai_release(t.k('shed 1'), 'Qz taken off');
+select t.vcl();
+select public.ai_claim(t.k('shed 1'));
+select public.ai_release(t.k('shed 1'));
+select t.vera();
+update public.folders set deleted_at = now() where id = t.k('shed 1');
+update public.blocks set deleted_at = now() where folder_id = t.k('shed 1');
+reset role;
+insert into qz_prints select unnest(t.prints('{offshed0001}'));
+truncate aiw_log_was;
+insert into aiw_log_was select * from public.activity;
+-- Even while Shed is being shared, the log refuses all but that, from the tables' owner too: another Space's row, another
+-- action's words, words that aren't how it began, more of `ref`, any other column, and every delete.
+create temp table shed_no (stmt text, what text);
+insert into shed_no values
+  ($$update public.activity set ref = ref - 'prints' where space_id = 'offhome0001' and ref ? 'prints'$$, 'another Space''s fingerprints'),
+  ($$update public.activity set summary = 'GPT let this go' where space_id = 'offhome0001' and action = 'release'$$, 'another Space''s note'),
+  ($$update public.activity set summary = left(summary, 3) where space_id is null$$, 'a row of no Space'),
+  ($$update public.activity set summary = left(summary, 3) where space_id = 'offshed0001' and action = 'claim'$$, 'another action''s words'),
+  ($$update public.activity set summary = left(summary, 3), ref = ref - 'prints' where space_id = 'offshed0001' and action = 'log_task'$$, 'another action''s words, with its fingerprints'),
+  ($$update public.activity set summary = 'GPT let go' where space_id = 'offshed0001' and action = 'release'$$, 'other words for a note'),
+  ($$update public.activity set summary = summary || '.' where space_id = 'offshed0001' and action = 'release'$$, 'more words'),
+  ($$update public.activity set ref = null where space_id = 'offshed0001' and ref ? 'prints'$$, 'all of ref'),
+  ($$update public.activity set ref = ref - 'prints' - 'block_id' where space_id = 'offshed0001' and action = 'add_note'$$, 'more of ref'),
+  ($$update public.activity set ref = ref || '{"prints": {}}' where space_id = 'offshed0001' and ref ? 'prints'$$, 'other fingerprints'),
+  ($$update public.activity set ref = '{}' where space_id = 'offshed0001' and ref is null$$, 'a ref where there was none'),
+  ($$delete from public.activity where space_id = 'offshed0001'$$, 'a delete'),
+  ($$truncate public.activity$$, 'emptying it');
+insert into shed_no select format('update public.activity set %I = %s, ref = ref - ''prints'' where space_id = ''offshed0001'' and ref ? ''prints''', c, v), 'the column ' || c
+  from (values ('user_id', quote_literal(:wim)), ('space_id', '''offclub0001'''), ('folder_id', '''x'''), ('actor_user', 'null'),
+    ('actor_conn', 'null'), ('action', '''claim'''), ('at', 'at + interval ''1 day''')) v (c, v);
+grant select on shed_no to authenticated;
+select t.is((select count(*) from pg_attribute where attrelid = 'public.activity'::regclass and attnum > 0 and not attisdropped)
+  - (select count(*) from shed_no where what like 'the column %'), 3, 'every column of the log is tried here, but for id, which nothing can change; summary and ref, above');
+select set_config('budge.sharing_personal', 'offshed0001', false);
+select t.refused(stmt, '42501', 'the activity log can''t be changed', 'while Shed is being shared: ' || what) from shed_no;
+set role authenticated;
+select t.vera();
+select t.refused(stmt, '42501', 'permission denied for table activity', 'Vera, while Shed is being shared: ' || what) from shed_no;
+select t.refused($$update public.activity set ref = ref - 'prints' where space_id = 'offshed0001'$$, '42501', 'permission denied for table activity', 'Vera: nor what sharing does');
+select t.vcl();
+select t.refused(stmt, '42501', 'permission denied for table activity', 'Claude, while Shed is being shared: ' || what) from shed_no;
+select t.refused($$update public.activity set ref = ref - 'prints' where space_id = 'offshed0001'$$, '42501', 'permission denied for table activity', 'Claude: nor what sharing does');
+reset role;
+select set_config('budge.sharing_personal', '', false);
+select t.refused($$update public.activity set ref = ref - 'prints' where space_id = 'offshed0001' and ref ? 'prints'$$, '42501', 'the activity log can''t be changed', 'nor what sharing does, when Shed isn''t being shared');
+select t.is(t.log_differs('{}'), 0, 'not one row of the log has changed');
+set role authenticated;
+select t.vera();
+begin;
+select public.share_personal('offshed0001');
+reset role;
+select t.refused($$update public.activity set summary = left(summary, 3) where space_id = 'offshed0001' and action = 'release'$$, '42501', 'the activity log can''t be changed', 'nor once it''s been shared, in the same transaction');
+commit;
+select t.is(t.log_differs('{offshed0001}'), 0, 'Shed is shared: the fingerprints and what the notes said are gone from the log, and nothing else changed');
+select t.is((select count(*) from public.activity where space_id = 'offshed0001' and ref ? 'prints'), 0, '…not one fingerprint is left');
+select t.says((select string_agg(summary, ', ' order by id) from public.activity where space_id = 'offshed0001' and action in ('claim', 'release')),
+  'Claude claimed this, Claude let this go, GPT claimed this, Someone took GPT off this, Claude claimed this, Claude let this go', '…and it still says who did what');
+select t.says(t.finds(array['Qz shed deleted', 'shed 1 point', 'shed 1 note', 'Qz let go', 'Qz let go "for now"' || chr(10) || 'as Vera let this go: off this: and on', 'Qz taken off']
+  || array(select p from qz_prints)), '', '…so not a word of the task she had deleted is anywhere, nor of the notes about it, nor a fingerprint');
+-- What Claude added before that can't be undone from the log now: nothing says any more that nobody has changed it.
+truncate aiw_digest;
+insert into aiw_digest select t.digest();
+set role authenticated;
+select t.refused(format('select public.undo_ai(%s)', t.k(w)), 'P0001', 'this has changed since, so delete it on the idea instead', 'shared since: undoing the ' || w)
+  from unnest('{shed task,shed note}'::text[]) w;
+reset role;
+select t.unchanged((select d from aiw_digest), '…changed nothing');
+-- What an AI adds from then on can be.
+set role authenticated;
+select public.set_ai_allowed('offshed0001', true);
+select t.vcl();
+select public.ai_add_note(t.k('shed 2'), 'Since', 'offshed0001');
+insert into aiw_k select 'shed since', max(id)::text from public.activity where action = 'add_note' and folder_id = t.k('shed 2');
+select t.vera();
+select public.undo_ai(t.k('shed since')::bigint);
+select t.is((select count(*) from public.blocks where folder_id = t.k('shed 2') and body = 'Since' and deleted_at is not null), 1, 'a note added since is undone as ever');
+
 -- A message written about her private idea, which she then moves into Club; and two about Club's ideas, one of which she
 -- files in Home. Wim has some of his own.
 select t.vcl();
@@ -5948,14 +6072,24 @@ select public.ai_ping('Qz attic message', null, t.k('qz2'));
 select t.vera();
 \set attic 'array[\'Qz attic message\', \'Qz attic title\', \'qz2 point\', \'qz2 note\']'
 select t.is((t.finds(:attic) like '%ai_wrote%')::int, 1, 'what Claude wrote in Attic is remembered');
+create temp table attic_prints as select t.prints('{offattic001}') as p;
+select t.is((t.finds((select p from attic_prints)) like '%activity: %')::int, 1, '…and the log has its fingerprints');
 begin;
 delete from public.spaces where id = 'offattic001';
-select t.says(t.finds(:attic), '', 'Attic is deleted: not a word of it is anywhere, nor a hash, in the same transaction');
+select t.says(t.finds(:attic || (select p from attic_prints)), '', 'Attic is deleted: not a word of it is anywhere, nor a hash, in the same transaction');
 commit;
 select t.is((t.finds('{Qz filed title}') like '%folders%ai_wrote%')::int + (t.finds('{Qz filed title}') like '%ai_wrote%')::int, 1 + (t.finds('{Qz filed title}') like '%folders%ai_wrote%')::int, '…but what was filed elsewhere first is remembered there');
 -- An AI can't turn sync off, nor delete a message that way.
-\set qz 'array[\'Qz \', \'Qz logged title\', \'qz1 point\', \'qz1 note\', \'Qz point edited\', \'Qz own title\', \'Qz own line\', \'Qz own second\', \'Qz approved line\', \'Qz declined title\', \'Qz waiting title\', \'Qz reason one\', \'Qz reason two\', \'Qz release note\', \'Qz handed over\', \'Qz ping about it\', \'Qz to Claude alone\', \'Qz to Vera alone\', \'Qz from the old one\', \'Qz from Vera\', \'Qz why not\', \'Qz filed title\', \'qz3 point\', \'qz3 note\', \'Qz barn deleted\', \'Qz barn first title\', \'qz4 point\', \'qz4 note\', \'Qz barn filed\', \'qz5 point\', \'qz5 note\', \'Qz barn earlier\', \'qz6 note\', \'Qz barn suggested\', \'Qz barn reason\', \'Qz barn message\', \'Qz while it was hers\']'
+\set qz 'array[\'Qz \', \'Qz logged title\', \'qz1 point\', \'qz1 note\', \'Qz point edited\', \'Qz own title\', \'Qz own line\', \'Qz own second\', \'Qz approved line\', \'Qz declined title\', \'Qz waiting title\', \'Qz reason one\', \'Qz reason two\', \'Qz release note\', \'Qz handed over\', \'Qz ping about it\', \'Qz to Claude alone\', \'Qz to Vera alone\', \'Qz from the old one\', \'Qz from Vera\', \'Qz why not\', \'Qz filed title\', \'qz3 point\', \'qz3 note\', \'Qz barn deleted\', \'Qz barn first title\', \'qz4 point\', \'qz4 note\', \'Qz barn filed\', \'qz5 point\', \'qz5 note\', \'Qz barn earlier\', \'qz6 note\', \'Qz barn suggested\', \'Qz barn reason\', \'Qz barn message\', \'Qz while it was hers\', \'Qz shed deleted\', \'shed 1 point\', \'shed 1 note\', \'Qz let go\', \'Qz let go "for now"\' || chr(10) || \'as Vera let this go: off this: and on\', \'Qz taken off\', \'Qz said "own"\' || chr(10) || \'and left\']'
 reset role;
+insert into qz_prints select unnest(t.prints('{offhome0001}'));
+grant select on qz_prints to authenticated;
+select t.is((t.finds(array(select p from qz_prints)) like '%activity: %')::int, 1, 'the log has the fingerprints of what''s in Home');
+select t.is((t.finds(array['Qz said "own"' || chr(10) || 'and left']) like '%blocks: %')::int, 1, 'her words in quotation marks, and on two lines, can be found');
+begin;
+insert into public.inbox (user_id, message) select :vera, unnest(array[md5('Qz md5'), encode(sha256('Qz sha256'), 'hex'), encode(sha512('Qz sha512'), 'hex'), encode('Qz bytes', 'hex')]);
+select t.says(t.finds('{Qz md5,Qz sha256,Qz sha512,Qz bytes,Qz not there}'), 'inbox: Qz bytes; inbox: Qz md5; inbox: Qz sha256; inbox: Qz sha512; ', '…and so can a hash, or their bytes');
+rollback;
 create temp table qz_was as select t.finds(:qz) as f, (select count(*) from public.inbox where user_id = :vera) as n;
 select t.is((select count(*) from unnest('{public,folders,blocks,inbox,proposals,activity,ai_wrote}'::text[]) x, qz_was where qz_was.f ~ ('\m' || x || '\M')), 6, 'her words are in six tables, so there''s something to find');
 set role authenticated;
@@ -5972,9 +6106,9 @@ select t.refused('select public.forget_private()', '28000', 'not signed in', 'no
 select t.vera();
 begin;
 select public.disable_whole();
-select t.says(t.finds(:qz), '', 'sync is off: no table has a private word of hers, nor the hash of one');
+select t.says(t.finds(:qz || array(select p from qz_prints)), '', 'sync is off: no table has a private word of hers, nor the hash of one, nor the fingerprint of a row');
 commit;
-select t.says(t.finds(:qz), '', '…now or later');
+select t.says(t.finds(:qz || array(select p from qz_prints)), '', '…now or later');
 reset role;
 select t.says((select string_agg(message, ', ' order by message) from public.inbox where user_id = :vera), 'About hers, About steer, About timed, GPT suggests marking this done, Said in Club, Said in Club too', 'what was written about ideas in shared Spaces stays, also of one she filed in Home since');
 select t.is((select count(*) from public.inbox where user_id = :wim), 2, '…and Wim''s own');
@@ -6141,6 +6275,7 @@ select t.is((select count(*) from public.spaces where id = 'offagain001' and per
 select public.disable_whole();
 select t.says(t.finds('{again off,again off point,again off note}'), '', '…and none of its words are left once sync is off');
 reset role;
+select t.is((select count(*) from public.ai_left where space_id = 'offagain001'), 0, '…nor who was in it');
 
 -- Nor does anything keep an account from being deleted. Xan has one Space to himself, and one that's gone that nobody else
 -- was in, with an AI's task in each.

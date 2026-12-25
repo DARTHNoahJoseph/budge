@@ -144,9 +144,10 @@ end $$;
 
 -- ── The activity log ────────────────────────────────────────────────────────────────────────────────────────────
 
--- Who did what, a person or one of their AIs, for the Station. Append-only, never editable by anyone. A row in a Space
--- is read by whoever may read that Space (its members, and AIs where they may); a row in no Space (an AI disconnected)
--- is its person's own, and no AI reads it. Only functions write here.
+-- Who did what, a person or one of their AIs, for the Station. Append-only, never editable by anyone (guard_activity
+-- says what little sharing a Space in place takes out). A row in a Space is read by whoever may read that Space (its
+-- members, and AIs where they may); a row in no Space (an AI disconnected) is its person's own, and no AI reads it. Only
+-- functions write here.
 create table public.activity (
   id bigint generated always as identity primary key,
   user_id uuid not null references auth.users (id) on delete cascade, -- whose log it is
@@ -175,6 +176,8 @@ create index activity_idea on public.activity (space_id, folder_id, id);
 -- (pg_trigger_depth() 2 or more), where a direct update or delete reaches it at depth 1. Being nested isn't enough on
 -- its own, since any trigger nests: a delete gets through only once the row's Space or its person is gone, and an
 -- update only once the connection it names is gone, and then it may only clear that (all a cascade does here).
+-- One thing else changes it: sharing a Space in place (share_personal, which alone says that it's doing so), and only in
+-- that Space's rows, by taking out fingerprints (ref->'prints') and the end of what a 'release' says. Who, what and when stay.
 -- security definer so it sees every Space, person and connection, whoever's statement it's nested in.
 create function public.guard_activity() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -190,6 +193,11 @@ begin
        and not exists (select 1 from public.connections c where c.id = old.actor_conn) then
       return new;
     end if;
+  end if;
+  if tg_op = 'UPDATE' and old.space_id is not null and current_setting('budge.sharing_personal', true) = old.space_id
+     and to_jsonb(new) - '{ref,summary}'::text[] = to_jsonb(old) - '{ref,summary}'::text[] and new.ref is not distinct from old.ref - 'prints'
+     and (new.summary = old.summary or old.action = 'release' and starts_with(old.summary, new.summary)) then
+    return new;
   end if;
   raise exception 'the activity log can''t be changed' using errcode = '42501';
 end $$;
@@ -352,6 +360,8 @@ create index inbox_user on public.inbox (user_id, created_at);
 create index inbox_to on public.inbox (to_conn);
 create index inbox_from on public.inbox (from_conn);
 create index inbox_space on public.inbox (space_id);
+-- What's still to do about an idea (follow_ideas).
+create index inbox_idea on public.inbox (space_id, folder_id) where done_at is null;
 
 -- Settles about_shared as an item, or a suggestion, is written.
 create function public.note_shared() returns trigger
@@ -1302,14 +1312,15 @@ create trigger remember_left after delete on public.members for each row execute
 create trigger remember_left before delete on public.spaces for each row execute function public.remember_left();
 
 -- Once a Space is gone, with all that was in it: if it was one person's own, or nobody who was in it has an account, what
--- AIs wrote there is forgotten at once. After the delete, not before, so that it also takes what a call running at the
--- same time had just written. (Postgres runs a foreign key's cascades first, by their triggers' names.)
+-- AIs wrote there, and who left it, is forgotten at once. After the delete, not before, so that it also takes what a call
+-- running at the same time had just written. (Postgres runs a foreign key's cascades first, by their triggers' names.)
 -- It never stops the delete either: if this fails, the next call forgets it (forget_old).
 create function public.forget_space() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   if old.personal or not exists (select 1 from public.ai_left l where l.space_id = old.id) then
     delete from public.ai_wrote x where x.space_id = old.id;
+    delete from public.ai_left x where x.space_id = old.id;
     delete from public.ai_gone x where x.space_id = old.id;
   end if;
   return null;
@@ -2964,6 +2975,9 @@ end $$;
 -- its owner's alone, would otherwise let everyone's AIs in on whoever joins now, though the owner never chose that for
 -- them. The owner chooses again. What it blanks of a deleted line, or idea, now includes which AI wrote it; and of what
 -- AIs wrote there, only what's live and still says so is remembered (ai_wrote): the rest never was in a shared Space.
+-- And the log's rows of it, which stay when sync is turned off, lose what may tell of something deleted before: the
+-- fingerprints, and what a note said as a task was let go (it's a line of the idea too, for as long as that's there). So
+-- what an AI added before that can't be undone from the log any more: undo_ai says it has changed since.
 create or replace function public.share_personal(sid text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -3003,6 +3017,9 @@ begin
     and not exists (select 1 from public.blocks r where x.tbl = 'blocks' and r.space_id = sid and r.id = x.row_id
       and r.author_ai and md5(r.body) = x.words);
   update public.ai_made x set shared = true from public.blocks r where r.space_id = sid and r.author_ai and x.row_id = r.id and not x.shared;
+  update public.activity a set ref = a.ref - 'prints',
+    summary = case when a.action = 'release' then regexp_replace(a.summary, '^(.*?(?:let this go| off this)): .*$', '\1') else a.summary end
+    where a.space_id = sid and (a.ref ? 'prints' or a.action = 'release');
   update public.spaces set personal = false, shared_txid = pg_current_xact_id(), ai_allowed = false where id = sid;
   perform set_config('budge.sharing_personal', '', true);
 end $$;
