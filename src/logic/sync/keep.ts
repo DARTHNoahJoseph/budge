@@ -166,6 +166,8 @@ export function apart(input: {
   const { pulled, state, whole, me, going = new Set(), lost = new Set(), queue = [], view } = input;
   const { on, spaces } = syncedIn(pulled, state, whole);
   const unsorted = on ? pulled.spaces.find((s) => !!s.unsorted)?.id : undefined;
+  // (An idea of its own that's in one of `lost` goes with it: that's no reason to let the old copy go.)
+  const staysIn = new Map([...spaces].filter(([s]) => !lost.has(s)));
   const leaving = new Set(queue.filter((p) => p.table === 'folders' && p.kind === 'tombstone' && state.spaces[p.spaceId]?.personal).map((p) => key(state.spaces[p.spaceId].server, p.id)));
   const others = new Set(Object.values(state.spaces).filter((s) => !s.personal && !going.has(s.server)).map((s) => s.server));
   const coming = new Set(queue.filter((p) => p.table === 'folders' && p.kind === 'whole' && others.has(state.spaces[p.spaceId]?.server)).map((p) => p.id));
@@ -180,7 +182,7 @@ export function apart(input: {
     const where = rows.map((r) => String(r.space_id)).sort();
     const shared = where.filter((s) => !spaces.get(s) && !going.has(s));
     // (One that's an idea of its own already goes, also if hers isn't there any more: else it would be back beside that.)
-    const rest = where.filter((s) => !spaces.get(s) || !madeOfThis(pulled, spaces, f, s, me));
+    const rest = where.filter((s) => !spaces.get(s) || !madeOfThis(pulled, staysIn, f, s, me));
     const staying = shared.length ? shared : rest.some((s) => !going.has(s)) ? rest.filter((s) => !going.has(s)) : rest.slice(0, coming.has(f) ? 0 : 1);
     const old = where.filter((s) => !staying.includes(s));
     if (!old.length) continue;
@@ -207,7 +209,7 @@ export function apart(input: {
     for (const from of versions.values()) {
       // (One in a Space of theirs that says the same is it, whatever its id: hers may have moved since, or the old copy
       // been sent again.)
-      if (madeOfThis(pulled, spaces, f, from[0], me)) continue;
+      if (madeOfThis(pulled, staysIn, f, from[0], me)) continue;
       // The first id that's free, or that already is this version: made, and nothing has changed in the old copy since.
       // (Only one that's theirs: whatever else has that id isn't it.)
       let id = madeFrom(f, from[0], since);

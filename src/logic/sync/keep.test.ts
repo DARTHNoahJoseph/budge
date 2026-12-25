@@ -222,6 +222,18 @@ test('…and nothing else is made two: two of their own, two shared, one that’
   assert.deepEqual([rowsOf(lost.make, 'folders')[0].space_id, lost.make.some((o) => o.op === 'place')], ['srvU', false]);
 });
 
+test('…nor is an idea of its own, in a Space that’s being deleted here, any reason to let the old copy go: it goes with that Space', () => {
+  const attic = new Set(['srvA']);
+  const twice = (over: Partial<Parameters<typeof apart>[0]> = {}, more = [copy('srvC', 'Hers')]) => split(pulled([copy('srvU', 'Here'), madeThere('srvA'), ...more]), over).map(({ make, then }) => [
+    rowsOf(make, 'folders').map((r) => [r.title, r.space_id]), then.some((o) => o.op === 'tombstone' && o.table === 'folders' && o.ids.includes('x'))]);
+  // What was in Attic is in no Space by now, and hers is in Club: it's made once more, there.
+  assert.deepEqual(twice({ going: attic, lost: attic }), [[[['Here', 'srvU']], true]]);
+  // The only one that stays isn't deleted.
+  assert.deepEqual(twice({ going: attic, lost: attic }, []), []);
+  // It counts if that Space stays, or goes from the server only (sync is turned off, and the phone has all of it).
+  assert.deepEqual([twice(), twice({ going: attic })], [[[[], true]], [[[], true]]]);
+});
+
 // ── On a phone ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A phone that shows a copy of X, in these Spaces of its own, with these writes still to go. */

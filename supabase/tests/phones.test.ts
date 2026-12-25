@@ -3030,6 +3030,17 @@ async function halfway(p: Phone, f: string): Promise<void> {
   delete p.meet;
 }
 
+/** It makes two of the idea, and loses its signal before it can read that back. */
+async function cutUnread(p: Phone, f: string): Promise<void> {
+  let gone = false;
+  p.meet = (when, what, ops) => {
+    if (gone && what === 'pull') throw new Error('no signal');
+    gone ||= when === 'answer' && ops.some((op) => op.op === 'tombstone' && op.ids.includes(f));
+  };
+  await p.sync.now();
+  delete p.meet;
+}
+
 test('while his own version waits to be deleted, as one phone lost its signal, he takes hers there and on to Club on another: what hasn’t synced of his own on a third, or that one, stays private', async () => {
   await each(['Mine', 'no Space'].flatMap((his) => [['Mine'], ['no Space'], []].flatMap((by) => ['a new line', 'a changed line', 'a title', 'a line deleted', 'a check-in'].flatMap((what) => (['b', 'c'] as const).flatMap((who) => ['', 'can’t send'].map((heard) => ({ his, by, what, who, heard })))))), async ({ his, by, what, who, heard }) => {
     const why = `his in ${his}; hers ${by.length ? `by way of ${by[0]} ` : ''}to Club; ${what} on ${who}${heard && `; A ${heard}`}`;
@@ -3256,6 +3267,46 @@ test('an idea he makes, and moves to a Space his other phone deletes, isn’t de
     await syncs(b, a, b, a, b);
     for (const p of [a, b]) assert.deepEqual([shows(p, f), spacesOf(p, f)], [was, []], why);
     assert.deepEqual(await liveIn(f), ['Unsorted'], why);
+  });
+});
+
+test('he deletes a Space that another phone, as it lost its signal, had just put an idea made of his version in: that version is still there, also on the phone that never saw that idea', async () => {
+  /** B syncs, but can't read first, or loses its signal before the Space it deleted goes from the server. */
+  const cut = async (p: Phone, how: string) => {
+    let asked = 0;
+    p.meet = (when, what) => {
+      if (when === 'ask' && (how === 'can’t read' ? !asked++ : what === 'delete a Space')) throw new Error('no signal');
+    };
+    await p.sync.now();
+    delete p.meet;
+  };
+  await each([true, false].flatMap((ordinary) => ['before the old copy goes', 'before it reads that back'].flatMap((a) => ['can’t read', 'loses its signal'].map((b) => ({ ordinary, a, b })))), async ({ ordinary, a: aCut, b: bCut }) => {
+    const why = `${ordinary ? 'an ordinary idea' : 'one in two places'}; A is cut off ${aCut}, B ${bCut}`;
+    const w = ordinary ? await alone() : await twoCopies(); // (a third phone he has is lost: it says nothing any more)
+    const [{ olive, a, b, f }, his] = [w, ordinary ? 'Attic' : 'Mine'];
+    if (ordinary) {
+      // He puts it in Club on A, just as B has read what's there and sends that it's in Attic, with a line.
+      moves(b, f, 'Attic');
+      b.store.addNote(f, 'and this');
+      let put = false;
+      b.meet = async (when, what) => {
+        if (put || when !== 'answer' || what !== 'pull') return;
+        put = true;
+        moves(a, f, 'Club');
+        await syncs(a);
+      };
+      await syncs(b);
+      delete b.meet;
+    }
+    const is = shows(b, f);
+    await (aCut === 'before the old copy goes' ? halfway(a, f) : cutUnread(a, f));
+    deletes(b, his);
+    await cut(b, bCut);
+    assert.deepEqual(shows(b, f), is, `${why}: it's there till now`);
+    await syncs(b, a, b, a, olive);
+    for (const p of [a, b]) assert.deepEqual([others(p, f).map((x) => [shows(p, x), spacesOf(p, x)]), spacesOf(p, f)], [[[is, []]], [ordinary ? 'Club' : 'Yard']], why);
+    assert.deepEqual([shows(olive, f), others(olive, f)], [shows(a, f), []], why);
+    await agree([olive, a, b], why);
   });
 });
 
