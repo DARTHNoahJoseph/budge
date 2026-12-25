@@ -848,6 +848,26 @@ test('…and what was only moved away and back here is no edit to it: a line tha
   assert.deepEqual([put('t2'), put('t3'), put('t4')].map((p) => p.follow.map(({ push }) => push.id)), [[first], [], []]);
 });
 
+test('…but a line that’s live under the old copy, deleted by now, got there after that went: it goes to the new idea, once', () => {
+  const there = madeThere();
+  const n = String(there.folders[0].id);
+  // This phone made the two and deleted the old copy, and heard neither that nor that what it sent next, a line and its time,
+  // had got there. So both still wait.
+  const x = copy('', 'Here');
+  const shows: typeof x = {
+    ...x, blocks: [...x.blocks, { ...x.blocks[1], id: 'c', body: 'new', position: 2 }],
+    schedules: [...x.schedules, { ...x.schedules[0], id: 'wc', recur: 'once', days: '', date: '2026-12-14', block_id: 'c' }],
+  };
+  const queue = (['blocks', 'schedules'] as const).map((table): Push => ({ kind: 'whole', table, id: table === 'blocks' ? 'c' : 'wc', spaceId: 'mine', row: shows[table].at(-1)! }));
+  const old = copy('srvM', 'Here', { row: { deleted_at: 't3' } });
+  for (const table of ['blocks', 'schedules'] as const) old[table].push({ ...shows[table].at(-1)!, space_id: 'srvM', ...meta });
+  const r = aside(pulled([old, copy('srvY', 'Hers'), there]), { shows, at: 'mine', queue });
+  assert.deepEqual([r.became.get('x'), r.made], [n, []]);
+  const c = String(r.lines.get('c'));
+  assert.deepEqual(r.follow.map(({ push, to }) => [push.kind, push.table, push.table === 'blocks' ? push.id : push.row?.block_id, to]), [['whole', 'blocks', c, 'srvM'], ['whole', 'schedules', c, 'srvM']]);
+  assert.deepEqual([r.view.get('blocks', c)?.body, r.view.get('blocks', c)?.folder_id], ['new', n]);
+});
+
 test('…and never one this phone has had, whatever has become of it since: that’s no news', () => {
   const there = madeThere();
   const n = String(there.folders[0].id);

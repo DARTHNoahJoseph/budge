@@ -515,6 +515,39 @@ test('…and a second try, after its signal went, never puts old words over newe
   });
 });
 
+test('…and what he has just added on the phone that makes it is there, also when two answers in a row are lost', async () => {
+  const ADDS: Record<string, { add: (p: Phone, f: string) => unknown; has: Partial<Copy> }> = {
+    'a new line': { add: (p, f) => p.store.addNote(f, 'UNSENT'), has: { lines: ['my own words', 'UNSENT'] } },
+    'a subtask with a time': {
+      add: (p, f) => assert.ok(p.store.setNoteSchedule(p.store.addNote(f, 'UNSENT', { subtask: true })!.id, { date: '2026-12-14', startMinute: 700 })),
+      has: { lines: ['my own words', '[] UNSENT'], times: ['600', '700'] },
+    },
+  };
+  // (Not from 3, which makes the new idea: he has it all then too, but in a second idea of his own, beside that one. Known.)
+  await each(Object.keys(ADDS).flatMap((what) => [1, 2, 4, 5, 6].map((step) => ({ what, step }))), async ({ what, step }) => {
+    const why = `${what}; the answers to requests ${step} and ${step + 1} lost`;
+    const w = await twoCopies();
+    ADDS[what].add(w.b, w.f);
+    let [n, gone] = [0, 0];
+    w.b.meet = (when, _asked, ops) => {
+      if (when === 'ask') n++;
+      if (when === 'ask' && ops.some((o) => o.op === 'tombstone' && o.table === 'folders' && o.ids.includes(w.f))) gone = n;
+      if (when === 'answer' && (n === step || n === step + 1)) throw new Error('no signal');
+    };
+    assert.equal(await w.b.sync.now(), false, why);
+    delete w.b.meet;
+    // (Request 4 deletes the old copy. What he added goes up under the old id after that: in 5 if no answer came to 4, or in 6
+    // if none came to the read in 5. It's live there then, under a copy that's deleted.)
+    if (step === 4 || step === 5) {
+      const live = await sql(`select count(*) from public.blocks where space_id = ${lit(w.mine)} and folder_id = ${lit(w.f)} and deleted_at is null and body = 'UNSENT'`);
+      assert.deepEqual([gone, n, live], [4, step + 1, '1'], why);
+    }
+    await syncs(w.b, w.a, w.b, w.c, w.olive);
+    for (const p of [w.a, w.b, w.c]) has(p, w.f, HERS, 'Yard', [[{ ...HIS, ...ADDS[what].has }, ['Mine']]], why);
+    await agree([w.olive, w.a, w.b, w.c], why);
+  });
+});
+
 // ── …and the old id has gone elsewhere by the time another phone hears of it ────────────────────────────────────────
 
 /** A has made two of it. What he does next there with the shared one, before B hears of any of it: and it's never the one B shows. */

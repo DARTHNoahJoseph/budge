@@ -683,11 +683,11 @@ export function setAside(input: {
     else if (inSpace && inSpace !== UNSORTED) setLink(n, inSpace, true);
     // (Moved away and back, all of it waits, changed or not. What's just as it was in the copy that went is no edit, and
     // never goes over what's been written in the new idea since. But one that had been deleted there before that, and is back
-    // here, is.)
+    // here, is. So is one that's live there though that copy is deleted: it got there after, so no new idea was made of it.)
     const wentAt = rowAt('folders', f, was)?.deleted_at;
     const asItWas = (p: Pending) => {
       const [row, old] = p.table === 'placements' || goes ? [] : [view.get(p.table as Synced, p.id), rowAt(p.table as Synced, p.id, was)];
-      return !!row && !!old && sameRow(p.table as Synced, row, phoneRow(p.table as Synced, old)) && (!dead(old) || String(old.deleted_at) >= String(wentAt));
+      return !!row && !!old && sameRow(p.table as Synced, row, phoneRow(p.table as Synced, old)) && (dead(old) ? String(old.deleted_at) >= String(wentAt) : !wentAt);
     };
     const edits = waitingFrom(mine.filter((p) => !asItWas(p)).map((p) => ({ ...p, id: id(p.id) })));
     for (const { table, row } of [{ table: 'folders' as const, row: copy.folder }, ...copy.children]) {
