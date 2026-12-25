@@ -474,12 +474,15 @@ export function setAside(input: {
   for (const s of old.values()) own.add(s);
   for (const f of part(old).keys()) known.set(f, old.get(f)!);
   const parted = part(known);
-  // What was written with sync off never waited to be sent: so what no copy of their own ever had is unsent, too.
-  for (const f of parted.keys()) {
-    const [its, was] = [writes.get(f) ?? [], known.get(f)];
-    if (!pull.folders.some((r) => r.id === f && r.space_id === was)) continue; // (nothing says what it had)
-    const never = view.childrenOf(f).filter(({ table, row }) => !pull[table as Child['table']].some((r) => r.id === row.id && spaces.get(String(r.space_id))) && !its.some((p) => p.id === row.id));
-    writes.set(f, [...its, ...never.map(({ table, row }) => ({ kind: 'whole', table, id: String(row.id), spaceId: homes.get(f) ?? '', row, seq: -1 }) as Pending)]);
+  // What was written with sync off never waited to be sent, and nothing says which is newer. So if such a one says something
+  // else than the copy that went, and than the new idea, it stays one of its own, whole. (Had sync a home for it again before
+  // that copy went, it may only be behind: then it's one if it has a row that no copy of their own ever had.)
+  const differs = new Set<string>();
+  for (const [f, { id }] of parted) {
+    const its = (r: Row) => CHILDREN.flatMap((table) => pull[table].filter((c) => c.folder_id === r.id && c.space_id === r.space_id && (!dead(c) || (dead(r) && String(c.deleted_at) >= String(r.deleted_at)))).map((c) => ({ table, row: phoneRow(table, c) })));
+    const same = pull.folders.some((r) => (r.id === f ? !!spaces.get(String(r.space_id)) : r.id === id && !dead(r)) && says({ folder: phoneRow('folders', r), children: its(r) }, me) === saysNow(view, f, me));
+    const never = () => pull.folders.some((r) => r.id === f && r.space_id === known.get(f)) && view.childrenOf(f).some(({ table, row }) => !pull[table as Child['table']].some((r) => r.id === row.id && spaces.get(String(r.space_id))) && !writes.get(f)?.some((p) => p.id === row.id));
+    if (!same && (old.has(f) || never())) differs.add(f);
   }
   const lived = new Map([...[...known].filter(([f]) => !parted.has(f)), ...[...parted.values()].map(({ id, at }) => [id, at] as const)]);
   const news = isNews(state);
@@ -631,13 +634,13 @@ export function setAside(input: {
     const same = pull.folders.filter((r) => !dead(r) && madeOfIt(r, f)
       && pull.spaces.some((s) => s.id === r.space_id && (s.personal || s.unsorted)) && says(copyIn(pull, String(r.id), String(r.space_id)), me) === words)
       .map((r) => parting(String(r.id).slice(HALF))).find((x) => !here(x(f)));
-    const there = unsent.some(([x]) => x === f) ? undefined : [...ids, ...(same ? [same] : [])].find((x) => {
+    const there = differs.has(f) || unsent.some(([x]) => x === f) ? undefined : [...ids, ...(same ? [same] : [])].find((x) => {
       const at = nowAt(x(f));
       return at !== undefined && (!!spaces.get(at) || at === was || (!hadIt(x(f)) && !unsaid(f, at, x)));
     });
     // (A private Space the server knows nothing of keeps showing that version, too. And one they've put it in here, with
     // that still to send, gets that version, not the other.)
-    if (!(alone || emptied || mine.length || there || late.has(f) || (shared && drafted(f)))) continue;
+    if (!(alone || emptied || mine.length || there || differs.has(f) || late.has(f) || (shared && drafted(f)))) continue;
     const id = there ?? same ?? (mine.length || inPull(ids[0](f)) || here(ids[0](f)) ? anew(newId) : ids[0]);
     const copy = another(version, me, id);
     const n = String(copy.folder.id);

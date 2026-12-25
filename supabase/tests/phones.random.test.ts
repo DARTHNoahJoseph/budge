@@ -300,7 +300,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
   const outSaid = new Map<string, string>();
   /** Spaces he deleted, with what was in them. */
   const emptied: { who: 'a' | 'b'; ideas: string[] }[] = [];
-  const lone = (f: string) => emptied.some(({ ideas }) => ideas.some((x) => x === f || madeOf(x) === f.slice(0, 14)));
+  const lone = (f: string, by?: string) => emptied.some(({ who, ideas }) => (by === undefined || who === by) && ideas.some((x) => x === f || madeOf(x) === f.slice(0, 14)));
   /** Something its person does on a phone, and what that means for the words. */
   function act(who: string, what: string, go: () => unknown): void {
     const then = n;
@@ -542,7 +542,7 @@ async function run(seed: number, say: (s: string) => void): Promise<void> {
       const waits = p.store.pendingPushes(100000).some((x) => x.table !== 'placements' && !(x.kind === 'patch' && Object.keys(x.row).every((c) => c === 'touched_at')) && (x.id === f || has.has(x.id) || x.row?.folder_id === f || tookIt(x.id)));
       // (One that the first phone took out is none, unless that deleted the Space it was in as well: nothing says then that it
       // was there, and this phone keeps a private one with it. A known issue, N2.)
-      if (waits || [...has].some((x) => !rows.has(x) && (!tookIt(x) || lone(f)))) hadMore.add(f);
+      if (waits || [...has].some((x) => !rows.has(x) && (!tookIt(x) || lone(f, by)))) hadMore.add(f);
     }
   }
   const seen = (who: string): Phone['meet'] => async (when, what, ops) => {

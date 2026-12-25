@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { apart, halfway, setAside } from './keep';
+import { apart, halfway, madeOf, setAside } from './keep';
 import { waitingFrom, type Pulled, type SyncState } from './incoming';
 import { UNSORTED, type Push } from './outgoing';
 import type { Row, Table } from '../../data/rows';
@@ -375,54 +375,100 @@ test('while the old copy waits to be deleted, a phone that hears of the new idea
   for (const [why, q] of Object.entries(asIs)) assert.equal(look(q), q, why);
 });
 
-test('…also one with words of its own there, written with sync off and never waiting to be sent: they go into the new one', () => {
+/** Sync was just turned on here: it knows no home for the idea, which is in Mine. */
+const JUST_ON = { in: ['mine'], full: true };
+
+test('…also one that sync, just turned on, knows no home for: it’s the new one if it says the same as the copy that went, or as that', () => {
   const there = madeThere();
   const n = String(there.folders[0].id);
-  const x = copy('', 'Here');
-  const shows: typeof x = {
-    ...x, blocks: [...x.blocks, { ...x.blocks[0], id: 'c', body: 'mine', position: 5 }], schedules: [...x.schedules, { ...x.schedules[0], id: 'v', block_id: 'c' }],
-    occurrences: [...x.occurrences, { ...x.occurrences[0], id: 'v@2026-12-14', schedule_id: 'v' }],
-  };
   const old = copy('srvM', 'Here', { row: { deleted_at: 't2' } });
-  // Sync knows no home for it (just turned on), or it had one, and hears now that it's gone from there; whether hers is there or not.
-  const added = (r: ReturnType<typeof aside>) => r.follow.map(({ push, to }) => [push.kind, push.table, push.row?.folder_id, to]);
-  const three = [['whole', 'blocks', n, 'srvM'], ['whole', 'schedules', n, 'srvM'], ['whole', 'occurrences', n, 'srvM']];
-  const none = { in: ['mine'], full: true };
-  for (const on of [none, { at: 'mine' }, { at: 'mine', full: true }]) for (const hers of [[], [went('srvY')], [copy('srvY', 'Hers')]]) {
-    const r = aside(pulled([old, ...hers, there]), { shows, ...on });
-    assert.deepEqual([r.became.get('x'), r.made, added(r)], [n, [], three]);
-    const [c, v, o] = r.follow.map(({ push }) => push);
-    assert.deepEqual([v.row!.block_id, o.row!.schedule_id, o.id], [c.id, v.id, `${v.id}@2026-12-14`]);
-    assert.deepEqual([r.view.get('blocks', c.id)?.body, r.view.childrenOf('x')], ['mine', []]);
-  }
-  // Nothing goes if there's nothing more here; nor what another phone has deleted there; and what waits goes once.
-  assert.deepEqual(aside(pulled([old, there]), none).follow, []);
-  assert.deepEqual(added(aside(pulled([{ ...old, blocks: [...old.blocks, { ...old.blocks[0], id: 'c', deleted_at: 't1' }] }, there]), { shows, ...none })), three.slice(1));
-  assert.deepEqual(added(aside(pulled([old, there]), { shows, at: 'mine', queue: [{ kind: 'whole', table: 'blocks', id: 'c', spaceId: 'mine', row: shows.blocks[2] }] })), three);
-  // (It was in another Space of theirs before that, and what it had there is no news, whichever comes first.)
-  const before = { ...copy('srvA', 'Here', { row: { deleted_at: 't1' } }), folders: [{ ...copy('srvA', 'Here').folders[0], deleted_at: 't1' }] };
-  const empty = { ...old, blocks: [], schedules: [], occurrences: [] };
-  for (const both of [[before, empty], [empty, before]]) assert.deepEqual(added(aside(pulled([...both, there]), { shows, ...none })), three);
-  // With the old copy's row not there to say what it had, nothing says what's new here.
-  for (const hers of [[], [copy('srvY', 'Hers')]]) assert.deepEqual(aside(pulled([...hers, there]), { shows, at: 'mine', full: true }).follow, []);
-  // (That hers has such a line says nothing.)
-  assert.deepEqual(added(aside(pulled([old, { ...copy('srvY', 'Hers'), blocks: [{ ...copy('srvY', 'Hers').blocks[0], id: 'c' }] }, there]), { shows, ...none })), three);
-  // The new one is in a Space they share by now: then it stays out of there, in an idea of its own.
-  const shared = { ...there, folders: [{ ...there.folders[0], deleted_at: 't3' }, { ...there.folders[0], space_id: 'srvC', live_since: 't3' }] };
-  const r = aside(pulled([old, shared]), { shows, at: 'mine' });
-  assert.deepEqual([r.made.length, r.follow, r.became.get('x') === n], [1, [], false]);
-  // An idea that's live in another Space of their own, or that this phone shows the shared copy of, isn't that one.
-  for (const both of [[old, copy('srvA', 'Here')], [copy('srvA', 'Here'), old]]) assert.equal(aside(pulled([...both, there]), { shows, ...none }).became.size, 0);
-  assert.equal(aside(pulled([old, copy('srvY', 'Hers'), there]), { shows, at: 'yard' }).became.size, 0);
+  const isIt = (p: Pulled, over: Parameters<typeof aside>[1] = {}) => {
+    const r = aside(p, { ...JUST_ON, ...over });
+    return r.became.get('x') === n && !r.made.length && !r.follow.length;
+  };
+  for (const hers of [[], [went('srvY')], [copy('srvY', 'Hers')]]) assert.ok(isIt(pulled([old, ...hers, there])));
+  // As the copy that went, whatever the new one says by now; its lines may have gone a moment after it.
+  const now = { ...there, folders: [{ ...there.folders[0], title: 'New' }], blocks: [{ ...there.blocks[0], body: 'new' }] };
+  for (const hers of [[], [went('srvY')], [copy('srvY', 'Hers')]]) assert.ok(isIt(pulled([old, ...hers, now])));
+  assert.ok(isIt(pulled([{ ...old, blocks: old.blocks.map((b) => ({ ...b, deleted_at: 't3' })) }, now])));
+  // As the new one, whatever that copy said, also once that one is in a Space they share.
+  const other = copy('srvM', 'Other', { row: { deleted_at: 't2' } });
+  assert.ok(isIt(pulled([other, there])));
+  assert.ok(isIt(pulled([other, { ...there, blocks: [...there.blocks, { ...there.blocks[0], id: 'gone', body: 'gone', deleted_at: 't3' }] }])));
+  assert.ok(isIt(pulled([other, { ...there, folders: [{ ...there.folders[0], deleted_at: 't3' }, { ...there.folders[0], space_id: 'srvC', live_since: 't3' }], ...Object.fromEntries((['blocks', 'schedules', 'occurrences'] as const).map((t) => [t, there[t].map((r) => ({ ...r, space_id: 'srvC' }))])) }])));
+  // Not with a line that was deleted there before, nor as hers, as another idea, or as the new one was where it isn’t any more.
+  const more = copy('', 'Here');
+  more.blocks.push({ ...more.blocks[0], id: 'c', body: 'mine', position: 5 });
+  assert.ok(!isIt(pulled([{ ...old, blocks: [...old.blocks, { ...more.blocks[2], space_id: 'srvM', deleted_at: 't1' }] }, there]), { shows: more }));
+  assert.ok(!isIt(pulled([other, copy('srvY', 'Here'), now])));
+  const of = (c: typeof there, to: (r: Row) => Row) => ({ folders: c.folders.map(to), blocks: c.blocks.map(to), schedules: c.schedules.map(to), occurrences: c.occurrences.map(to) });
+  assert.ok(!isIt(pulled([other, now, of(copy('srvM', 'Here'), (r) => ({ ...r, ...(r.id === 'x' ? { id: 'y' } : { id: `y${r.id}`, folder_id: 'y' }), ...(r.block_id ? { block_id: `y${r.block_id}` } : {}), ...(r.schedule_id ? { schedule_id: `y${r.schedule_id}` } : {}) }))])));
+  assert.ok(!isIt(pulled([other, of(there, (r) => ({ ...r, deleted_at: 't3' })), of(now, (r) => ({ ...r, space_id: 'srvA', live_since: 't3' }))])));
   // (Just turned on, sync knows none of their own Spaces yet, either.)
   const { mine: _, ...spaces } = STATE.spaces;
-  assert.equal(aside(pulled([old, there]), { shows, ...none, state: { spaces } }).became.get('x'), n);
+  assert.ok(isIt(pulled([old, there]), { state: { spaces } }));
+  // An idea that's live in another Space of their own, or that this phone shows the shared copy of, isn't that one.
+  for (const both of [[old, copy('srvA', 'Here')], [copy('srvA', 'Here'), old]]) assert.equal(aside(pulled([...both, there]), JUST_ON).became.size, 0);
+  assert.equal(aside(pulled([old, copy('srvY', 'Hers'), there]), { at: 'yard' }).became.size, 0);
   // Nor is one that's gone from a shared Space, or that isn't here at all; and one that just went to a shared Space, and that
   // nobody has made another of, stays theirs, whole, as it says something else.
-  assert.equal(aside(pulled([went('srvY'), there]), { shows, ...none }).became.size, 0);
+  assert.equal(aside(pulled([went('srvY'), there]), JUST_ON).became.size, 0);
   assert.equal(aside(pulled([old, there]), { deleted: true, full: true }).shown.has('x'), false);
-  const title = { ...x, folders: [{ ...x.folders[0], title: 'Mine' }] };
-  assert.equal(aside(pulled([old, copy('srvC', 'Here', { folder: { live_since: 't2' } })]), { shows: title, ...none }).made.length, 1);
+  const title = { ...copy('', 'Here'), folders: [{ ...copy('', 'Here').folders[0], title: 'Mine' }] };
+  assert.equal(aside(pulled([old, copy('srvC', 'Here', { folder: { live_since: 't2' } })]), { shows: title, ...JUST_ON }).made.length, 1);
+});
+
+test('…but if it says anything else, it’s an idea of its own, whole, where it is here, and the new one stays exactly as it is', () => {
+  const there = madeThere();
+  const n = String(there.folders[0].id);
+  const old = copy('srvM', 'Here', { row: { deleted_at: 't2' } });
+  type Change = (c: ReturnType<typeof copy>) => unknown;
+  const news: Record<string, Change> = {
+    'a line more': (c) => c.blocks.push({ ...c.blocks[0], id: 'c', body: 'mine', position: 5 }),
+    'a time more': (c) => c.schedules.push({ ...c.schedules[0], id: 'v' }),
+    'a check-in more': (c) => c.occurrences.push({ ...c.occurrences[0], id: 'w@2026-12-21', date: '2026-12-21' }),
+  };
+  const others: Record<string, Change> = {
+    'the title': (c) => (c.folders[0].title = 'Mine'), 'a line’s words': (c) => (c.blocks[0].body = 'mine'), 'a line less': (c) => c.blocks.shift(),
+    'a time': (c) => (c.schedules[0].start_minute = 700), 'a check-in less': (c) => c.occurrences.pop(),
+  };
+  const with_ = (change: Change) => { const c = copy('', 'Here'); change(c); return c; };
+  const own = (r: ReturnType<typeof aside>, shows: ReturnType<typeof copy>, places: string[], why: string) => {
+    const id = r.made[0];
+    assert.deepEqual([r.made.length, r.became.get('x'), id === n, r.follow, [...r.view.spacesOf(id)].sort()], [1, id, false, [], places], why);
+    const said = (rows: readonly { table: string; row: Row }[]) => rows.map(({ table, row }) => [table, row.body ?? row.start_minute, row.date ?? null]);
+    assert.deepEqual([r.view.get('folders', id)!.title, said(r.view.childrenOf(id))], [shows.folders[0].title, said((['blocks', 'schedules', 'occurrences'] as const).flatMap((table) => shows[table].map((row) => ({ table, row }))))], why);
+    assert.deepEqual([!!r.view.get('folders', 'x'), r.view.childrenOf('x'), r.changes.filter((c) => c.key.startsWith(n) || c.row?.folder_id === n)], [r.shown.get('x')?.at === 'srvY', [], []], why); // (the old id is hers, if she still has it there)
+  };
+  for (const [what, change] of Object.entries({ ...news, ...others })) {
+    const shows = with_(change);
+    for (const hers of [[], [went('srvY')], [copy('srvY', 'Hers')]]) own(aside(pulled([old, ...hers, there]), { shows, ...JUST_ON }), shows, ['mine'], what);
+    for (const places of [['attic'], ['attic', 'mine'], []]) own(aside(pulled([old, there]), { shows, ...JUST_ON, in: places }), shows, places, `${what}, in ${places}`);
+  }
+  // What was in the copy that went, or in hers, doesn't matter then; nor that the new one is in a Space they share by now.
+  const shows = with_(news['a line more']);
+  own(aside(pulled([old, { ...copy('srvY', 'Hers'), blocks: [{ ...copy('srvY', 'Hers').blocks[0], id: 'c' }] }, there]), { shows, ...JUST_ON }), shows, ['mine'], 'hers has that line');
+  const shared = { ...there, folders: [{ ...there.folders[0], deleted_at: 't3' }, { ...there.folders[0], space_id: 'srvC', live_since: 't3' }] };
+  for (const on of [JUST_ON, { at: 'mine' }]) own(aside(pulled([old, shared]), { shows, ...on }), shows, ['mine'], 'the new one is shared');
+  // If sync had a home for it again before that copy went, it may only be behind: a line more that no copy of theirs had does it.
+  for (const full of [false, true]) {
+    for (const [what, change] of Object.entries(news)) own(aside(pulled([old, there]), { shows: with_(change), at: 'mine', full }), with_(change), ['mine'], what);
+    for (const [what, change] of Object.entries(others)) {
+      const r = aside(pulled([old, there]), { shows: with_(change), at: 'mine', full });
+      assert.deepEqual([r.became.get('x'), r.made, r.follow], [n, [], []], what);
+    }
+  }
+  const is = (p: Pulled, over: Parameters<typeof aside>[1] = {}) => aside(p, { shows, at: 'mine', full: true, ...over }).became.get('x') === n;
+  const c = { ...shows.blocks[2], space_id: 'srvM' };
+  assert.ok(is(pulled([{ ...old, blocks: [...old.blocks, { ...c, deleted_at: 't1' }] }, there]))); // deleted there
+  assert.ok(is(pulled([old, { ...copy('srvA', 'Here', { row: { deleted_at: 't1' } }), folders: [], blocks: [{ ...c, space_id: 'srvA', deleted_at: 't1' }] }, there]))); // it was in Attic then
+  assert.ok(!is(pulled([old, { ...copy('srvY', 'Hers'), blocks: [{ ...c, space_id: 'srvY' }] }, there]))); // hers has it
+  assert.ok(is(pulled([old, { ...there, blocks: [...there.blocks, { ...there.blocks[0], id: `${madeOf('c')}${n.slice(14)}`, body: 'mine', position: 5 }] }]))); // the new one says the same
+  // One that waits to be sent goes into the new one, as ever.
+  const r = aside(pulled([old, there]), { shows, at: 'mine', queue: [{ kind: 'whole', table: 'blocks', id: 'c', spaceId: 'mine', row: shows.blocks[2] }] });
+  assert.deepEqual([r.became.get('x'), r.made, r.follow.map(({ push, to }) => [push.kind, push.table, push.row?.folder_id, to])], [n, [], [['whole', 'blocks', n, 'srvM']]]);
+  // With the old copy's row not there to say what it had, nothing says what's new here.
+  for (const hers of [[], [copy('srvY', 'Hers')]]) assert.equal(aside(pulled([...hers, there]), { shows, at: 'mine', full: true }).made.length, 0);
 });
 
 test('…and if the old copy isn’t in that pull, as it hasn’t changed, the new one waits for the next, that has all', () => {

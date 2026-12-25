@@ -3119,11 +3119,98 @@ test('what he writes in his own version with sync off isn’t lost when he turns
       // (The time it had is back beside another one: that it was deleted here with sync off, nothing says.)
       const said = all.map(([x, at]) => [what === 'another time' ? { ...(x as Copy), times: (x as Copy).times.filter((t) => t !== '600') } : x, at]);
       assert.ok(said.some((x) => isDeepStrictEqual(x, [is, his === 'Mine' ? ['Mine'] : []])), `${why}: ${JSON.stringify(all)}`);
-      // (If C is on before B, and A is too or comes last, that's an idea of its own; else it's in the one A made.)
-      assert.equal(all.length, what === 'nothing' || order.indexOf('b') < order.indexOf('c') ? 1 : 2, why);
+      // (It says something else than the one A made: that's an idea of its own.)
+      assert.equal(all.length, what === 'nothing' ? 1 : 2, why);
     }
     for (const x of Object.keys(w.olive.store.getState().folders)) assert.deepEqual(shows(w.olive, x), HERS, `${why}: what she sees`);
     await agree([w.olive, w.a, w.b, w.c], why, { extra: (_, x) => what === 'another time' && x === '600' }); // (nor to B)
+  });
+});
+
+/** A has made two of it and hers is gone; then he turns sync off on all three phones. Each shows his version. */
+async function allOff(goes: string, spare?: string) {
+  const w = await twoCopies({ spare });
+  await syncs(w.a);
+  await (goes === 'he leaves Yard' ? w.a.sync.leave(spaceNamed(w.a, 'Yard')) : w.olive.sync.leave(spaceNamed(w.olive, 'Yard')));
+  await syncs(w.olive, w.a);
+  await w.a.sync.disableWhole();
+  await syncs(w.b, w.c);
+  const his = (p: Phone) => Object.keys(p.store.getState().folders)[0];
+  const all = (p: Phone) => Object.keys(p.store.getState().folders).map((x) => [shows(p, x), spacesOf(p, x)]);
+  for (const p of [w.a, w.b, w.c]) assert.deepEqual([p.store.getState().kv['sync.whole'], all(p)], ['off', [[HIS, ['Mine']]]]);
+  const settled = async (say: string) => {
+    await syncs(w.a, w.b, w.c, w.olive, w.a, w.b, w.c, w.olive);
+    for (const x of Object.keys(w.olive.store.getState().folders)) assert.deepEqual(shows(w.olive, x), HERS, `${say}: what she sees`);
+    await agree([w.olive, w.a, w.b, w.c], say);
+  };
+  return { ...w, his, all, settled };
+}
+const sorted = (x: unknown[]) => x.map((y) => JSON.stringify(y)).sort();
+
+test('a phone that turns sync on again with an older version of an idea that another made one of its own never writes over that one: a line changed or deleted there stays so', async () => {
+  const cases = ['he leaves Yard', 'she stops sharing it'].flatMap((goes) => ['ab', 'ba'].flatMap((first) => [
+    ...['a', 'b'].flatMap((deletes) => ['before', 'after'].map((when) => ({ goes, first, deletes, when }))), { goes, first, deletes: '', when: 'both delete it' },
+  ]));
+  await each(cases, async ({ goes, first, deletes, when }) => {
+    const say = `${goes}; on again: ${first}; ${deletes || 'nobody'} deletes the old one; ${when}`;
+    const w = await allOff(goes);
+    const phones = { a: w.a, b: w.b } as Record<string, Phone>;
+    const made = w.his(w.a);
+    const change = (p: Phone) => void p.store.updateBlock(line(p, made, 'my own words'), { body: 'S2' });
+    w.b.store.deleteBlock(line(w.b, w.f, 'my own words'));
+    if (when === 'before') change(w.a);
+    else if (!deletes) w.a.store.deleteBlock(line(w.a, made, 'my own words'));
+    for (const p of first) await phones[p].sync.enableWhole();
+    await syncs(w.a, w.b, w.a, w.b);
+    if (deletes) {
+      assert.equal(w.all(w.a).length, 2, say);
+      phones[deletes].store.deleteFolder(w.f);
+      await syncs(phones[deletes], w.a, w.b);
+      if (when === 'after') change(w.a), await syncs(w.a, w.b);
+    }
+    // C has changed nothing: what it has says something else than both, so that's an idea of its own, and only that.
+    await w.c.sync.enableWhole();
+    await w.settled(say);
+    const newer = { ...HIS, lines: deletes ? ['S2'] : [] };
+    for (const p of [w.a, w.b, w.c]) assert.deepEqual(sorted(w.all(p)), sorted([[newer, ['Mine']], [HIS, ['Mine']]]), say);
+  });
+});
+
+test('…and what he wrote on that one, also a title or a changed or deleted line, and also if he moved it, is there whole, once, however often he turns sync off and on', async () => {
+  const WRITES: Record<string, typeof EDITS[string]> = Object.fromEntries(['nothing', 'a title', 'a changed line', 'a line deleted', 'a new line'].map((x) => [x, EDITS[x]]));
+  const cases = ['he leaves Yard', 'she stops sharing it'].flatMap((goes) => ['stays', 'moved to Attic', 'also in Attic'].flatMap((where) => ['abc', 'acb', 'bac', 'bca', 'cab', 'cba'].flatMap((order) => Object.keys(WRITES).map((what) => ({ goes, where, order, what })))));
+  await each(cases, async ({ goes, where, order, what }) => {
+    const say = `${goes}; ${what} on C; ${where}; on again: ${order}`;
+    if (what === 'nothing' && where !== 'stays') return; // (where he put it then is known on C only, or nowhere: a known issue)
+    // (Turned on after B and before A, C finds B's copy there and nothing of A's: it takes the title and lines of that, as for any
+    // idea. Only a line that's new here stays: a known issue.)
+    if (order === 'bca' && !['nothing', 'a new line'].includes(what)) return;
+    const w = await allOff(goes, 'Attic');
+    const f = w.his(w.c);
+    WRITES[what](w.c, f);
+    const [mine, attic] = ['Mine', 'Attic'].map((x) => spaceNamed(w.c, x));
+    if (where !== 'stays') w.c.store.setFolderSpaces(f, where === 'moved to Attic' ? [attic] : [mine, attic]);
+    const [is, at] = [shows(w.c, f), spacesOf(w.c, f)];
+    const phones = { a: w.a, b: w.b, c: w.c } as Record<string, Phone>;
+    for (const p of order) await phones[p].sync.enableWhole();
+    // (On before B, C's is what the server has under its old id. B, with an older one, takes that as for any idea turned on
+    // later: a line that C deleted, or the Space it left, can stay there.)
+    if (what !== 'nothing' && order.indexOf('c') < order.indexOf('b')) {
+      await syncs(w.a, w.b, w.c, w.olive, w.a, w.b, w.c);
+      for (const p of [w.a, w.b, w.c]) {
+        assert.equal(w.all(p).length, 2, say);
+        assert.ok(p === w.b || w.all(p).some(([x]) => isDeepStrictEqual(x, is)), `${say}: ${JSON.stringify(w.all(p))}`);
+      }
+      return;
+    }
+    await w.settled(say);
+    if (order === 'bca' && where === 'moved to Attic') at.push('Mine'); // (it's in the Space B has it in as well, as any idea)
+    const want = sorted(what === 'nothing' ? [[HIS, ['Mine']]] : [[is, at], [HIS, ['Mine']]]);
+    for (const p of [w.a, w.b, w.c]) assert.deepEqual(sorted(w.all(p)), want, say);
+    for (const p of [w.c, w.a, w.b]) await p.sync.disableWhole(), await syncs(w.a, w.b, w.c);
+    for (const p of [...order].reverse()) await phones[p].sync.enableWhole();
+    await w.settled(`${say}; off and on`);
+    for (const p of [w.a, w.b, w.c]) assert.deepEqual(sorted(w.all(p)), want, `${say}; off and on`);
   });
 });
 
