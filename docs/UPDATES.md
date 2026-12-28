@@ -12,14 +12,17 @@ Do these in order; tick them off by deleting the line.
 - **Check whole-Budge sync on the phone** (published 2026-12-21; open Budge twice to get it): Settings → Your data →
   Keep a copy on Budge's server, then go through `docs/PHONE-CHECK-WHOLE.md` with a second sign-in (the Simulator
   works).
-- **When part 2 is built: one sitting at the Mac with Claude.** The follow-ups (2026-12-21) and part 2 go to the
-  server and your phone together, in this order:
-  1. The duplicate check (Claude runs it; it must find nothing):
+- **READY (2026-12-28): one short sitting at the Mac with Claude.** Tell Claude "I'm at the Mac". In this order:
+  1. Claude checks your server for doubled Spaces (it must find none; if it does, you decide what happens to them):
      `select owner_id, client_ref, count(*) from public.spaces where client_ref is not null group by 1,2 having count(*) > 1`.
-     If it finds any, you decide what happens to them.
-  2. Apply the follow-ups migration (`20261221000001_whole_followups.sql`). It goes in whole or not at all.
-  3. Apply part 2's migration, then merge and publish. The new app needs the server steps first; without them, its
-     changes wait on the phone (nothing is lost).
+  2. You approve two server changes in the Claude window, one after the other: `20261221000001_whole_followups.sql`, then
+     `20261221000002_ai_work_layer.sql`. Each goes in whole or not at all. An approval runs out after 10 minutes.
+  3. Claude checks both, merges, runs every check again and publishes the same day. The app needs the server first; without
+     it, changes wait on the phone (nothing is lost).
+  4. **Open Budge twice on all your devices that day.** Settings → What's new then says 0.14.0. Then `docs/PHONE-CHECK-WHOLE.md`.
+- **Until that's out:** leave an idea that's both in a Space of yours and in a shared one where it is; leave **Keep a copy on Budge's
+  server** as it is; before sharing a Space of your own, let that phone finish syncing and look through the Space.
+- **No real client information in Budge** until AIs can connect and that has passed its own security review.
 00. **Don't pull or push in `~/Documents/budge-app`.** Its remote now leads to the Budge 2 code (see 2026-11-04). Budge 1's
     old GitHub history is in `~/Documents/budge-app-github-backup-2026-11-04.bundle`; keep that file.
     `~/Documents/budge-2` itself already points at the new repo. Any cloud environment still set to `budge-2` should be
@@ -42,6 +45,24 @@ From then on, a JavaScript-only fix reaches your phone with
 
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
+
+## 2026-12-28
+
+- **AI station part 2, the AI work layer: built and reviewed** (branch `feat/station-2`; not on the server or your phone yet).
+  - **On the server:** everything several AIs need to work in one Budge: who holds a task, handoffs and messages, suggestions you
+    approve, a log of who did what, and Undo. An AI can never change anything directly. **No AI can connect yet;** that's the next part.
+  - **On your phone:** your own version of an idea and a shared one always stay two ideas. What a device hasn't synced yet when you
+    share an idea from another one stays private, in an idea of its own (your decision, 2026-12-24). Syncing holds up better when the
+    signal drops. What's new says 0.14.0.
+  - **One price:** once you share a Space of your own, what an AI added there before can't be undone afterwards, because its
+    private words leave the log.
+  - **Reviews:** the final security review found no way round the AI rules, nothing Critical, one Important and four small things.
+    All five are fixed and checked by the same reviewer: ready to go out.
+  - **Known issues** (rare; none has to be fixed first): `docs/KNOWN-ISSUES-SYNC.md`. The worst ones get their own task right after this.
+  - **Every decision Claude made for you:** `docs/superpowers/plans/2026-12-21-ai-work-layer-rulings.md`.
+  - Commits: `4ddf688` to `4952093`, and this log's.
+- **Your decisions of 2026-12-23 are in the handoff** (notifications you control, workflows that run on their own, Twenty both ways,
+  stock in InvenTree, client companies, the paper trail, 12 months of client history): HANDOFF → "Later parts".
 
 ## 2026-12-21
 

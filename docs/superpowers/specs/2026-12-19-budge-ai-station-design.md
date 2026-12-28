@@ -32,7 +32,7 @@ handled optimally and always being worked on till finished."*
 | What an AI can see | **The person's whole Budge.** Connecting an AI syncs all of their Budge to the server. |
 | How to connect | **Paste a link, sign in.** One MCP address; the AI app signs in with the person's Budge account (Sign in with Apple) and the person approves. Each connection shows in Settings and can be cut off. |
 | How AIs coordinate | **Claim, log, hand off.** Claim before working, a shared activity log, hand a task to another AI or to the person with a note. |
-| How the person hears | **Station page + a dot on the orb**, no push notifications (Budge's calm rule). AIs ping each other and the person through inboxes. |
+| How the person hears | **Station page + a dot on the orb**, no push notifications (Budge's calm rule). **Amended by the founder, 2026-12-23:** push is allowed for what needs the person, switched on or off by type and for a single task (part 4). AIs ping each other and the person through inboxes. |
 | Where it runs | **All on Supabase** (Budge 2's own project, `budge-2`): the MCP server as an Edge Function, sign-in through Supabase Auth's OAuth 2.1 server, plus a small approval web page on Expo's web hosting. |
 
 ## Budge's rules this changes, and the ones it keeps
@@ -43,7 +43,7 @@ handled optimally and always being worked on till finished."*
 - **Keeps:**
   - **Budge computes, the model talks.** Budge's own engines still decide times, leave-bys and urgency. Outside AIs
     are workers in the person's Budge, not the engine behind it.
-  - **Calm.** No push notifications, and nothing scores anyone, AIs included: no leaderboards of AIs.
+  - **Calm.** Push only for what needs the person, and only as they set it (amended 2026-12-23), and nothing scores anyone, AIs included: no leaderboards of AIs.
   - **Never lose anything.** Every AI action is in the activity log with who did it, and each one can be undone. An
     AI can never hard-delete anything.
 
@@ -122,7 +122,8 @@ rights are always the rights of the person who connected it, narrowed by the rul
 - `proposals`: an edit waiting for the person.
   - `actor`, `folder_id`, `change` (a typed JSON patch: title, body, a block, schedule, complete, remove), `reason`,
     `status` (pending, approved, declined, withdrawn, stale), `decided_at`.
-- `activity`: append-only, never editable by anyone.
+- `activity`: append-only, never editable by anyone. One exception: sharing a personal Space in place takes the words after
+  "let this go" and the fingerprints out of that Space's rows; who, what and when stay (R134).
   - `actor`, `action`, `folder_id`, `summary`, `at`.
   - The undo for an AI add is a new row that reverses it, so the log keeps both.
 
@@ -209,7 +210,7 @@ A new page in the orb's menu. It has three parts:
 - **Activity:** the log, newest first, filterable by AI or Space.
 - **Connected AIs:** each one's current claims and last seen time, plus a link to Settings.
 
-The **orb shows a small dot** while anything is under Needs you, and nothing else: no badge count and no push. Tasks
+The **orb shows a small dot** while anything is under Needs you, and nothing else: no badge count. (Push: see the 2026-12-23 amendment above.) Tasks
 and ideas elsewhere in Budge show a small holder chip ("Claude is on this") and AI notes with their author.
 
 ## Wake-ups: how AIs get pinged (part 5)
@@ -222,7 +223,7 @@ AIs only act when something runs them, so a ping reaches them in one of two ways
 - **Budge calls them (push).** A connection can have a **wake-up link**. When something lands in its inbox, Budge POSTs
   a small signed message to that link, saying who pinged it, which task and why, with retries.
   - It's for runtimes that can start a run from a web call, like the founder's own agents or automations.
-- **The person** is pinged through Needs you and the orb dot, with no push notification. If the founder later wants a
+- **The person** is pinged through Needs you and the orb dot, and by push where they've allowed it (amended 2026-12-23). If the founder later wants a
   daily quiet touch, the existing Touches system can add it.
 
 ## The five parts, in order

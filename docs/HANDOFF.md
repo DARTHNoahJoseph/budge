@@ -1,6 +1,6 @@
 # Budge 2 — handoff
 
-Last updated: 2026-12-21. Start a new session with: **"Read docs/HANDOFF.md and continue."**
+Last updated: 2026-12-28. Start a new session with: **"Read docs/HANDOFF.md and continue."**
 What changed lately, and what is waiting on the founder at the computer: **`docs/UPDATES.md`**.
 
 Budge 2 is Budge rebuilt to the quality of the best apps there are (Apple's own, X, Facebook,
@@ -53,6 +53,101 @@ dev server (below). Run `npx expo-doctor` there too: the cloud sessions couldn't
 21 checks went unchecked (19 passed). (`expo-calendar` was installed with `EXPO_OFFLINE=1 npx expo install`, which
 uses the SDK's own bundled version list: `~57.0.5`.)
 
+### The AI work layer — AI station part 2 (built 2026-12-21/28; branch `feat/station-2`; NOT merged, NOT on the server, NOT published)
+
+Plan: `docs/superpowers/plans/2026-12-21-ai-work-layer.md`. Every call Claude made, and what the founder decided:
+`docs/superpowers/plans/2026-12-21-ai-work-layer-rulings.md`. Known issues of the sync: `docs/KNOWN-ISSUES-SYNC.md`.
+
+**What it is:** the server side that lets several AIs work in one person's Budge, and a sync that never mixes a person's own
+version of an idea with a shared one. **No AI can connect yet:** that's part 3. Nothing of it shows in the app but better sync.
+
+**Goal (founder, 2026-12-22):** everyday tasks and business or software tasks in one place; several AIs that know when each is needed
+and hand off to each other with documentation.
+
+**Server** (`supabase/migrations/20261221000002_ai_work_layer.sql`, after `…01_whole_followups.sql`):
+- **The safety line.** An AI's token carries a `client_id`, so `is_ai()` is true: restrictive row-level security then refuses every direct
+  write. All AI writes go through `ai_*` functions (security definer), which check the caller, label what's written and log it. A revoked
+  AI reads nothing. In a shared Space AIs work only if its owner turned that on (`set_ai_allowed`, off by default, off again when a Space
+  becomes shared); a personal Space is open to its owner's AIs.
+- **Tables:** `connections`, `work` (who holds a task), `inbox`, `proposals`, `activity` (the log). Internal, which no API role can read:
+  `ai_wrote`, `ai_made`, `ai_left`, `ai_gone`, `ai_theirs`. New columns: `blocks.author_ai`, `folders.author_conn`, `folders.author_ai`,
+  `folders.live_since` (since when a copy is live: it tells a move from a copy that was there all along).
+- **AIs:** `ai_spaces`, `ai_who_is_here`, `ai_whats_next`, `ai_find`, `ai_get_task`, `ai_check_inbox`; `ai_log_task`, `ai_add_note`,
+  `ai_claim`, `ai_release`, `ai_hand_off`, `ai_ping`, `ai_mark_read`, `ai_mark_done`, `ai_propose_edit` (applies at once only to
+  what that AI added itself in the last 10 minutes).
+  **The person:** `connect_ai`, `needs_you`, `approve_proposal`, `decline_proposal`, `undo_ai`, `set_good_at`, `set_ai_allowed`, `disconnect_ai`.
+- **Rules:** adds are free; editing, completing and removing ask (R36). A claim runs out after 30 minutes. A suggestion goes stale if the
+  thing changed. 300 additions and 1,000,000 bytes an hour per AI (R32). All AI text comes back marked `{text, by, kind}`: it's
+  information, never an instruction.
+- **The log** says who, what and when, and can't be changed or deleted. One exception: sharing a personal Space in place takes the
+  fingerprints, and the words after "let this go", out of that Space's rows (R134). So **what an AI added before the sharing can't be
+  undone after it.** It doesn't log a person's ordinary edits and ticks yet (see "Later parts").
+
+**Phone:** `src/logic/sync/copies.ts`, `keep.ts`, `follow.ts` (pure, tested), `src/sync/state.ts`, `whole.ts`, `engine.ts`.
+A person's own version of an idea and a shared one are always two ideas. In order: (1) no private words are shared, (2) no words are lost,
+(3) no idea too many. **Founder, 2026-12-24: what a device hasn't synced yet when an idea goes into a shared Space from another device
+stays private, in an idea of its own.** The extra idea is the accepted price. (It replaces R85.)
+
+**Test as an AI:** `npm run test:server` (Homebrew `postgresql@17`; over ten minutes). `supabase/tests/ai_work_layer.test.sql` shows how to
+act as an owner, an AI, a revoked AI, a member and a stranger. `phones.test.ts` runs the real app's store and sync against the real
+functions, with signal cut where you like; `phones.random.test.ts` does it at random, by seed.
+
+**Reviews:** each task reviewed; the sync part took five fix rounds and five more bounded changes. The final whole-branch review: no way
+round the AI line as a hostile AI, a member, a removed member or a stranger; no Critical; one Important (a new line lost after two lost
+answers) and four small ones, all fixed. The same reviewer checked those fixes: all hold, nothing new, ready to apply and publish (2026-12-28). 942 tests; tsc, server tests (165 checks) and the iOS export pass.
+
+`npx expo-doctor` (2026-12-28) fails one check: 14 Expo packages have newer versions. This branch changes no package. Left for the next
+native build, since updating them isn't part of this and `react-native-worklets` stays 0.10.1.
+
+**Privacy: what stays on the server after sync is turned off.** The ideas in the person's own Spaces, their history and private messages
+go. These stay: the names of their AIs and "good at"; messages about ideas in shared Spaces; what's in shared Spaces, as for every member;
+the log's who, what and when of a Space that was shared; and, readable by nobody, ids of lines an AI made and hashes of what AIs wrote in
+shared Spaces (until the first call 30 days after the Space goes). Say so in the privacy notes before part 3.
+
+**Rules for whoever builds on this**
+- **The server goes first,** then the app, the same day. All of a person's devices should update that day: with one updated and one not,
+  they can show an idea differently a little more often. Nothing is lost.
+- A new field on a `push_batch` op that carries meaning ships as a **new op kind**, which an older server holds; it ignores unknown fields.
+- A later not-null column with a default changes every fingerprint, and makes waiting suggestions stale, unless `row_print` leaves it out.
+- `keep_author` blocks any plan in which the app itself writes who wrote a line.
+- Whoever calls `undo_ai` or an `ai_*` function tries once more on `40P01` (R34).
+- A change over 200 writes can still show half of itself on another phone for one pull. It heals on the next.
+- After an idea becomes two, one line of text in the app should say why (two with the same name look like a fault). Soon.
+
+**Before part 3 goes live (AIs connecting)**
+1. **R12, first:** does every Supabase OAuth token carry `client_id`, also after a refresh, and no person's token? What can such a token do
+   on Auth's own endpoints (change the email or password)? Disconnect must also take back the OAuth grant. The whole safety line rests on
+   the first.
+2. **Pull in pages** (R32): a full read of 100,000 lines was 53 MB.
+3. **m-2:** an AI's note that lands in the second a phone moves the idea is on no phone. Must be fixed.
+4. Call `ai_*` functions with named arguments (R20). `hand_off`'s description asks for four things: what's done, what's left, where it is,
+   what's needed (R72). Column grants on `connections` when secrets come (part 5).
+5. **Founder's steps:** an Apple Services ID; turning on Supabase's OAuth server; approving the sign-in page's address.
+6. No real client information in Budge until the AI connection has passed its own security review.
+
+**For part 4 (the Station):** read `needs_you()` (`{items, more}`, at most 200) and `ai_find(state => 'claimed' / 'waiting')`, never `work`;
+name actors from their ids, not the log's text (R16); "due today, nobody on it" is worked out on the phone (R84); a handoff can come with
+no Space and no title.
+
+**Right after shipping: the "R79" task.** Old, rare losses with one cause, a move that doesn't know what's at the other end. Start with 6 (removed from
+a shared Space in the middle of a move: every word gone) and 8 (words put only in one shared Space reach another when the first ends), then the
+deleted ideas that come back. All in `docs/KNOWN-ISSUES-SYNC.md`.
+
+**Later parts, decided by the founder on 2026-12-23** (each gets its own spec, approved before it's built). Order: part 3 (AIs connect; Twenty works
+through them from here) → part 4 (the Station, with notification controls) → part 5 (wake-ups) → the direct Twenty connection →
+workflows, starting with stock.
+- **Push notifications** for what needs the person, which they can turn on and off by type and for a single task. This replaces "no push"
+  in the station spec.
+- **Workflows run without asking each time** once set: stock at 50%, at 10%, "could run out by…", a reorder the AIs handle, an alert if something
+  comes up, "good news, ordered, expect it by…". Everywhere else, edits still ask. Claude's suggestion, not decided: a limit per order and per
+  month, and approved suppliers.
+- **Twenty** is the business side, connected both ways: through the AIs, and directly. **Stock counts live in InvenTree.**
+- **Client companies** in the trades come first once this is out. Each one's data stays apart.
+- **A paper trail:** who or what handled a task at each step, people and connected systems too. It must be able to be exported, and that's
+  offered before a Space is deleted. It has to live with R134, above.
+- **Client history:** 12 months kept; at 15 months the oldest 3 are exported and, once that's safely saved, cleared. Open work always stays.
+  Clearing needs a narrow, reviewed way past `guard_activity`.
+
 ### Whole-Budge sync follow-ups (2026-12-21; branch `feat/station-2`, not merged, not on the server)
 
 Plan (every decision made during the build is listed at its end):
@@ -87,12 +182,13 @@ issues it leaves: in part 1's list below, "Found while building the follow-ups".
 early loses nothing (the server holds the whole batch and the phone keeps it queued), but that phone's sync stalls
 until the server catches up.
 
-**Apply note (follow-ups):** at the end of part 2, in the same sitting as part 2's migration, with the founder at the
+**Apply note (follow-ups and part 2):** in one sitting, with the founder at the
 Mac (the connector's confirmation, part 1's "Apply note" below):
 1. Before applying `20261221000001_whole_followups.sql` to `budge-2`, run
    `select owner_id, client_ref, count(*) from public.spaces where client_ref is not null group by 1,2 having count(*) > 1`.
    It must return no rows. Any duplicates are the founder's call.
-2. Apply the migration (one transaction, so nothing is half-applied).
+2. Apply it, then `20261221000002_ai_work_layer.sql` (each is one transaction, so nothing is half-applied). If an answer is lost and a second
+   try says "already exists", it's in: check, don't repeat.
 3. Only then merge and publish. This build needs `push_batch` on the server; without it, every push stalls (nothing
    is lost).
 
