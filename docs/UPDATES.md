@@ -9,19 +9,11 @@ Newest first. Every change made while Noah is away gets an entry here, committed
 
 Do these in order; tick them off by deleting the line.
 
-- **Check whole-Budge sync on the phone** (published 2026-12-21; open Budge twice to get it): Settings → Your data →
-  Keep a copy on Budge's server, then go through `docs/PHONE-CHECK-WHOLE.md` with a second sign-in (the Simulator
-  works).
-- **READY (2026-12-28): one short sitting at the Mac with Claude.** Tell Claude "I'm at the Mac". In this order:
-  1. Claude checks your server for doubled Spaces (it must find none; if it does, you decide what happens to them):
-     `select owner_id, client_ref, count(*) from public.spaces where client_ref is not null group by 1,2 having count(*) > 1`.
-  2. You approve two server changes in the Claude window, one after the other: `20261221000001_whole_followups.sql`, then
-     `20261221000002_ai_work_layer.sql`. Each goes in whole or not at all. An approval runs out after 10 minutes.
-  3. Claude checks both, merges, runs every check again and publishes the same day. The app needs the server first; without
-     it, changes wait on the phone (nothing is lost).
-  4. **Open Budge twice on all your devices that day.** Settings → What's new then says 0.14.0. Then `docs/PHONE-CHECK-WHOLE.md`.
-- **Until that's out:** leave an idea that's both in a Space of yours and in a shared one where it is; leave **Keep a copy on Budge's
-  server** as it is; before sharing a Space of your own, let that phone finish syncing and look through the Space.
+- **Get 0.14.0 on every device today** (published 2026-12-29): open Budge, close it, open it again. Settings → What's new should say 0.14.0.
+- **Then check syncing on the phone:** Settings → Your data → Keep a copy on Budge's server, then go through `docs/PHONE-CHECK-WHOLE.md`
+  with a second sign-in (the Simulator works).
+- **Tell Claude your first recipe:** something you already do the same way every time, step by step, rough is fine. The folders with steps get
+  designed around it.
 - **No real client information in Budge** until AIs can connect and that has passed its own security review.
 00. **Don't pull or push in `~/Documents/budge-app`.** Its remote now leads to the Budge 2 code (see 2026-11-04). Budge 1's
     old GitHub history is in `~/Documents/budge-app-github-backup-2026-11-04.bundle`; keep that file.
@@ -46,9 +38,18 @@ From then on, a JavaScript-only fix reaches your phone with
 Dev servers (only needed for the development build / Expo Go): Budge 2 `npm start` (port 8082); Budge 1
 `npx expo start --port 8081` in `~/Documents/budge-app`.
 
+## 2026-12-29
+
+- **Out: 0.14.0, whole-Budge follow-ups and the AI work layer.** You approved both server changes at the Mac. The server's copies match the files
+  exactly. Then merged into `main` (`e4b12bf`), checked again there (942 app tests, 165 server checks, types, iPhone build), pushed to GitHub
+  and published (EAS update group `77d1f2fb-ad59-47e5-a8b4-a9cc6181c411`).
+- The second server change had to be sent twice: its approval ran out after 10 minutes the first time, and nothing went in then.
+- `npx expo-doctor` still flags 14 Expo packages with newer versions. Left for the next full build.
+- **Next:** a plan for the rarest sync problems (known issues 6 and 8 first), and a plan for part 3, where AIs connect.
+
 ## 2026-12-28
 
-- **AI station part 2, the AI work layer: built and reviewed** (branch `feat/station-2`; not on the server or your phone yet).
+- **AI station part 2, the AI work layer: built and reviewed** (went out 2026-12-29).
   - **On the server:** everything several AIs need to work in one Budge: who holds a task, handoffs and messages, suggestions you
     approve, a log of who did what, and Undo. An AI can never change anything directly. **No AI can connect yet;** that's the next part.
   - **On your phone:** your own version of an idea and a shared one always stay two ideas. What a device hasn't synced yet when you
@@ -66,7 +67,7 @@ Dev servers (only needed for the development build / Expo Go): Budge 2 `npm star
 
 ## 2026-12-21
 
-- **Whole-Budge follow-ups: built and reviewed** (branch `feat/station-2`; not on the server or your phone yet). What
+- **Whole-Budge follow-ups: built and reviewed** (went out 2026-12-29). What
   changes for you once it's out:
   - Someone who joins a Space you share never gets lines from ideas you deleted there.
   - A Space you share from your own reaches all your phones whole, older ones too.

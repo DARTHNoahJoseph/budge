@@ -41,7 +41,11 @@ decide, AI only phrases); **nothing leaves the phone** until there is a backend 
 4. Copy is in `src/strings.ts` and follows the voice rules; it's in What's new and a phone checklist.
 5. `docs/AUDIT-P5.md` / the catalogue rows it answers are updated, and this handoff says where things stand.
 
-## Right now — read this first (2026-10-12)
+## Right now — read this first
+
+**2026-12-29: 0.14.0 is out.** Everything up to it is on `main` and GitHub, both server changes are on `budge-2`, and the update is
+published. Next: a plan for known issues 6 and 8 (`docs/KNOWN-ISSUES-SYNC.md`), then a plan for part 3 (AIs connect). What follows, up to the
+next heading, is from 2026-10-12.
 
 **Phases 1–6, polish 1, the introduction and backlogs 2–9 are all on `main`** (pushed). **Import from Budge 1 is on
 branch `feat/import-budge1`, not merged yet** (phone check: `docs/PHONE-CHECK-BUDGE1.md`). 675 tests on that branch.
@@ -53,7 +57,7 @@ dev server (below). Run `npx expo-doctor` there too: the cloud sessions couldn't
 21 checks went unchecked (19 passed). (`expo-calendar` was installed with `EXPO_OFFLINE=1 npx expo install`, which
 uses the SDK's own bundled version list: `~57.0.5`.)
 
-### The AI work layer — AI station part 2 (built 2026-12-21/28; branch `feat/station-2`; NOT merged, NOT on the server, NOT published)
+### The AI work layer — AI station part 2 (built 2026-12-21/28; on the server, merged into `main` at `e4b12bf` and published 2026-12-29 as EAS update group `77d1f2fb-ad59-47e5-a8b4-a9cc6181c411`) — 0.14.0
 
 Plan: `docs/superpowers/plans/2026-12-21-ai-work-layer.md`. Every call Claude made, and what the founder decided:
 `docs/superpowers/plans/2026-12-21-ai-work-layer-rulings.md`. Known issues of the sync: `docs/KNOWN-ISSUES-SYNC.md`.
@@ -148,7 +152,13 @@ workflows, starting with stock.
 - **Client history:** 12 months kept; at 15 months the oldest 3 are exported and, once that's safely saved, cleared. Open work always stays.
   Clearing needs a narrow, reviewed way past `guard_activity`.
 
-### Whole-Budge sync follow-ups (2026-12-21; branch `feat/station-2`, not merged, not on the server)
+**Founder's answers, 2026-12-28:**
+- **All the AIs get connected:** Claude, ChatGPT and the local one (Qwen 3.5 9B in Ollama on the Mac mini), so part 3 plans sign-in for all three.
+- **The business side starts with folders that hold the steps in order,** "simple as baking a bread". Design it around one real example from the founder (asked for, not given yet).
+- **Budge is only for us** until someone understands it completely the first time they use it.
+- **Order limits and suppliers are agreed with each business.** Until then no AI orders anything for it.
+
+### Whole-Budge sync follow-ups (2026-12-21; on the server, merged and published 2026-12-29 with the AI work layer, above)
 
 Plan (every decision made during the build is listed at its end):
 `docs/superpowers/plans/2026-12-21-whole-budge-followups.md`. It clears part 1's known issues before part 2.
@@ -182,7 +192,12 @@ issues it leaves: in part 1's list below, "Found while building the follow-ups".
 early loses nothing (the server holds the whole batch and the phone keeps it queued), but that phone's sync stalls
 until the server catches up.
 
-**Apply note (follow-ups and part 2):** in one sitting, with the founder at the
+**Applied 2026-12-29** (server versions `20261229050550` whole_followups, `20261229055738` ai_work_layer). Both stored statements have the same
+sha256 as the files; no doubled Spaces, and no data on the server yet. The security advisor flags only what's meant: five internal tables with no
+policy, and the 33 functions signed-in people may call. For next time: a migration's Approve box shows only in the Mac's Claude window and runs out
+after 10 minutes, and a big file takes about as long to send, so agree on the time first.
+
+**Apply note (follow-ups and part 2), as it was done:** in one sitting, with the founder at the
 Mac (the connector's confirmation, part 1's "Apply note" below):
 1. Before applying `20261221000001_whole_followups.sql` to `budge-2`, run
    `select owner_id, client_ref, count(*) from public.spaces where client_ref is not null group by 1,2 having count(*) > 1`.
